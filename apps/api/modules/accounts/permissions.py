@@ -155,25 +155,31 @@ class HasPermission(BasePermission):
 
     def has_object_permission(self, request, view, obj):
         """Require each permission to be granted at the object's branch."""
+        branch_fields = getattr(view, "branch_fields", None)
         branch_field = getattr(view, "branch_field", None)
-        if not branch_field:
+        if not branch_fields and not branch_field:
             return True
+        fields = tuple(branch_fields or (branch_field,))
+        branch_ids = []
+        for field in fields:
+            target = obj
+            for part in field.split("__"):
+                if part == "id":
+                    continue
+                target = getattr(target, part, None)
+                if target is None:
+                    break
+            if field == "id":
+                branch_id = getattr(obj, "pk", None)
+            elif target is None:
+                branch_id = None
+            else:
+                branch_id = getattr(target, "pk", None)
+            branch_ids.append(branch_id)
 
-        target = obj
-        for part in branch_field.split("__"):
-            if part == "id":
-                continue
-            target = getattr(target, part, None)
-            if target is None:
-                break
-        if branch_field == "id":
-            branch_id = getattr(obj, "pk", None)
-        elif target is None:
-            branch_id = None
-        else:
-            branch_id = getattr(target, "pk", None)
-
+        # Inter-branch operations require the permission at both endpoints.
         return all(
             user_has_permission_at_branch(request.user, code, branch_id)
             for code in required_permissions(view)
+            for branch_id in branch_ids
         )
