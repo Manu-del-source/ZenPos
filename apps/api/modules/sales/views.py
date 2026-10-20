@@ -106,6 +106,10 @@ class SaleViewSet(
         branch, so the organization-scoping mixin's ``perform_create`` is
         intentionally not what runs here: it stamps a single direct field.
         """
+        branch = serializer.validated_data.get("branch")
+        if branch is not None:
+            self.assert_branch_access(branch.pk)
+            self.assert_branch_permissions(branch.pk)
         serializer.save(cashier=self.request.user)
 
     def create(self, request, *args, **kwargs):
