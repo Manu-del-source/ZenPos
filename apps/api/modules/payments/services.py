@@ -159,7 +159,9 @@ def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payme
     # Serialize attempt numbering for this payment, then release the lock before
     # making the network request. The unique constraint is the final guard.
     with transaction.atomic():
-        locked_payment = Payment.objects.select_for_update().select_related("sale").get(pk=payment.pk)
+        locked_payment = (
+            Payment.objects.select_for_update().select_related("sale").get(pk=payment.pk)
+        )
         attempt_number = PaymentAttempt.objects.filter(payment=locked_payment).count() + 1
         attempt = PaymentAttempt.objects.create(
             payment=locked_payment,
@@ -188,7 +190,9 @@ def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payme
                 update_fields=["status", "error", "request_payload", "response_payload"]
             )
 
-            locked_payment = Payment.objects.select_for_update().select_related("sale").get(pk=payment.pk)
+            locked_payment = (
+                Payment.objects.select_for_update().select_related("sale").get(pk=payment.pk)
+            )
             locked_payment.status = Payment.Status.FAILED
             locked_payment.save(update_fields=["status", "updated_at"])
             record_audit(
