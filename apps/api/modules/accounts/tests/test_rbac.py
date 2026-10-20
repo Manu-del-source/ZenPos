@@ -438,3 +438,29 @@ class TestObjectPermissionBranchScope:
         assert not HasPermission().has_object_permission(
             SimpleNamespace(user=user), view, SimpleNamespace(branch=None)
         )
+
+
+@pytest.mark.django_db
+class TestMultiBranchObjectPermission:
+    def test_transfer_permission_is_required_at_both_branches(self, make_user, branch, other_branch):
+        from types import SimpleNamespace
+
+        user = make_user("branch-inventory-manager")
+        role = Role.objects.get(name="INVENTORY_MANAGER", organization__isnull=True)
+        UserRole.objects.create(user=user, role=role, branch=branch)
+        view = SimpleNamespace(
+            branch_fields=("source_branch", "destination_branch"),
+            branch_field=None,
+            action="approve",
+            required_permissions_by_action={"approve": ("inventory.transfer",)},
+            required_permissions=(),
+        )
+        permission = HasPermission()
+        request = SimpleNamespace(user=user)
+
+        assert permission.has_object_permission(
+            request, view, SimpleNamespace(source_branch=branch, destination_branch=branch)
+        )
+        assert not permission.has_object_permission(
+            request, view, SimpleNamespace(source_branch=branch, destination_branch=other_branch)
+        )
