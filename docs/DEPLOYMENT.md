@@ -113,6 +113,12 @@ nothing is sent to KRA. Do not describe the deployment as KRA-transmitting.
 Adding a transmission adapter is a code change behind that ADR, and a manual
 issue/cancel client path is a separate backend decision (ADR-0024).
 
+### Browser security headers
+
+The active `frontend/vercel.json` adds defense-in-depth response headers for the SPA: a Content Security Policy, MIME-sniffing protection, clickjacking protection, a restrictive referrer policy, limited browser permissions, and HSTS. The CSP allows same-origin scripts, inline styles required by current UI styling, and HTTPS image/API connections. If a future integration needs an additional origin, update the policy deliberately and verify login, product images, payment flows, and offline POS behaviour in staging.
+
+These headers reduce browser attack surface but **do not remove the residual risk of JWTs stored in `localStorage`**. That requires a separate authentication/session design change (for example, a secure HttpOnly refresh-cookie flow) and must be tested against token rotation and offline POS requirements before adoption.
+
 ## 3. Frontend (Vercel)
 
 - Vercel project with the `frontend` service from `vercel.json` (Vite
