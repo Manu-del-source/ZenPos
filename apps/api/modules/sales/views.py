@@ -110,6 +110,8 @@ class SaleViewSet(
         if branch is not None:
             self.assert_branch_access(branch.pk)
             self.assert_branch_permissions(branch.pk)
+        else:
+            self.assert_branch_permissions(None)
         serializer.save(cashier=self.request.user)
 
     def create(self, request, *args, **kwargs):
@@ -292,8 +294,9 @@ class SaleReturnViewSet(
 
     def perform_create(self, serializer):
         sale = serializer.validated_data.get("sale")
-        if sale is not None and sale.branch_id is not None:
-            self.assert_branch_access(sale.branch_id)
+        if sale is not None:
+            if sale.branch_id is not None:
+                self.assert_branch_access(sale.branch_id)
             self.assert_branch_permissions(sale.branch_id)
         with transaction.atomic():
             serializer.save(requested_by=self.request.user, number=_next_return_number())
