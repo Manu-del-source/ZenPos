@@ -2,7 +2,12 @@ import pytest
 from rest_framework.test import APIClient
 
 from modules.accounts.models import Permission, Role, UserBranchAccess, UserRole
-from modules.accounts.permissions import permission_codes_for, user_has_permission, user_has_permission_at_branch, HasPermission
+from modules.accounts.permissions import (
+    HasPermission,
+    permission_codes_for,
+    user_has_permission,
+    user_has_permission_at_branch,
+)
 
 LOGIN_URL = "/api/v2/auth/login/"
 ME_URL = "/api/v2/auth/me/"
@@ -404,7 +409,9 @@ class TestLogout:
 
 @pytest.mark.django_db
 class TestObjectPermissionBranchScope:
-    def test_sensitive_object_action_rejects_a_different_branch(self, make_user, branch, other_branch):
+    def test_sensitive_object_action_rejects_a_different_branch(
+        self, make_user, branch, other_branch
+    ):
         from types import SimpleNamespace
 
         user = make_user("branch-supervisor")
@@ -420,7 +427,9 @@ class TestObjectPermissionBranchScope:
         request = SimpleNamespace(user=user)
 
         assert permission.has_object_permission(request, view, SimpleNamespace(branch=branch))
-        assert not permission.has_object_permission(request, view, SimpleNamespace(branch=other_branch))
+        assert not permission.has_object_permission(
+            request, view, SimpleNamespace(branch=other_branch)
+        )
 
     def test_object_without_branch_requires_an_organization_wide_grant(self, make_user, branch):
         from types import SimpleNamespace
@@ -442,7 +451,9 @@ class TestObjectPermissionBranchScope:
 
 @pytest.mark.django_db
 class TestMultiBranchObjectPermission:
-    def test_transfer_permission_is_required_at_both_branches(self, make_user, branch, other_branch):
+    def test_transfer_permission_is_required_at_both_branches(
+        self, make_user, branch, other_branch
+    ):
         from types import SimpleNamespace
 
         user = make_user("branch-inventory-manager")
