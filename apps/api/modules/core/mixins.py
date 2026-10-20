@@ -119,7 +119,9 @@ class BranchScopedMixin(OrganizationScopedMixin):
                 if links.filter(branch__isnull=True).exists():
                     continue
                 org_wide_for_all = False
-                code_ids = set(links.exclude(branch__isnull=True).values_list("branch_id", flat=True))
+                code_ids = set(
+                    links.exclude(branch__isnull=True).values_list("branch_id", flat=True)
+                )
                 permitted_ids = code_ids if permitted_ids is None else permitted_ids & code_ids
 
             if not org_wide_for_all:
