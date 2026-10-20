@@ -5,6 +5,7 @@ from django.utils.dateparse import parse_date
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
 
@@ -46,6 +47,28 @@ class StockAdjustmentViewSet(
     required_permissions_by_action = {
         "create": ("inventory.adjust",),
     }
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        from modules.accounts.permissions import required_permissions, user_has_permission_at_branch
+
+        if not getattr(self.request.user, "is_superuser", False):
+            if not all(
+                user_has_permission_at_branch(self.request.user, code, None)
+                for code in required_permissions(self)
+            ):
+                return queryset.none()
+        return queryset
+
+    def perform_create(self, serializer):
+        from modules.accounts.permissions import required_permissions, user_has_permission_at_branch
+
+        for code in required_permissions(self):
+            if not user_has_permission_at_branch(self.request.user, code, None):
+                raise PermissionDenied(
+                    f"Permission {code} must be granted organization-wide for global stock adjustments."
+                )
+        super().perform_create(serializer)
 
 
 class InventoryMovementViewSet(
