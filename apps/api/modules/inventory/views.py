@@ -182,7 +182,9 @@ class StockTransferViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
                 if links.filter(branch__isnull=True).exists():
                     continue
                 org_wide_for_all = False
-                code_ids = set(links.exclude(branch__isnull=True).values_list("branch_id", flat=True))
+                code_ids = set(
+                    links.exclude(branch__isnull=True).values_list("branch_id", flat=True)
+                )
                 permitted_ids = code_ids if permitted_ids is None else permitted_ids & code_ids
             if not org_wide_for_all:
                 permitted_ids = permitted_ids or set()
@@ -221,7 +223,9 @@ class StockTransferViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
             for branch_obj in (source, destination):
                 branch_id = branch_obj.pk if branch_obj is not None else None
                 if not user_has_permission_at_branch(self.request.user, code, branch_id):
-                    raise PermissionDenied(f"Permission {code} is not granted at both transfer branches.")
+                    raise PermissionDenied(
+                        f"Permission {code} is not granted at both transfer branches."
+                    )
         with transaction.atomic():
             super().perform_create(serializer)
             transfer = serializer.instance
