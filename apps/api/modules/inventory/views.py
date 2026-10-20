@@ -63,7 +63,10 @@ class StockAdjustmentViewSet(
         return queryset
 
     def perform_create(self, serializer):
-        from modules.accounts.permissions import required_permissions, user_has_permission_at_branch
+        from modules.accounts.permissions import (
+            required_permissions,
+            user_has_permission_at_branch,
+        )
 
         for code in required_permissions(self):
             if not user_has_permission_at_branch(self.request.user, code, None):
@@ -242,7 +245,10 @@ class StockTransferViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         transfer_data = serializer.validated_data
         source = transfer_data.get("source_branch")
         destination = transfer_data.get("destination_branch")
-        from modules.accounts.permissions import required_permissions, user_has_permission_at_branch
+        from modules.accounts.permissions import (
+            required_permissions,
+            user_has_permission_at_branch,
+        )
 
         for code in required_permissions(self):
             for branch_obj in (source, destination):
