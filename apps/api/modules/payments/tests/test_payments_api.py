@@ -823,3 +823,34 @@ class TestRetryingAFailedPush:
         product.refresh_from_db()
         assert product.stock_level == 1
 
+
+
+@pytest.mark.django_db(transaction=True)
+def test_provider_initiation_runs_outside_database_transaction(
+    authenticated_client, product, cashier, stub_provider
+):
+    """A slow provider call must not hold the attempt/payment DB transaction."""
+    from django.db import connection
+
+    sale = create_sale(cashier, product, sale_number="SALE-NO-DB-LOCK")
+
+    def assert_no_transaction(*, payment, phone):
+        assert connection.in_atomic_block is False
+        return StkInitiation(
+            checkout_request_id="ws_NO_DB_LOCK",
+            merchant_request_id="mr-no-lock",
+            provider_amount=Decimal("100"),
+            request_payload={"Amount": 100},
+            response_payload={"CheckoutRequestID": "ws_NO_DB_LOCK"},
+        )
+
+    stub_provider.initiate.side_effect = assert_no_transaction
+    response = authenticated_client.post(
+        PAYMENTS_URL,
+        payment_payload(sale, method="MPESA", phone="0722000000"),
+        format="json",
+    )
+
+    assert response.status_code == 201, response.data
+    attempt = PaymentAttempt.objects.get()
+    assert attempt.checkout_request_id == "ws_NO_DB_LOCK"
