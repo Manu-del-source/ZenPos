@@ -71,7 +71,8 @@ class StockAdjustmentViewSet(
         for code in required_permissions(self):
             if not user_has_permission_at_branch(self.request.user, code, None):
                 raise PermissionDenied(
-                    f"Permission {code} must be granted organization-wide for global stock adjustments."
+                    f"Permission {code} must be granted organization-wide for "
+                    "global stock adjustments."
                 )
         super().perform_create(serializer)
 
