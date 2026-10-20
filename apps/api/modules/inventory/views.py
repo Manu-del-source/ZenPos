@@ -563,4 +563,5 @@ class StockCountViewSet(
     def perform_create(self, serializer):
         branch = serializer.validated_data["branch"]
         self.assert_branch_access(branch.pk)
+        self.assert_branch_permissions(branch.pk)
         serializer.save()
