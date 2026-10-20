@@ -58,6 +58,9 @@ class BranchViewSet(BranchScopedMixin, viewsets.ModelViewSet):
         # super call matters: it is what stamps the caller's organization on
         # the new branch (OrganizationScopedMixin.perform_create).
         with transaction.atomic():
+            # Creating a new branch requires an organization-wide grant; a
+            # branch-scoped branches.manage grant cannot authorize new scope.
+            self.assert_branch_permissions(None)
             super().perform_create(serializer)
             record_audit(
                 action="branch.created",
