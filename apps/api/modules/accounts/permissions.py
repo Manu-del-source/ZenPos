@@ -82,6 +82,23 @@ def user_has_permission(user, code, branch_id=None):
     ).exists()
 
 
+def user_has_permission_at_branch(user, code, branch_id):
+    """Check a permission at one branch; None means organization-wide only."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+
+    links = UserRole.objects.filter(user=user)
+    if branch_id is None:
+        links = links.filter(branch_id__isnull=True)
+    else:
+        links = links.filter(Q(branch_id__isnull=True) | Q(branch_id=branch_id))
+    return RolePermission.objects.filter(
+        role_id__in=links.values("role_id"), permission__code=code
+    ).exists()
+
+
 def tenant_is_active(user) -> bool:
     """Whether the user's organization is still accepting business.
 
@@ -135,3 +152,28 @@ class HasPermission(BasePermission):
         # against the payload by BranchScopedMixin, and a branch-scoped *read* is
         # filtered by the same mixin's queryset.
         return all(user_has_permission(user, code) for code in required_permissions(view))
+
+    def has_object_permission(self, request, view, obj):
+        """Require each permission to be granted at the object's branch."""
+        branch_field = getattr(view, "branch_field", None)
+        if not branch_field:
+            return True
+
+        target = obj
+        for part in branch_field.split("__"):
+            if part == "id":
+                continue
+            target = getattr(target, part, None)
+            if target is None:
+                break
+        if branch_field == "id":
+            branch_id = getattr(obj, "pk", None)
+        elif target is None:
+            branch_id = None
+        else:
+            branch_id = getattr(target, "pk", None)
+
+        return all(
+            user_has_permission_at_branch(request.user, code, branch_id)
+            for code in required_permissions(view)
+        )
