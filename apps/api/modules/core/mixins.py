@@ -160,5 +160,8 @@ class BranchScopedMixin(OrganizationScopedMixin):
             if branch is not None:
                 self.assert_branch_access(branch.pk)
                 self.assert_branch_permissions(branch.pk)
+            else:
+                # Branchless/head-office records require an organization-wide grant.
+                self.assert_branch_permissions(None)
 
         super().perform_create(serializer)
