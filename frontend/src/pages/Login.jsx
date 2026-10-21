@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import api, { apiError } from '../services/api';
+import api, { apiError, clearSession } from '../services/api';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, ArrowUpRight, Check, CircleDollarSign, Lock, ShieldCheck,
@@ -27,6 +27,10 @@ const Login = () => {
     setError('');
     setSubmitting(true);
 
+    // Do not let an old/stale access token be attached to login or survive a
+    // partially completed login if the profile request fails.
+    clearSession();
+
     try {
       // Django REST Framework Simple JWT returns access and refresh tokens.
       const { data } = await api.post('/auth/login/', { username: username.trim(), password });
@@ -48,6 +52,10 @@ const Login = () => {
       const roles = Array.isArray(profile.data?.roles) ? profile.data.roles : [];
       navigate(roles.includes('HR_MANAGER') || roles.includes('MANAGER') ? '/dashboard' : '/pos');
     } catch (err) {
+      // Login is only complete once /auth/me/ succeeds. If it fails, remove
+      // the newly issued tokens so the route guard cannot reuse a partial
+      // session and send those invalid credentials to the dashboard.
+      clearSession();
       setError(apiError(err, err?.message || 'Authentication failed'));
     } finally {
       setSubmitting(false);
