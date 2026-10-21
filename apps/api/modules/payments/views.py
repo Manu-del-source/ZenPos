@@ -165,6 +165,11 @@ class PaymentViewSet(
         that prompt. See ``initiate_payment``.
         """
         method = serializer.validated_data["method"]
+        sale_for_scope = serializer.validated_data.get("sale")
+        if sale_for_scope is not None:
+            if sale_for_scope.branch_id is not None:
+                self.assert_branch_access(sale_for_scope.branch_id)
+            self.assert_branch_permissions(sale_for_scope.branch_id)
 
         if method == Payment.Method.MPESA:
             try:

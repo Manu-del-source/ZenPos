@@ -4,6 +4,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
 
@@ -45,6 +46,35 @@ class StockAdjustmentViewSet(
     required_permissions_by_action = {
         "create": ("inventory.adjust",),
     }
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        from modules.accounts.permissions import (
+            required_permissions,
+            user_has_permission_at_branch,
+        )
+
+        if not getattr(self.request.user, "is_superuser", False):
+            if not all(
+                user_has_permission_at_branch(self.request.user, code, None)
+                for code in required_permissions(self)
+            ):
+                return queryset.none()
+        return queryset
+
+    def perform_create(self, serializer):
+        from modules.accounts.permissions import (
+            required_permissions,
+            user_has_permission_at_branch,
+        )
+
+        for code in required_permissions(self):
+            if not user_has_permission_at_branch(self.request.user, code, None):
+                raise PermissionDenied(
+                    f"Permission {code} must be granted organization-wide for "
+                    "global stock adjustments."
+                )
+        super().perform_create(serializer)
 
 
 class InventoryMovementViewSet(
@@ -145,6 +175,7 @@ class StockTransferViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         "received_by",
     ).prefetch_related("lines__product")
     serializer_class = StockTransferSerializer
+    branch_fields = ("source_branch", "destination_branch")
 
     required_permissions = ("inventory.view",)
     required_permissions_by_action = {
@@ -170,6 +201,31 @@ class StockTransferViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
                     Q(source_branch_id__in=ids) | Q(destination_branch_id__in=ids)
                 )
 
+            from modules.accounts.models import UserRole
+            from modules.accounts.permissions import required_permissions
+
+            permitted_ids = None
+            org_wide_for_all = True
+            for code in required_permissions(self):
+                links = UserRole.objects.filter(user=user, role__permissions__code=code)
+                if links.filter(branch__isnull=True).exists():
+                    continue
+                org_wide_for_all = False
+                code_ids = set(
+                    links.exclude(branch__isnull=True).values_list("branch_id", flat=True)
+                )
+                permitted_ids = code_ids if permitted_ids is None else permitted_ids & code_ids
+            if not org_wide_for_all:
+                permitted_ids = permitted_ids or set()
+                if ids:
+                    permitted_ids &= set(ids)
+                if not permitted_ids:
+                    return queryset.none()
+                queryset = queryset.filter(
+                    source_branch_id__in=permitted_ids,
+                    destination_branch_id__in=permitted_ids,
+                )
+
         params = self.request.query_params
         status_param = params.get("status")
         if status_param:
@@ -187,6 +243,21 @@ class StockTransferViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         return queryset
 
     def perform_create(self, serializer):
+        transfer_data = serializer.validated_data
+        source = transfer_data.get("source_branch")
+        destination = transfer_data.get("destination_branch")
+        from modules.accounts.permissions import (
+            required_permissions,
+            user_has_permission_at_branch,
+        )
+
+        for code in required_permissions(self):
+            for branch_obj in (source, destination):
+                branch_id = branch_obj.pk if branch_obj is not None else None
+                if not user_has_permission_at_branch(self.request.user, code, branch_id):
+                    raise PermissionDenied(
+                        f"Permission {code} is not granted at both transfer branches."
+                    )
         with transaction.atomic():
             super().perform_create(serializer)
             transfer = serializer.instance
@@ -563,4 +634,5 @@ class StockCountViewSet(
     def perform_create(self, serializer):
         branch = serializer.validated_data["branch"]
         self.assert_branch_access(branch.pk)
+        self.assert_branch_permissions(branch.pk)
         serializer.save()

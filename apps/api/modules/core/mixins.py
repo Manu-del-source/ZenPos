@@ -101,17 +101,69 @@ class BranchScopedMixin(OrganizationScopedMixin):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-
         ids = self.accessible_branch_ids()
+
+        # A branch-scoped role grants a permission only at its assigned branch.
+        # Apply the same rule to list and detail querysets, not just object writes.
+        from modules.accounts.models import UserRole
+        from modules.accounts.permissions import required_permissions
+
+        codes = required_permissions(self)
+        if not getattr(self.request.user, "is_superuser", False) and codes:
+            permitted_ids = None
+            org_wide_for_all = True
+            for code in codes:
+                links = UserRole.objects.filter(
+                    user=self.request.user, role__permissions__code=code
+                )
+                if links.filter(branch__isnull=True).exists():
+                    continue
+                org_wide_for_all = False
+                code_ids = set(
+                    links.exclude(branch__isnull=True).values_list("branch_id", flat=True)
+                )
+                permitted_ids = code_ids if permitted_ids is None else permitted_ids & code_ids
+
+            if not org_wide_for_all:
+                permitted_ids = permitted_ids or set()
+                if ids is not None:
+                    permitted_ids &= set(ids)
+                if not permitted_ids:
+                    return queryset.none()
+                return queryset.filter(**{f"{self.branch_field}__in": permitted_ids})
+
         if ids is None:
             return queryset
-
         return queryset.filter(**{f"{self.branch_field}__in": ids})
+
+    def _validated_branch(self, validated_data):
+        """Resolve the branch from direct or relation-based branch_field paths."""
+        target = validated_data
+        for part in self.branch_field.split("__"):
+            if isinstance(target, dict):
+                target = target.get(part)
+            else:
+                target = getattr(target, part, None)
+            if target is None:
+                return None
+        return target if hasattr(target, "pk") else None
+
+    def assert_branch_permissions(self, branch_id):
+        """Check the action's permission grants at the resolved branch."""
+        from modules.accounts.permissions import required_permissions, user_has_permission_at_branch
+
+        for code in required_permissions(self):
+            if not user_has_permission_at_branch(self.request.user, code, branch_id):
+                raise PermissionDenied(f"Permission {code} is not granted at this branch.")
 
     def perform_create(self, serializer):
         if self.enforce_branch_access_on_create and self.get_organization() is not None:
-            branch = serializer.validated_data.get(self.branch_field)
+            branch = self._validated_branch(serializer.validated_data)
             if branch is not None:
                 self.assert_branch_access(branch.pk)
+                self.assert_branch_permissions(branch.pk)
+            else:
+                # Branchless/head-office records require an organization-wide grant.
+                self.assert_branch_permissions(None)
 
         super().perform_create(serializer)
