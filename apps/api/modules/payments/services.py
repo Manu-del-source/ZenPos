@@ -150,74 +150,92 @@ def assert_no_pending_stk(sale) -> None:
 
 
 def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payment:
-    """Start a provider payment and persist failures before returning the error."""
-    attempt_number = PaymentAttempt.objects.filter(payment=payment).count() + 1
-    provider_error = None
+    """Start provider I/O outside a database transaction.
 
+    The attempt is durably created first. Network latency therefore cannot hold
+    database locks, and a provider failure can be recorded in a new short
+    transaction without rolling back the attempt that explains the exchange.
+    """
+    # Serialize attempt numbering for this payment, then release the lock before
+    # making the network request. The unique constraint is the final guard.
     with transaction.atomic():
+        locked_payment = (
+            Payment.objects.select_for_update().select_related("sale").get(pk=payment.pk)
+        )
+        attempt_number = PaymentAttempt.objects.filter(payment=locked_payment).count() + 1
         attempt = PaymentAttempt.objects.create(
-            payment=payment,
+            payment=locked_payment,
             attempt_number=attempt_number,
             provider=provider.provider_name,
             checkout_request_id="",
             request_payload={},
             response_payload={},
-            provider_amount=payment.amount,
+            provider_amount=locked_payment.amount,
             status=Payment.Status.PENDING,
         )
 
-        try:
-            initiation = provider.initiate(payment=payment, phone=phone)
-        except PaymentGatewayError as exc:
+    # IMPORTANT: never wrap provider I/O in transaction.atomic(). If this
+    # request is slow, the attempt already exists and no database transaction
+    # or row lock is held while waiting on the provider.
+    try:
+        initiation = provider.initiate(payment=payment, phone=phone)
+    except PaymentGatewayError as exc:
+        with transaction.atomic():
+            attempt = PaymentAttempt.objects.select_for_update().get(pk=attempt.pk)
             attempt.status = Payment.Status.FAILED
             attempt.error = str(exc)[:255]
             attempt.request_payload = exc.request_payload or {}
             attempt.response_payload = exc.response_payload or {}
-            attempt.save(update_fields=["status", "error", "request_payload", "response_payload"])
-            payment.status = Payment.Status.FAILED
-            payment.save(update_fields=["status", "updated_at"])
+            attempt.save(
+                update_fields=["status", "error", "request_payload", "response_payload"]
+            )
+
+            locked_payment = (
+                Payment.objects.select_for_update().select_related("sale").get(pk=payment.pk)
+            )
+            locked_payment.status = Payment.Status.FAILED
+            locked_payment.save(update_fields=["status", "updated_at"])
             record_audit(
                 action="payment.failed",
                 entity_type="payment",
-                entity_id=payment.pk,
+                entity_id=locked_payment.pk,
                 after={
-                    "sale": str(payment.sale_id),
-                    "method": payment.method,
+                    "sale": str(locked_payment.sale_id),
+                    "method": locked_payment.method,
                     "error": str(exc)[:255],
                 },
             )
-            release_mpesa_stock_reservation(sale=payment.sale)
-            provider_error = exc
-        else:
-            attempt.checkout_request_id = initiation.checkout_request_id
-            attempt.request_payload = initiation.request_payload
-            attempt.response_payload = initiation.response_payload
-            attempt.provider_amount = initiation.provider_amount
-            attempt.save(
-                update_fields=[
-                    "checkout_request_id",
-                    "request_payload",
-                    "response_payload",
-                    "provider_amount",
-                ]
-            )
-            record_audit(
-                action="payment.initiated",
-                entity_type="payment",
-                entity_id=payment.pk,
-                after={
-                    "sale": str(payment.sale_id),
-                    "method": payment.method,
-                    "provider": provider.provider_name,
-                    "checkout_request_id": initiation.checkout_request_id,
-                },
-            )
+            release_mpesa_stock_reservation(sale=locked_payment.sale)
+        raise
 
-    if provider_error is not None:
-        raise provider_error
+    with transaction.atomic():
+        attempt = PaymentAttempt.objects.select_for_update().get(pk=attempt.pk)
+        attempt.checkout_request_id = initiation.checkout_request_id
+        attempt.request_payload = initiation.request_payload
+        attempt.response_payload = initiation.response_payload
+        attempt.provider_amount = initiation.provider_amount
+        attempt.save(
+            update_fields=[
+                "checkout_request_id",
+                "request_payload",
+                "response_payload",
+                "provider_amount",
+            ]
+        )
+        record_audit(
+            action="payment.initiated",
+            entity_type="payment",
+            entity_id=payment.pk,
+            after={
+                "sale": str(payment.sale_id),
+                "method": payment.method,
+                "provider": provider.provider_name,
+                "checkout_request_id": initiation.checkout_request_id,
+            },
+        )
 
+    payment.refresh_from_db()
     return payment
-
 
 def _attempt_for(payment) -> PaymentAttempt | None:
     """The attempt that carries the provider's request id, newest first."""
