@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import api, { apiError, clearSession } from '../services/api';
+import { loginAndLoadProfile } from '../services/loginSession';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, ArrowUpRight, Check, CircleDollarSign, Lock, ShieldCheck,
@@ -27,35 +28,19 @@ const Login = () => {
     setError('');
     setSubmitting(true);
 
-    // Do not let an old/stale access token be attached to login or survive a
-    // partially completed login if the profile request fails.
-    clearSession();
-
     try {
-      // Django REST Framework Simple JWT returns access and refresh tokens.
-      const { data } = await api.post('/auth/login/', { username: username.trim(), password });
-      if (!data?.access || !data?.refresh) {
-        throw new Error('The server response did not include valid access and refresh tokens.');
-      }
-
-      // Keep the existing storage keys so the rest of the app's auth guards
-      // and request interceptor continue to use the same session contract.
-      localStorage.setItem('token', data.access);
-      localStorage.setItem('refreshToken', data.refresh);
-
-      // Django exposes the authoritative roles, permissions and branch data
-      // separately; do not invent a user object from the token response.
-      const profile = await api.get('/auth/me/');
-      localStorage.setItem('user', JSON.stringify(profile.data));
+      const profile = await loginAndLoadProfile({
+        api,
+        username,
+        password,
+        storage: window.localStorage,
+        clearSession,
+      });
 
       window.dispatchEvent(new Event('zenpos:auth'));
-      const roles = Array.isArray(profile.data?.roles) ? profile.data.roles : [];
+      const roles = Array.isArray(profile?.roles) ? profile.roles : [];
       navigate(roles.includes('HR_MANAGER') || roles.includes('MANAGER') ? '/dashboard' : '/pos');
     } catch (err) {
-      // Login is only complete once /auth/me/ succeeds. If it fails, remove
-      // the newly issued tokens so the route guard cannot reuse a partial
-      // session and send those invalid credentials to the dashboard.
-      clearSession();
       setError(apiError(err, err?.message || 'Authentication failed'));
     } finally {
       setSubmitting(false);
