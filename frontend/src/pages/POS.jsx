@@ -46,51 +46,6 @@ const isTypingTarget = (target) =>
   target instanceof HTMLElement &&
   (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
 
-/**
- * Print through a hidden iframe.
- *
- * A popup window is blocked by default in most browsers and the cashier has to
- * discover that during a sale. An iframe in the page cannot be blocked, and the
- * receipt endpoint needs the Authorization header, so the HTML is fetched with
- * axios and written in.
- */
-const printHtml = (html) => new Promise((resolve, reject) => {
-  const frame = document.createElement('iframe');
-  frame.setAttribute('aria-hidden', 'true');
-  frame.title = 'ZenPOS receipt print frame';
-  frame.style.position = 'fixed';
-  frame.style.right = '0';
-  frame.style.bottom = '0';
-  frame.style.width = '0';
-  frame.style.height = '0';
-  frame.style.border = '0';
-  frame.onload = () => {
-    try {
-      const printWindow = frame.contentWindow;
-      if (!printWindow) throw new Error('The receipt print frame is unavailable.');
-      printWindow.focus();
-      printWindow.print();
-      // Browser APIs cannot tell whether paper physically printed or was cancelled.
-      window.setTimeout(() => frame.remove(), 1000);
-      resolve();
-    } catch (error) {
-      frame.remove();
-      reject(error);
-    }
-  };
-  try {
-    document.body.appendChild(frame);
-    const frameDocument = frame.contentWindow?.document;
-    if (!frameDocument) throw new Error('The receipt print frame is unavailable.');
-    frameDocument.open();
-    frameDocument.write(html);
-    frameDocument.close();
-  } catch (error) {
-    frame.remove();
-    reject(error);
-  }
-});
-
 const Shortcuts = ({ open, onClose }) => {
   if (!open) return null;
   const rows = [
@@ -715,15 +670,18 @@ export default function POS() {
     setReceiptError('');
     setReceiptStage('processing');
     try {
-      const { data } = await api.get(`/sales/${outcome.saleId}/receipt/?paper=80mm`, {
+      const { data: receiptHtml } = await api.get(`/sales/${outcome.saleId}/receipt/?paper=80mm`, {
         responseType: 'text',
       });
+      if (typeof receiptHtml !== 'string' || !receiptHtml.trim()) {
+        throw new Error('The receipt service returned an empty receipt.');
+      }
+      // Play the in-app paper-feed animation only. Do not call window.print():
+      // the browser print dialog is intentionally not opened automatically.
       setReceiptStage('printing');
-      // Let React paint the printer and play the paper-feed animation before
-      // opening the browser's native print dialog (which blocks page animation).
       await new Promise((resolve) => window.setTimeout(resolve, 1850));
-      await printHtml(data);
       setReceiptStage('ready');
+      toast.success('Receipt prepared. No print dialog was opened.');
     } catch (error) {
       const message = apiError(error, 'The receipt could not be prepared. Check the connection and try again.');
       setReceiptError(message);
@@ -892,7 +850,7 @@ export default function POS() {
           </dl>
           <div className="flex flex-col gap-3 border-t border-slate-800 p-6 sm:flex-row">
             <button className="btn-primary flex-1" onClick={printReceipt}>
-              <Printer size={17} /> Print receipt <kbd className="kbd kbd--dark">F8</kbd>
+              <Printer size={17} /> Animate receipt <kbd className="kbd kbd--dark">F8</kbd>
             </button>
             <button className="btn-secondary flex-1" onClick={resetSale}>
               New sale <kbd className="kbd kbd--dark">Enter</kbd>
