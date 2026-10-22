@@ -870,7 +870,7 @@ export default function POS() {
             <h1 className="text-xl font-black text-white">Sale completed</h1>
             <p className="mt-1 text-sm text-amber-200/80">{outcome.saleNumber}</p>
           </div>
-          <ReceiptPrinter stage={receiptStage} message={receiptError} />
+          <ReceiptPrinter stage={receiptStage} message={receiptError} total={outcome.total} saleNumber={outcome.saleNumber} method={outcome.method} reference={outcome.reference} />
           <dl className="grid gap-4 p-6 sm:grid-cols-2">
             <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
               <dt className="text-xs uppercase tracking-wider text-slate-500">Total</dt>
