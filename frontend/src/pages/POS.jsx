@@ -6,6 +6,7 @@ import {
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
+import ReceiptPrinter from '../components/ReceiptPrinter';
 import { usePOSStore } from '../store/posStore';
 
 const money = (value) => Number(value || 0).toLocaleString('en-KE', {
@@ -53,25 +54,42 @@ const isTypingTarget = (target) =>
  * receipt endpoint needs the Authorization header, so the HTML is fetched with
  * axios and written in.
  */
-const printHtml = (html) => {
+const printHtml = (html) => new Promise((resolve, reject) => {
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
+  frame.title = 'ZenPOS receipt print frame';
   frame.style.position = 'fixed';
   frame.style.right = '0';
   frame.style.bottom = '0';
   frame.style.width = '0';
   frame.style.height = '0';
   frame.style.border = '0';
-  document.body.appendChild(frame);
-  frame.contentWindow.document.open();
-  frame.contentWindow.document.write(html);
-  frame.contentWindow.document.close();
   frame.onload = () => {
-    frame.contentWindow.focus();
-    frame.contentWindow.print();
-    setTimeout(() => frame.remove(), 1000);
+    try {
+      const printWindow = frame.contentWindow;
+      if (!printWindow) throw new Error('The receipt print frame is unavailable.');
+      printWindow.focus();
+      printWindow.print();
+      // Browser APIs cannot tell whether paper physically printed or was cancelled.
+      window.setTimeout(() => frame.remove(), 1000);
+      resolve();
+    } catch (error) {
+      frame.remove();
+      reject(error);
+    }
   };
-};
+  try {
+    document.body.appendChild(frame);
+    const frameDocument = frame.contentWindow?.document;
+    if (!frameDocument) throw new Error('The receipt print frame is unavailable.');
+    frameDocument.open();
+    frameDocument.write(html);
+    frameDocument.close();
+  } catch (error) {
+    frame.remove();
+    reject(error);
+  }
+});
 
 const Shortcuts = ({ open, onClose }) => {
   if (!open) return null;
@@ -216,6 +234,8 @@ export default function POS() {
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [outcome, setOutcome] = useState(null);
+  const [receiptStage, setReceiptStage] = useState('idle');
+  const [receiptError, setReceiptError] = useState('');
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   const searchRef = useRef(null);
@@ -264,6 +284,8 @@ export default function POS() {
     setMethod('');
     setCustomerId('');
     setOutcome(null);
+    setReceiptStage('idle');
+    setReceiptError('');
     setStatusMessage('');
     setStep('sale');
     searchRef.current?.focus();
@@ -689,14 +711,21 @@ export default function POS() {
   };
 
   const printReceipt = async () => {
-    if (!outcome?.saleId) return;
+    if (!outcome?.saleId || receiptStage === 'processing' || receiptStage === 'printing') return;
+    setReceiptError('');
+    setReceiptStage('processing');
     try {
       const { data } = await api.get(`/sales/${outcome.saleId}/receipt/?paper=80mm`, {
         responseType: 'text',
       });
-      printHtml(data);
+      setReceiptStage('printing');
+      await printHtml(data);
+      setReceiptStage('ready');
     } catch (error) {
-      toast.error(apiError(error, 'The receipt could not be prepared.'));
+      const message = apiError(error, 'The receipt could not be prepared. Check the connection and try again.');
+      setReceiptError(message);
+      setReceiptStage('error');
+      toast.error(message);
     }
   };
 
@@ -841,6 +870,7 @@ export default function POS() {
             <h1 className="text-xl font-black text-white">Sale completed</h1>
             <p className="mt-1 text-sm text-amber-200/80">{outcome.saleNumber}</p>
           </div>
+          <ReceiptPrinter stage={receiptStage} message={receiptError} />
           <dl className="grid gap-4 p-6 sm:grid-cols-2">
             <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
               <dt className="text-xs uppercase tracking-wider text-slate-500">Total</dt>
