@@ -160,3 +160,29 @@ body { background: var(--zen-paper); color: var(--zen-ink); }
  .zen-page h1 { font-size: 1.65rem; }
  .zen-page .panel-header { align-items: stretch; }
 }
+
+
+/* Animated checkout receipt feedback. */
+.receipt-printer { display:flex; align-items:center; gap:1rem; margin:0 1.5rem 1.5rem; padding:1rem 1.125rem; border:1px solid var(--zen-line); border-radius:14px; background:#fffdf9; color:var(--zen-ink); }
+.receipt-printer__visual { position:relative; display:grid; flex:0 0 76px; width:76px; height:72px; place-items:end center; }
+.receipt-printer__machine { z-index:1; display:grid; width:64px; height:44px; place-items:center; border:1px solid #d9d2c6; border-radius:9px; background:#f0ece4; color:#39352f; }
+.receipt-printer__slot { position:absolute; bottom:8px; width:40px; height:3px; border-radius:99px; background:#8c8478; }
+.receipt-printer__paper { position:absolute; top:0; left:25px; display:flex; width:27px; height:34px; flex-direction:column; gap:4px; padding:7px 5px; border:1px solid #ddd6ca; background:white; box-shadow:0 2px 5px #1717150c; }
+.receipt-printer__paper span { display:block; width:100%; height:2px; background:#d5cfc5; }
+.receipt-printer__paper span:last-child { width:65%; }
+.receipt-printer--active .receipt-printer__paper--processing,.receipt-printer--active .receipt-printer__paper--printing { animation:receipt-paper-feed 1.1s ease-in-out infinite; }
+.receipt-printer__status-icon { position:absolute; right:0; bottom:0; z-index:2; display:grid; width:27px; height:27px; place-items:center; border:2px solid #fffdf9; border-radius:50%; background:#f1e9dc; color:#6e6253; }
+.receipt-printer--active .receipt-printer__status-icon { color:var(--zen-coral); }
+.receipt-printer--success .receipt-printer__status-icon { background:#e0f2e7; color:#187344; }
+.receipt-printer--error .receipt-printer__status-icon { background:#fee7e3; color:#b42318; }
+.receipt-printer__copy { min-width:0; flex:1; }
+.receipt-printer__eyebrow { margin:0 0 .25rem; color:var(--zen-muted); font-size:.625rem; font-weight:800; letter-spacing:.12em; }
+.receipt-printer__copy h2 { margin:0; color:var(--zen-ink); font-size:.95rem; font-weight:800; }
+.receipt-printer__copy p:last-child { margin:.25rem 0 0; color:var(--zen-muted); font-size:.8rem; line-height:1.45; }
+.receipt-printer__spinner { flex:0 0 auto; color:var(--zen-coral); animation:receipt-spin .9s linear infinite; }
+.receipt-printer--success .receipt-printer__paper { animation:receipt-settle .25s ease-out both; }
+@keyframes receipt-paper-feed { 0%,100% { transform:translateY(5px); opacity:.7; } 50% { transform:translateY(-3px); opacity:1; } }
+@keyframes receipt-spin { to { transform:rotate(360deg); } }
+@keyframes receipt-settle { from { transform:translateY(-5px); } to { transform:translateY(0); } }
+@media (prefers-reduced-motion:reduce) { .receipt-printer *, .receipt-printer *::before, .receipt-printer *::after { animation-duration:.01ms!important; animation-iteration-count:1!important; } }
+@media (max-width:480px) { .receipt-printer { margin-right:1rem; margin-left:1rem; gap:.75rem; padding:.875rem; } .receipt-printer__visual { flex-basis:62px; width:62px; } .receipt-printer__machine { width:56px; } .receipt-printer__paper { left:18px; } }
