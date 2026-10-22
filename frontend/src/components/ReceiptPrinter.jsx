@@ -3,28 +3,28 @@ import { AlertTriangle, CheckCircle2, LoaderCircle, Printer } from 'lucide-react
 
 const stages = {
   idle: {
-    title: 'Receipt printer ready',
-    detail: 'Your sale is complete. Print the receipt when ready.',
+    title: 'Receipt preview',
+    detail: 'Your sale is complete. View the animated receipt when ready.',
     state: 'Ready',
   },
   processing: {
-    title: 'Processing receipt',
-    detail: 'Retrieving the saved receipt from ZenPOS…',
-    state: 'Processing',
+    title: 'Preparing receipt preview',
+    detail: 'Getting the receipt preview ready…',
+    state: 'Preparing',
   },
   printing: {
-    title: 'Printing your receipt',
-    detail: 'Sending the saved receipt to the selected local printer…',
-    state: 'Printing',
+    title: 'Animating your receipt',
+    detail: 'Watch the receipt paper feed out of the ZenPOS printer animation.',
+    state: 'Animating',
   },
   ready: {
-    title: 'Receipt ready',
-    detail: 'The receipt was sent to the selected printer.',
-    state: 'Ready to print',
+    title: 'Receipt preview ready',
+    detail: 'This is a visual preview only. No printer or print dialog is required.',
+    state: 'Preview ready',
   },
   error: {
-    title: 'Receipt could not be prepared',
-    detail: 'The saved receipt could not be loaded. Try printing again.',
+    title: 'Receipt preview unavailable',
+    detail: 'The receipt preview could not be prepared. Try viewing it again.',
     state: 'Error',
   },
 };
