@@ -60,7 +60,7 @@ const printHtml = (html) => new Promise((resolve, reject) => {
     return;
   }
   const trimmed = html.trim();
-  if (!/<(\\!doctype|html|body|main|div|table)\\b/i.test(trimmed)) {
+  if (!/<!doctype\\b|<(html|body|main|div|table)\\b/i.test(trimmed)) {
     reject(new Error('ZenPOS did not return receipt HTML. Refresh the sale and try again.'));
     return;
   }
