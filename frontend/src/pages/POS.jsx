@@ -719,6 +719,9 @@ export default function POS() {
         responseType: 'text',
       });
       setReceiptStage('printing');
+      // Let React paint the printer and play the paper-feed animation before
+      // opening the browser's native print dialog (which blocks page animation).
+      await new Promise((resolve) => window.setTimeout(resolve, 1850));
       await printHtml(data);
       setReceiptStage('ready');
     } catch (error) {
