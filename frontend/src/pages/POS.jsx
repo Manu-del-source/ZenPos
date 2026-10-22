@@ -750,7 +750,7 @@ export default function POS() {
       });
       setReceiptStage('printing');
       await printHtml(data);
-      setReceiptStage('ready');
+      setReceiptStage('complete');
     } catch (error) {
       const message = apiError(error, 'The receipt could not be prepared. Check the connection and try again.');
       setReceiptError(message);
