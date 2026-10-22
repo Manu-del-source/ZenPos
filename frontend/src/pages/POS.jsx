@@ -1,13 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, Barcode, CheckCircle2, ChevronLeft, CloudOff, CreditCard, Minus,
-  Package, Plus, Printer, RefreshCw, Search, Smartphone, Trash2, UserRound, Wallet, X,
+  Package, Plus, RefreshCw, Search, Smartphone, Trash2, UserRound, Wallet, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import qz from 'qz-tray';
 import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
-import ReceiptPrinter from '../components/ReceiptPrinter';
 import { usePOSStore } from '../store/posStore';
 
 const money = (value) => Number(value || 0).toLocaleString('en-KE', {
@@ -190,11 +188,6 @@ export default function POS() {
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [outcome, setOutcome] = useState(null);
-  const [receiptStage, setReceiptStage] = useState('idle');
-  const [receiptError, setReceiptError] = useState('');
-  const [printerNames, setPrinterNames] = useState([]);
-  const [selectedPrinter, setSelectedPrinter] = useState('');
-  const [printerDiscoveryBusy, setPrinterDiscoveryBusy] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   const searchRef = useRef(null);
@@ -243,8 +236,6 @@ export default function POS() {
     setMethod('');
     setCustomerId('');
     setOutcome(null);
-    setReceiptStage('idle');
-    setReceiptError('');
     setStatusMessage('');
     setStep('sale');
     searchRef.current?.focus();
@@ -669,50 +660,6 @@ export default function POS() {
     }
   };
 
-  const discoverReceiptPrinters = async () => {
-    setPrinterDiscoveryBusy(true);
-    setReceiptError('');
-    try {
-      if (!qz.websocket.isActive()) await qz.websocket.connect();
-      const printers = await qz.printers.find();
-      setPrinterNames(printers);
-      setSelectedPrinter((current) => current && printers.includes(current) ? current : (printers[0] || ''));
-      if (!printers.length) toast.error('No printers found. Connect the USB printer, install its OS driver, then try again.');
-      else toast.success(`Found ${printers.length} printer${printers.length === 1 ? '' : 's'}.`);
-    } catch (error) {
-      const message = error?.message || 'Could not connect to the local print service. Install and open QZ Tray on this till, then retry.';
-      setReceiptError(message);
-      toast.error(message);
-    } finally {
-      setPrinterDiscoveryBusy(false);
-    }
-  };
-
-  const printReceipt = async () => {
-    if (!outcome?.saleId || receiptStage === 'processing' || receiptStage === 'printing') return;
-    if (!selectedPrinter) {
-      toast.error('Connect the local print service and select a printer first.');
-      return;
-    }
-    setReceiptError('');
-    setReceiptStage('processing');
-    try {
-      const { data: receiptHtml } = await api.get(`/sales/${outcome.saleId}/receipt/?paper=80mm`, { responseType: 'text' });
-      if (typeof receiptHtml !== 'string' || !receiptHtml.trim()) throw new Error('The receipt service returned an empty receipt.');
-      if (!qz.websocket.isActive()) await qz.websocket.connect();
-      const config = qz.configs.create(selectedPrinter, { units: 'mm', size: { width: 80, height: 200 }, margins: 0 });
-      setReceiptStage('printing');
-      await qz.print(config, [{ type: 'pixel', format: 'html', flavor: 'plain', data: receiptHtml }]);
-      setReceiptStage('ready');
-      toast.success(`Receipt sent to ${selectedPrinter}.`);
-    } catch (error) {
-      const message = error?.message || apiError(error, 'Direct printing failed. Check QZ Tray, the selected printer and its driver.');
-      setReceiptError(message);
-      setReceiptStage('error');
-      toast.error(message);
-    }
-  };
-
   const enterCash = () => {
     if (outcome?.paymentId && outcome?.status !== 'paid') {
       toast.error('Finish or void the M-Pesa payment for this basket first.');
@@ -778,7 +725,6 @@ export default function POS() {
         if (event.key === 'F3' && method !== 'CASH') { event.preventDefault(); enterCash(); }
         if (event.key === 'F4' && method !== 'MPESA') { event.preventDefault(); enterMpesa(); }
       } else if (step === 'done') {
-        if (event.key === 'F8') { event.preventDefault(); printReceipt(); }
         if (event.key === 'Enter') { event.preventDefault(); resetSale(); }
       }
     };
@@ -854,7 +800,6 @@ export default function POS() {
             <h1 className="text-xl font-black text-white">Sale completed</h1>
             <p className="mt-1 text-sm text-amber-200/80">{outcome.saleNumber}</p>
           </div>
-          <ReceiptPrinter stage={receiptStage} message={receiptError} total={outcome.total} saleNumber={outcome.saleNumber} method={outcome.method} reference={outcome.reference} />
           <dl className="grid gap-4 p-6 sm:grid-cols-2">
             <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
               <dt className="text-xs uppercase tracking-wider text-slate-500">Total</dt>
@@ -872,27 +817,9 @@ export default function POS() {
             </div>
           </dl>
           <div className="border-t border-slate-800 p-6">
-            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="min-w-0 flex-1">
-                <label className="mb-2 block text-xs font-semibold text-slate-400" htmlFor="receipt-printer-select">USB receipt printer</label>
-                <select id="receipt-printer-select" className="input w-full" value={selectedPrinter} onChange={(event) => setSelectedPrinter(event.target.value)}>
-                  <option value="">Select a printer after connecting…</option>
-                  {printerNames.map((name) => <option key={name} value={name}>{name}</option>)}
-                </select>
-                <p className="mt-2 text-xs text-slate-500">Requires QZ Tray running on this till and the USB printer installed in your operating system.</p>
-              </div>
-              <button className="btn-secondary" onClick={discoverReceiptPrinters} disabled={printerDiscoveryBusy}>
-                {printerDiscoveryBusy ? 'Searching…' : 'Find printers'}
-              </button>
-            </div>
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <button className="btn-primary flex-1" onClick={printReceipt} disabled={!selectedPrinter || receiptStage === 'processing' || receiptStage === 'printing'}>
-                <Printer size={17} /> Print receipt directly <kbd className="kbd kbd--dark">F8</kbd>
-              </button>
-              <button className="btn-secondary flex-1" onClick={resetSale}>
-                New sale <kbd className="kbd kbd--dark">Enter</kbd>
-              </button>
-            </div>
+            <button className="btn-primary w-full" onClick={resetSale}>
+              New sale <kbd className="kbd kbd--dark">Enter</kbd>
+            </button>
           </div>
         </section>
       </div>
