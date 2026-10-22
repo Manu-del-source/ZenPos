@@ -1,29 +1,75 @@
 import React from 'react';
-import { CheckCircle2, LoaderCircle, Printer, AlertTriangle } from 'lucide-react';
+import { CheckCircle2, CircleNotch, Printer, AlertTriangle } from 'lucide-react';
+
+const stages = {
+  idle: {
+    title: 'Receipt printer',
+    detail: 'Your sale is complete. Print the receipt when ready.',
+    state: 'Ready',
+  },
+  processing: {
+    title: 'Preparing your receipt',
+    detail: 'Fetching the receipt for this sale…',
+    state: 'Processing',
+  },
+  printing: {
+    title: 'Printing receipt',
+    detail: 'Your receipt is being sent to the browser print dialog…',
+    state: 'Printing',
+  },
+  complete: {
+    title: 'Receipt ready',
+    detail: 'The print dialog has opened. Choose your printer and confirm the paper settings.',
+    state: 'Ready to print',
+  },
+  error: {
+    title: 'Receipt could not be prepared',
+    detail: 'The receipt could not be loaded. Try printing again.',
+    state: 'Error',
+  },
+};
+
+function ReceiptPrinterMachine({ stage }) {
+  const busy = stage === 'processing' || stage === 'printing';
+  const complete = stage === 'complete';
+  const failed = stage === 'error';
+  return (
+    <div className={`receipt-printer__machine receipt-printer__machine--${stage}`} aria-hidden="true">
+      <div className="receipt-printer__screen">
+        {busy ? <CircleNotch className="receipt-printer__screen-icon" size={17} /> : complete ? <CheckCircle2 size={17} /> : failed ? <AlertTriangle size={17} /> : <Printer size={17} />}
+      </div>
+      <div className="receipt-printer__slot" />
+      <div className={`receipt-printer__output receipt-printer__output--${stage}`}>
+        <div className="receipt-printer__paper">
+          <span className="receipt-printer__paper-brand">ZENPOS</span>
+          <span className="receipt-printer__paper-line receipt-printer__paper-line--long" />
+          <span className="receipt-printer__paper-line" />
+          <span className="receipt-printer__paper-line receipt-printer__paper-line--short" />
+          <span className="receipt-printer__paper-divider" />
+          <span className="receipt-printer__paper-line" />
+          <span className="receipt-printer__paper-line receipt-printer__paper-line--long" />
+          <span className="receipt-printer__paper-total" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function ReceiptPrinter({ stage = 'idle', message = '' }) {
-  const states = {
-    idle: { icon: Printer, title: 'Receipt ready', detail: 'Print a receipt for this completed sale.', tone: 'receipt-printer--idle' },
-    processing: { icon: LoaderCircle, title: 'Preparing receipt', detail: 'Retrieving the authenticated receipt from ZenPOS…', tone: 'receipt-printer--active' },
-    printing: { icon: Printer, title: 'Sending to printer', detail: 'Opening the browser print dialog…', tone: 'receipt-printer--active' },
-    ready: { icon: CheckCircle2, title: 'Receipt ready to print', detail: 'The print dialog is open. Confirm the printer and paper settings there.', tone: 'receipt-printer--success' },
-    error: { icon: AlertTriangle, title: 'Could not prepare receipt', detail: message || 'Check the connection and try again.', tone: 'receipt-printer--error' },
-  };
-  const current = states[stage] || states.idle;
-  const Icon = current.icon;
+  const current = stages[stage] || stages.idle;
+  const busy = stage === 'processing' || stage === 'printing';
+  const failed = stage === 'error';
   return (
-    <section className={`receipt-printer ${current.tone}`} role="status" aria-live="polite" aria-atomic="true">
-      <div className="receipt-printer__visual" aria-hidden="true">
-        <div className={`receipt-printer__paper receipt-printer__paper--${stage}`}><span /><span /><span /></div>
-        <div className="receipt-printer__machine"><Printer size={24} strokeWidth={1.8} /><div className="receipt-printer__slot" /></div>
-        <span className="receipt-printer__status-icon"><Icon size={17} /></span>
-      </div>
+    <section className={`receipt-printer receipt-printer--${stage}`} role="status" aria-live="polite" aria-atomic="true">
+      <ReceiptPrinterMachine stage={stage} />
       <div className="receipt-printer__copy">
-        <p className="receipt-printer__eyebrow">ZENPOS RECEIPT</p>
+        <p className="receipt-printer__eyebrow">CHECKOUT STATUS</p>
         <h2>{current.title}</h2>
-        <p>{stage === 'error' ? current.detail : message || current.detail}</p>
+        <p>{message || current.detail}</p>
+        <span className="receipt-printer__state">{current.state}</span>
       </div>
-      {(stage === 'processing' || stage === 'printing') && <LoaderCircle className="receipt-printer__spinner" size={19} aria-label="Working" />}
+      {busy && <CircleNotch className="receipt-printer__spinner" size={20} aria-label="Working" />}
+      {failed && <AlertTriangle className="receipt-printer__error-icon" size={20} aria-hidden="true" />}
     </section>
   );
 }
