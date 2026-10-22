@@ -702,7 +702,7 @@ export default function POS() {
       if (!qz.websocket.isActive()) await qz.websocket.connect();
       const config = qz.configs.create(selectedPrinter, { units: 'mm', size: { width: 80, height: 200 }, margins: 0 });
       setReceiptStage('printing');
-      await qz.print(config, [{ type: 'html', format: 'plain', data: receiptHtml }]);
+      await qz.print(config, [{ type: 'pixel', format: 'html', flavor: 'plain', data: receiptHtml }]);
       setReceiptStage('ready');
       toast.success(`Receipt sent to ${selectedPrinter}.`);
     } catch (error) {
