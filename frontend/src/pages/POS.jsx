@@ -55,37 +55,67 @@ const isTypingTarget = (target) =>
  * axios and written in.
  */
 const printHtml = (html) => new Promise((resolve, reject) => {
+  if (typeof html !== 'string' || !html.trim()) {
+    reject(new Error('ZenPOS returned an empty receipt. No print dialog was opened.'));
+    return;
+  }
+  const trimmed = html.trim();
+  if (!/<(\\!doctype|html|body|main|div|table)\\b/i.test(trimmed)) {
+    reject(new Error('ZenPOS did not return receipt HTML. Refresh the sale and try again.'));
+    return;
+  }
+
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
   frame.title = 'ZenPOS receipt print frame';
-  frame.style.position = 'fixed';
-  frame.style.right = '0';
-  frame.style.bottom = '0';
-  frame.style.width = '0';
-  frame.style.height = '0';
-  frame.style.border = '0';
+  // Do not use a zero-sized iframe: Chromium can open a blank print preview
+  // when the print document has no layout viewport.
+  Object.assign(frame.style, {
+    position: 'fixed',
+    left: '-10000px',
+    top: '0',
+    width: '80mm',
+    height: '100vh',
+    border: '0',
+    opacity: '0',
+    pointerEvents: 'none',
+  });
+
+  let settled = false;
+  const cleanup = () => window.setTimeout(() => frame.remove(), 1500);
   frame.onload = () => {
+    if (settled) return;
     try {
       const printWindow = frame.contentWindow;
-      if (!printWindow) throw new Error('The receipt print frame is unavailable.');
+      const printDocument = printWindow?.document;
+      if (!printWindow || !printDocument || !printDocument.body?.textContent?.trim()) {
+        throw new Error('The receipt loaded without any printable content. Please retry.');
+      }
+      settled = true;
       printWindow.focus();
       printWindow.print();
-      // Browser APIs cannot tell whether paper physically printed or was cancelled.
-      window.setTimeout(() => frame.remove(), 1000);
+      // The browser cannot confirm that paper physically printed.
+      cleanup();
       resolve();
     } catch (error) {
+      settled = true;
       frame.remove();
       reject(error);
     }
   };
+  frame.onerror = () => {
+    if (settled) return;
+    settled = true;
+    frame.remove();
+    reject(new Error('The receipt document failed to load. Please retry.'));
+  };
   try {
     document.body.appendChild(frame);
-    const frameDocument = frame.contentWindow?.document;
-    if (!frameDocument) throw new Error('The receipt print frame is unavailable.');
-    frameDocument.open();
-    frameDocument.write(html);
-    frameDocument.close();
+    // Assign srcdoc only after onload is registered. This avoids racing the
+    // initial about:blank load against document.write/close.
+    frame.srcdoc = trimmed;
   } catch (error) {
+    settled = true;
     frame.remove();
     reject(error);
   }
