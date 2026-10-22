@@ -14,12 +14,12 @@ const stages = {
   },
   printing: {
     title: 'Printing your receipt',
-    detail: 'Preparing the receipt for the browser print dialog…',
+    detail: 'Sending the saved receipt to the selected local printer…',
     state: 'Printing',
   },
   ready: {
     title: 'Receipt ready',
-    detail: 'The print dialog has opened. Confirm the printer and paper settings.',
+    detail: 'The receipt was sent to the selected printer.',
     state: 'Ready to print',
   },
   error: {
