@@ -4,6 +4,7 @@ import {
   Package, Plus, Printer, RefreshCw, Search, Smartphone, Trash2, UserRound, Wallet, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import qz from 'qz-tray';
 import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
 import ReceiptPrinter from '../components/ReceiptPrinter';
@@ -191,6 +192,9 @@ export default function POS() {
   const [outcome, setOutcome] = useState(null);
   const [receiptStage, setReceiptStage] = useState('idle');
   const [receiptError, setReceiptError] = useState('');
+  const [printerNames, setPrinterNames] = useState([]);
+  const [selectedPrinter, setSelectedPrinter] = useState('');
+  const [printerDiscoveryBusy, setPrinterDiscoveryBusy] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   const searchRef = useRef(null);
@@ -665,25 +669,44 @@ export default function POS() {
     }
   };
 
+  const discoverReceiptPrinters = async () => {
+    setPrinterDiscoveryBusy(true);
+    setReceiptError('');
+    try {
+      if (!qz.websocket.isActive()) await qz.websocket.connect();
+      const printers = await qz.printers.find();
+      setPrinterNames(printers);
+      setSelectedPrinter((current) => current && printers.includes(current) ? current : (printers[0] || ''));
+      if (!printers.length) toast.error('No printers found. Connect the USB printer, install its OS driver, then try again.');
+      else toast.success(`Found ${printers.length} printer${printers.length === 1 ? '' : 's'}.`);
+    } catch (error) {
+      const message = error?.message || 'Could not connect to the local print service. Install and open QZ Tray on this till, then retry.';
+      setReceiptError(message);
+      toast.error(message);
+    } finally {
+      setPrinterDiscoveryBusy(false);
+    }
+  };
+
   const printReceipt = async () => {
     if (!outcome?.saleId || receiptStage === 'processing' || receiptStage === 'printing') return;
+    if (!selectedPrinter) {
+      toast.error('Connect the local print service and select a printer first.');
+      return;
+    }
     setReceiptError('');
     setReceiptStage('processing');
     try {
-      const { data: receiptHtml } = await api.get(`/sales/${outcome.saleId}/receipt/?paper=80mm`, {
-        responseType: 'text',
-      });
-      if (typeof receiptHtml !== 'string' || !receiptHtml.trim()) {
-        throw new Error('The receipt service returned an empty receipt.');
-      }
-      // Play the in-app paper-feed animation only. Do not call window.print():
-      // the browser print dialog is intentionally not opened automatically.
+      const { data: receiptHtml } = await api.get(`/sales/${outcome.saleId}/receipt/?paper=80mm`, { responseType: 'text' });
+      if (typeof receiptHtml !== 'string' || !receiptHtml.trim()) throw new Error('The receipt service returned an empty receipt.');
+      if (!qz.websocket.isActive()) await qz.websocket.connect();
+      const config = qz.configs.create(selectedPrinter, { units: 'mm', size: { width: 80, height: 200 }, margins: 0 });
       setReceiptStage('printing');
-      await new Promise((resolve) => window.setTimeout(resolve, 1850));
+      await qz.print(config, [{ type: 'html', format: 'plain', data: receiptHtml }]);
       setReceiptStage('ready');
-      toast.success('Receipt prepared. No print dialog was opened.');
+      toast.success(`Receipt sent to ${selectedPrinter}.`);
     } catch (error) {
-      const message = apiError(error, 'The receipt could not be prepared. Check the connection and try again.');
+      const message = error?.message || apiError(error, 'Direct printing failed. Check QZ Tray, the selected printer and its driver.');
       setReceiptError(message);
       setReceiptStage('error');
       toast.error(message);
@@ -848,10 +871,24 @@ export default function POS() {
               </dd>
             </div>
           </dl>
-          <div className="flex flex-col gap-3 border-t border-slate-800 p-6 sm:flex-row">
-            <button className="btn-primary flex-1" onClick={printReceipt}>
-              <Printer size={17} /> Animate receipt <kbd className="kbd kbd--dark">F8</kbd>
-            </button>
+          <div className="border-t border-slate-800 p-6">
+            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="min-w-0 flex-1">
+                <label className="mb-2 block text-xs font-semibold text-slate-400" htmlFor="receipt-printer-select">USB receipt printer</label>
+                <select id="receipt-printer-select" className="input w-full" value={selectedPrinter} onChange={(event) => setSelectedPrinter(event.target.value)}>
+                  <option value="">Select a printer after connecting…</option>
+                  {printerNames.map((name) => <option key={name} value={name}>{name}</option>)}
+                </select>
+                <p className="mt-2 text-xs text-slate-500">Requires QZ Tray running on this till and the USB printer installed in your operating system.</p>
+              </div>
+              <button className="btn-secondary" onClick={discoverReceiptPrinters} disabled={printerDiscoveryBusy}>
+                {printerDiscoveryBusy ? 'Searching…' : 'Find printers'}
+              </button>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <button className="btn-primary flex-1" onClick={printReceipt} disabled={!selectedPrinter || receiptStage === 'processing' || receiptStage === 'printing'}>
+                <Printer size={17} /> Print receipt directly <kbd className="kbd kbd--dark">F8</kbd>
+              </button>
             <button className="btn-secondary flex-1" onClick={resetSale}>
               New sale <kbd className="kbd kbd--dark">Enter</kbd>
             </button>
