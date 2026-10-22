@@ -893,6 +893,7 @@ export default function POS() {
               New sale <kbd className="kbd kbd--dark">Enter</kbd>
             </button>
           </div>
+          </div>
         </section>
       </div>
     );
