@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, CircleNotch, Printer, AlertTriangle } from 'lucide-react';
+import { CheckCircle2, LoaderCircle, Printer, AlertTriangle } from 'lucide-react';
 
 const stages = {
   idle: {
@@ -36,7 +36,7 @@ function ReceiptPrinterMachine({ stage }) {
   return (
     <div className={`receipt-printer__machine receipt-printer__machine--${stage}`} aria-hidden="true">
       <div className="receipt-printer__screen">
-        {busy ? <CircleNotch className="receipt-printer__screen-icon" size={17} /> : complete ? <CheckCircle2 size={17} /> : failed ? <AlertTriangle size={17} /> : <Printer size={17} />}
+        {busy ? <LoaderCircle className="receipt-printer__screen-icon" size={17} /> : complete ? <CheckCircle2 size={17} /> : failed ? <AlertTriangle size={17} /> : <Printer size={17} />}
       </div>
       <div className="receipt-printer__slot" />
       <div className={`receipt-printer__output receipt-printer__output--${stage}`}>
@@ -68,7 +68,7 @@ export default function ReceiptPrinter({ stage = 'idle', message = '' }) {
         <p>{message || current.detail}</p>
         <span className="receipt-printer__state">{current.state}</span>
       </div>
-      {busy && <CircleNotch className="receipt-printer__spinner" size={20} aria-label="Working" />}
+      {busy && <LoaderCircle className="receipt-printer__spinner" size={20} aria-label="Working" />}
       {failed && <AlertTriangle className="receipt-printer__error-icon" size={20} aria-hidden="true" />}
     </section>
   );
