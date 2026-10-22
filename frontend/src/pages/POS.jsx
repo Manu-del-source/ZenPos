@@ -890,9 +890,9 @@ export default function POS() {
                 <Printer size={17} /> Print receipt directly <kbd className="kbd kbd--dark">F8</kbd>
               </button>
               <button className="btn-secondary flex-1" onClick={resetSale}>
-              New sale <kbd className="kbd kbd--dark">Enter</kbd>
-            </button>
-          </div>
+                New sale <kbd className="kbd kbd--dark">Enter</kbd>
+              </button>
+            </div>
           </div>
         </section>
       </div>
