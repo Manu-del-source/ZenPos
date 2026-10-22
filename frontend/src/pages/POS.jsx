@@ -6,6 +6,7 @@ import {
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
+import ReceiptPrinter from '../components/ReceiptPrinter';
 import { usePOSStore } from '../store/posStore';
 
 const money = (value) => Number(value || 0).toLocaleString('en-KE', {
@@ -189,6 +190,8 @@ export default function POS() {
   const [statusMessage, setStatusMessage] = useState('');
   const [outcome, setOutcome] = useState(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [receiptStage, setReceiptStage] = useState('idle');
+  const [receiptAnimationKey, setReceiptAnimationKey] = useState(0);
 
   const searchRef = useRef(null);
   const clientRef = useRef(null);
@@ -236,10 +239,18 @@ export default function POS() {
     setMethod('');
     setCustomerId('');
     setOutcome(null);
+    setReceiptStage('idle');
+    setReceiptAnimationKey(0);
     setStatusMessage('');
     setStep('sale');
     searchRef.current?.focus();
   }, [clearCart, stopPolling]);
+
+  useEffect(() => {
+    if (receiptStage !== 'printing') return undefined;
+    const timer = setTimeout(() => setReceiptStage('ready'), 1800);
+    return () => clearTimeout(timer);
+  }, [receiptStage, receiptAnimationKey]);
 
   // --- initial data ------------------------------------------------------
   useEffect(() => {
@@ -816,6 +827,30 @@ export default function POS() {
               </dd>
             </div>
           </dl>
+          <div className="px-6">
+            <button
+              className="btn-secondary w-full"
+              onClick={() => {
+                setReceiptAnimationKey((key) => key + 1);
+                setReceiptStage('printing');
+              }}
+            >
+              {receiptStage === 'idle' ? 'View animated receipt' : 'Replay receipt animation'}
+            </button>
+          </div>
+          {receiptStage !== 'idle' && (
+            <div className="px-2 pt-5 sm:px-4">
+              <ReceiptPrinter
+                key={receiptAnimationKey}
+                stage={receiptStage}
+                message={receiptStage === 'printing' ? 'Watch your receipt feed out below. This is a visual preview only.' : 'Receipt preview ready. No printer or print dialog is needed.'}
+                total={outcome.total}
+                saleNumber={outcome.saleNumber}
+                method={outcome.method}
+                reference={outcome.reference}
+              />
+            </div>
+          )}
           <div className="border-t border-slate-800 p-6">
             <button className="btn-primary w-full" onClick={resetSale}>
               New sale <kbd className="kbd kbd--dark">Enter</kbd>
