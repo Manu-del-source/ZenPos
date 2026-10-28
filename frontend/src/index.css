@@ -29,8 +29,8 @@ input::placeholder, textarea::placeholder { color: #64748b; }
   .panel { @apply rounded-2xl border border-slate-800 bg-slate-900/80 shadow-xl shadow-black/10; }
   .panel-header { @apply flex items-center justify-between border-b border-slate-800 px-5 py-4; }
   .input { @apply w-full rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 text-sm text-white outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10; }
-  .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50; }
-  .btn-secondary { @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm font-bold text-slate-300 transition hover:bg-slate-800 hover:text-white; }
+  .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white transition-all duration-200 hover:bg-blue-500 hover:shadow-lg hover:shadow-blue-500/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none; }
+  .btn-secondary { @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm font-bold text-slate-300 transition-all duration-200 hover:bg-slate-800 hover:text-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50; }
   .panel-title { @apply text-base font-bold text-white; }
   .panel-subtitle { @apply mt-1 text-xs text-slate-500; }
 
@@ -76,10 +76,10 @@ body { background: var(--zen-paper); color: var(--zen-ink); }
 .panel-title { color: var(--zen-ink); }
 .input { border-color: var(--zen-line); background: var(--zen-surface); color: var(--zen-ink); }
 .input:focus { border-color: var(--zen-coral); --tw-ring-color: rgba(255,89,56,.12); }
-.btn-primary { background: var(--zen-coral); }
-.btn-primary:hover { background: var(--zen-coral-hover); }
-.btn-secondary { border-color: var(--zen-line); background: var(--zen-surface); color: var(--zen-ink); }
-.btn-secondary:hover { background: #EEE9DF; color: var(--zen-ink); }
+.btn-primary { background: var(--zen-coral); transition: all 0.2s ease; }
+.btn-primary:hover { background: var(--zen-coral-hover); box-shadow: 0 4px 14px rgba(255,89,56,0.25); transform: translateY(-1px); }
+.btn-secondary { border-color: var(--zen-line); background: var(--zen-surface); color: var(--zen-ink); transition: all 0.2s ease; }
+.btn-secondary:hover { background: #EEE9DF; color: var(--zen-ink); transform: translateY(-1px); }
 .product-tile { border-color: var(--zen-line); background: var(--zen-surface); color: var(--zen-ink); }
 .product-tile:hover { border-color: rgba(255,89,56,.55); background: #FFFCF7; }
 .product-tile--in-cart { border-color: var(--zen-coral); }
