@@ -11,7 +11,10 @@ export const usePOSStore = create((set, get) => ({
   cart: [],
 
   addToCart: (product, quantity = 1) => {
+    if (product.is_active === false || !Number.isFinite(Number(quantity)) || quantity < 1) return;
     const { cart } = get();
+    const current = cart.find((item) => item.id === product.id)?.quantity || 0;
+    if (product.track_inventory && current + quantity > Number(product.stock_level)) return;
     const existing = cart.find((item) => item.id === product.id);
     if (existing) {
       set({
@@ -27,7 +30,12 @@ export const usePOSStore = create((set, get) => ({
   },
 
   setQuantity: (id, quantity) => {
-    const next = Math.max(1, Math.floor(Number(quantity) || 1));
+    const item = get().cart.find((line) => line.id === id);
+    if (!item || !Number.isFinite(Number(quantity))) return;
+    const requested = Math.max(1, Math.floor(Number(quantity) || 1));
+    const next = item.track_inventory
+      ? Math.min(requested, Math.max(1, Number(item.stock_level) || 0))
+      : requested;
     set({
       cart: get().cart.map((item) =>
         item.id === id ? { ...item, quantity: next } : item,
@@ -36,14 +44,8 @@ export const usePOSStore = create((set, get) => ({
   },
 
   updateQuantity: (id, delta) => {
-    const { cart } = get();
-    set({
-      cart: cart.map((item) => {
-        if (item.id !== id) return item;
-        const next = Math.max(1, item.quantity + delta);
-        return { ...item, quantity: next };
-      }),
-    });
+    const item = get().cart.find((line) => line.id === id);
+    if (item) get().setQuantity(id, item.quantity + delta);
   },
 
   removeFromCart: (id) => {

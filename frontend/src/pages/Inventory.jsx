@@ -3,7 +3,7 @@ import api from '../services/api';
 import toast from 'react-hot-toast';
 import { Package, Plus, Pencil, Trash2, Search } from 'lucide-react';
 
-const emptyForm = { name: '', sku: '', price: '', cost_price: '', stock_level: '', low_stock_threshold: 10, track_inventory: true, is_active: true };
+const emptyForm = { name: '', sku: '', barcode: '', price: '', cost_price: '', stock_level: '', low_stock_threshold: 10, track_inventory: true, is_active: true };
 
 const Inventory = ({ user = {} }) => {
   const permissions = Array.isArray(user.permissions) ? user.permissions : [];
@@ -34,6 +34,7 @@ const Inventory = ({ user = {} }) => {
   const handleOpenModal = (product = null) => {
     setEditingProduct(product);
     setFormData(product ? {
+      barcode: product.barcodes?.find((code) => code.is_primary)?.barcode || '',
       name: product.name || '', sku: product.sku || '', price: product.price || '',
       cost_price: product.cost_price || '', stock_level: product.stock_level || 0,
       low_stock_threshold: product.low_stock_threshold ?? 10,
@@ -46,7 +47,7 @@ const Inventory = ({ user = {} }) => {
     e.preventDefault();
     try {
       const payload = {
-        name: formData.name.trim(), sku: formData.sku.trim(),
+        name: formData.name.trim(), sku: formData.sku.trim(), barcode: formData.barcode.trim(),
         price: Number(formData.price), cost_price: Number(formData.cost_price),
         low_stock_threshold: Number(formData.low_stock_threshold),
         track_inventory: formData.track_inventory, is_active: formData.is_active,
@@ -64,7 +65,7 @@ const Inventory = ({ user = {} }) => {
 
       const desiredStock = Number(formData.stock_level);
       const currentStock = Number(product.stock_level || 0);
-      if (desiredStock !== currentStock) {
+      if (canAdjustInventory && desiredStock !== currentStock) {
         await api.post('/adjustments/', {
           product: product.id, quantity: desiredStock - currentStock,
           type: 'ADJUST', notes: editingProduct ? 'Inventory opening balance update' : 'Opening stock',
@@ -124,7 +125,7 @@ const Inventory = ({ user = {} }) => {
         <h3 className="text-2xl font-black mb-8 text-white tracking-tighter uppercase italic">{editingProduct ? 'Update Stock Item' : 'New Inventory Record'}</h3>
         <form onSubmit={handleSubmit} className="space-y-5">
           {[
-            ['name','Part Name','text'], ['sku','SKU / Barcode','text'], ['price','Selling Price','number'],
+            ['name','Part Name','text'], ['sku','SKU','text'], ['barcode','Primary barcode','text'], ['price','Selling Price','number'],
             ...(canUpdateProducts || canCreateProducts ? [['cost_price','Cost Price','number']] : []),
             ...(canAdjustInventory ? [['stock_level','Opening Stock','number'], ['low_stock_threshold','Low Stock Alert','number']] : []),
           ].map(([key,label,type]) => <div key={key}><label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">{label}</label>
