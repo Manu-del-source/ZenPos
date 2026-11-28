@@ -195,19 +195,18 @@ class TestAttemptOutcomeSync:
         product.refresh_from_db()
         assert product.stock_level == stock_before  # released with the payment
 
-    def test_void_abandons_the_pending_attempt(
-        self, cashier, product, till, branch
-    ):
+    def test_void_cannot_cancel_an_in_flight_stk(self, cashier, product, till, branch):
+        from rest_framework.exceptions import ValidationError
+
         sale = create_mpesa_sale(cashier, product, till, branch=branch)
         payment = pending_mpesa_payment(sale)
-
-        sale = void_sale(sale=sale, actor=cashier, reason="customer left")
-
+        with pytest.raises(ValidationError, match="pending"):
+            void_sale(sale=sale, actor=cashier, reason="customer left")
         payment.refresh_from_db()
-        attempt = payment.attempts.get()
-        assert sale.status == Sale.Status.VOIDED
-        assert payment.status == Payment.Status.FAILED
-        assert attempt.status == Payment.Status.FAILED
+        sale.refresh_from_db()
+        assert sale.status != Sale.Status.VOIDED
+        assert payment.status == Payment.Status.PENDING
+        assert payment.attempts.get().status == Payment.Status.PENDING
 
 
 class TestReaperCommand:

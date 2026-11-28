@@ -292,3 +292,31 @@ def test_duplicate_primary_barcode_does_not_create_product(manager_client, produ
     )
     assert response.status_code == 400
     assert not Product.objects.filter(sku="BREAD-400").exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("branch_id", ["not-a-uuid", "00000000-0000-0000-0000-000000000000"])
+def test_invalid_branch_barcode_lookup_is_not_server_error(
+    authenticated_client, product_barcode, branch_id
+):
+    response = authenticated_client.get(
+        f"{PRODUCTS_URL}search/", {"barcode": product_barcode.barcode, "branch": branch_id}
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_branch_role_does_not_leak_other_branch_stock(
+    api_client, make_user, branch, other_branch, product_barcode
+):
+    from modules.accounts.models import Role, UserRole
+
+    user = make_user("scoped-barcode-reader")
+    user.user_roles.all().delete()
+    UserRole.objects.create(user=user, role=Role.objects.get(name="CASHIER"), branch=branch)
+    api_client.force_authenticate(user=user)
+    response = api_client.get(
+        f"{PRODUCTS_URL}search/",
+        {"barcode": product_barcode.barcode, "branch": str(other_branch.pk)},
+    )
+    assert response.status_code == 403

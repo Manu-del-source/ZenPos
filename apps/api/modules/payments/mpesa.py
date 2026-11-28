@@ -139,7 +139,11 @@ class MpesaProvider(PaymentProvider):
                     "body": response.text[:2000],
                 },
             )
-        token = response.json().get("access_token")
+        try:
+            body = response.json()
+        except ValueError:
+            raise PaymentGatewayError("Invalid M-Pesa token response.") from None
+        token = body.get("access_token") if isinstance(body, dict) else None
         if not token:
             raise PaymentGatewayError("M-Pesa token response contained no access_token.")
         return token
@@ -173,9 +177,12 @@ class MpesaProvider(PaymentProvider):
         if response.status_code != 200:
             raise PaymentGatewayError(
                 f"M-Pesa request to {path} returned {response.status_code}.",
+                uncertain=response.status_code >= 500,
                 request_payload=_redact(payload),
                 response_payload=body,
             )
+        if not isinstance(body, dict):
+            raise PaymentGatewayError("Invalid M-Pesa response shape.", uncertain=True)
         return body
 
     def _timestamp_and_password(self) -> tuple[str, str]:
@@ -220,6 +227,7 @@ class MpesaProvider(PaymentProvider):
             refusal = body.get("errorMessage", "no CheckoutRequestID returned.")
             raise PaymentGatewayError(
                 f"M-Pesa STK push was refused: {refusal}",
+                uncertain=not bool(body.get("errorCode")),
                 request_payload=_redact(payload),
                 response_payload=body,
             )
@@ -287,7 +295,9 @@ class MpesaProvider(PaymentProvider):
         amount = None
         if "Amount" in metadata:
             try:
-                amount = Decimal(str(metadata["Amount"])).quantize(Decimal("0.01"))
+                amount = Decimal(str(metadata["Amount"]))
+                if not amount.is_finite() or amount <= 0:
+                    raise PaymentCallbackError("Invalid payment amount.")
             except InvalidOperation:
                 amount = None
 

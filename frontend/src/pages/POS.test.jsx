@@ -22,6 +22,7 @@ async function scan(code) {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  vi.useFakeTimers();
   const storage = { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() };
   vi.stubGlobal('localStorage', storage);
   vi.stubGlobal('sessionStorage', storage);
@@ -32,7 +33,7 @@ beforeEach(async () => {
   api.get.mockImplementation(async (url) => ({ data: url === '/auth/me/' ? { username: 'cashier' } : url === '/products/search/' ? product : { results: [] } }));
   await act(async () => { view = create(<POS />); });
 });
-afterEach(() => { act(() => view?.unmount()); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => view?.unmount()); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('cashier workflow', () => {
   it('uses exact barcode API, increments scans, and does not fetch a catalogue', async () => {
@@ -79,6 +80,53 @@ describe('cashier workflow', () => {
     expect(JSON.stringify(sessionStorage.setItem.mock.calls)).not.toContain('0722000000');
     await act(async () => button('Waiting').props.onClick());
     expect(api.post).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers a sale-only legacy draft after a lost STK response without initiating a new payment', async () => {
+    act(() => view.unmount());
+    sessionStorage.getItem = (key) => key === 'zenpos.pos.draft' ? JSON.stringify({ saleId: 'saved-sale', phone: '0722000000' }) : null;
+    api.get.mockImplementation(async (url) => ({ data:
+      url === '/auth/me/' ? { username: 'cashier' } :
+      url === '/sales/saved-sale/' ? { id: 'saved-sale', total_amount: '100.00' } :
+      url === '/payments/' ? { results: [{ id: 'saved-payment', method: 'MPESA', status: 'COMPLETED' }] } :
+      url === '/payments/saved-payment/' ? { status: 'COMPLETED', amount: '100.00', sale_number: 'SALE-SAVED' } :
+      { results: [] }
+    }));
+    await act(async () => { view = create(<POS />); });
+    expect(view.root.findByProps({ 'data-receipt': 'saved-sale' })).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(JSON.stringify(sessionStorage.setItem.mock.calls)).not.toContain('0722000000');
+  });
+
+  it('does not offer void controls to a cashier without refund permission', async () => {
+    await scan('123456');
+    act(() => scanInput().props.onKeyDown({ key: 'Enter', preventDefault() {} }));
+    act(() => button('M-Pesa').props.onClick());
+    act(() => view.root.findByProps({ id: 'mpesa-phone' }).props.onChange({ target: { value: '0722000000' } }));
+    api.post.mockResolvedValueOnce({ data: { id: 'sale-mpesa', total_amount: '100.00' } })
+      .mockResolvedValueOnce({ data: { id: 'payment1' } });
+    api.get.mockResolvedValueOnce({ data: { status: 'PENDING' } });
+    await act(async () => button('Send STK push').props.onClick());
+    expect(button('Cancel & void')).toBeUndefined();
+    expect(button('Void sale')).toBeUndefined();
+  });
+
+  it('can check a sale-only recovery after an outage without re-entering a phone or sending STK', async () => {
+    act(() => view.unmount());
+    sessionStorage.getItem = (key) => key === 'zenpos.pos.draft' ? JSON.stringify({ saleId: 'saved-sale' }) : null;
+    let offline = true;
+    api.get.mockImplementation(async (url) => {
+      if (url === '/sales/saved-sale/' && offline) throw new Error('Offline');
+      return { data: url === '/auth/me/' ? { username: 'cashier' } :
+        url === '/sales/saved-sale/' ? { total_amount: '100.00' } :
+        url === '/payments/' ? { results: [{ id: 'recovered', method: 'MPESA', status: 'COMPLETED' }] } :
+        url === '/payments/recovered/' ? { status: 'COMPLETED', amount: '100.00' } : { results: [] } };
+    });
+    await act(async () => { view = create(<POS />); });
+    offline = false;
+    await act(async () => button('Check again').props.onClick());
+    expect(view.root.findByProps({ 'data-receipt': 'saved-sale' })).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
   });
 
 });

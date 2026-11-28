@@ -1,10 +1,11 @@
 from django.db import models
-from django.shortcuts import get_object_or_404
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
+from modules.accounts.permissions import user_has_permission_at_branch
 from modules.branches.models import Branch
 from modules.core.mixins import OrganizationScopedMixin
 from modules.inventory.services import available_for_sale
@@ -97,11 +98,14 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
                 branch_id = request.query_params.get("branch")
                 if branch_id:
                     branch = get_object_or_404(
-                        Branch, pk=branch_id, organization=match.product.organization
+                        Branch, pk=branch_id,
+                        organization=match.product.organization, is_active=True
                     )
                     allowed = set(request.user.branch_access.values_list("branch_id", flat=True))
                     if not request.user.is_superuser and allowed and branch.pk not in allowed:
                         raise PermissionDenied("You are not posted to this branch.")
+                    if not user_has_permission_at_branch(request.user, "products.view", branch.pk):
+                        raise PermissionDenied("You cannot view products at this branch.")
                 data = ProductSerializer(match.product).data
                 if match.product.track_inventory:
                     data["stock_level"] = str(available_for_sale(match.product, branch))

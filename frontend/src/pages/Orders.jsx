@@ -388,7 +388,7 @@ export default function Orders({ user: userProp }) {
                   <button className="btn-secondary" onClick={() => printReceipt(selected.id)}>
                     <Printer size={16} /> Print receipt
                   </button>
-                  {selected.status === 'COMPLETED' && (
+                  {selected.status === 'COMPLETED' && can(user, 'returns.request') && (
                     <button
                       className="btn-secondary"
                       onClick={() => setReturning({

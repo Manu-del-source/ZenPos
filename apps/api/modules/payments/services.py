@@ -4,12 +4,12 @@ Every state change here is atomic with the records that explain it: a payment
 row without its attempt row — or a completion without its webhook event — is
 money that cannot be reconciled. The sales domain calls
 ``complete_cash_payment``; only ``views.py`` calls ``initiate_payment`` and
-``handle_mpesa_callback``, the latter being the one path allowed to mark a
-payment COMPLETED.
+``handle_mpesa_callback``; callbacks and authenticated provider queries are
+the only M-Pesa completion authorities.
 
 Two rules from ADR-0012 shape this file:
 
-- only a verified callback transitions a payment to COMPLETED — never a client
+- only provider-verified results transition a payment to COMPLETED — never a client
   message and never the caller of ``initiate_payment``;
 - a redelivered callback is answered 200 without re-effecting anything, which
   is what the ``webhook_events`` unique constraint provides.
@@ -92,11 +92,9 @@ def outstanding_for(sale) -> Decimal:
     """
     from django.db.models import Sum
 
-    paid = (
-        sale.payments.filter(status=Payment.Status.COMPLETED)
-        .aggregate(total=Sum("amount"))["total"]
-        or Decimal("0")
-    )
+    paid = sale.payments.filter(status=Payment.Status.COMPLETED).aggregate(total=Sum("amount"))[
+        "total"
+    ] or Decimal("0")
     return sale.total_amount - paid
 
 
@@ -166,9 +164,7 @@ def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payme
             attempt.error = str(exc)[:255]
             attempt.request_payload = exc.request_payload or {}
             attempt.response_payload = exc.response_payload or {}
-            attempt.save(
-                update_fields=["status", "error", "request_payload", "response_payload"]
-            )
+            attempt.save(update_fields=["status", "error", "request_payload", "response_payload"])
 
             locked_payment = (
                 Payment.objects.select_for_update().select_related("sale").get(pk=payment.pk)
@@ -218,13 +214,10 @@ def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payme
     payment.refresh_from_db()
     return payment
 
+
 def _attempt_for(payment) -> PaymentAttempt | None:
     """The attempt that carries the provider's request id, newest first."""
-    return (
-        payment.attempts.exclude(checkout_request_id="")
-        .order_by("-attempt_number")
-        .first()
-    )
+    return payment.attempts.exclude(checkout_request_id="").order_by("-attempt_number").first()
 
 
 def expected_provider_amount(payment) -> Decimal:
@@ -350,8 +343,10 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
                 "No pending payment matches this callback's CheckoutRequestID."
             )
 
-        if callback.success and callback.amount is None:
-            raise PaymentCallbackError("Successful callback must include the paid amount.")
+        if callback.success and (callback.amount is None or not callback.provider_reference):
+            raise PaymentCallbackError(
+                "Successful callback must include the paid amount and receipt reference."
+            )
 
         if not _record_webhook_event(
             provider_name=provider.provider_name,
@@ -370,15 +365,21 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
             payment.provider_reference = callback.provider_reference
             payment.save(update_fields=["status", "provider_reference", "updated_at"])
             audit_action = "payment.completed"
+        elif mismatch:
+            # Money may have moved. Preserve the reservation and block retries
+            # until reconciled; a successful provider query alone cannot explain
+            # why this callback reported a different amount.
+            payment.attempts.filter(checkout_request_id=callback.checkout_request_id).update(
+                error="reconciliation_required: callback amount mismatch"
+            )
+            audit_action = "payment.amount_mismatch"
         else:
-            # A success we cannot account for fails closed, so a mis-reported
-            # amount never enters the paid ledger; the audit row keeps the
-            # evidence for whoever reconciles the till. A provider-reported
-            # failure releases the reservation it was holding.
+            # Only a provider-reported failure releases this reservation;
+            # a disputed success above stays pending for reconciliation.
             payment.status = Payment.Status.FAILED
             payment.save(update_fields=["status", "updated_at"])
             release_mpesa_stock_reservation(sale=payment.sale, request=request)
-            audit_action = "payment.amount_mismatch" if mismatch else "payment.failed"
+            audit_action = "payment.failed"
 
         _mark_processed(provider.provider_name, callback.external_id)
         sync_attempt_outcome(payment)
@@ -419,7 +420,7 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
 
 def _amount_matches(payment, reported: Decimal | None) -> bool:
     """Only the exact amount recorded on the provider attempt is proof."""
-    if reported is None:
+    if reported is None or not Decimal(reported).is_finite():
         return False
     expected = expected_provider_amount(payment)
     return abs(Decimal(reported) - Decimal(expected)) <= AMOUNT_TOLERANCE
@@ -444,10 +445,14 @@ def reconcile_pending_payment(*, payment, provider, request=None) -> Payment:
     the payment PENDING — unknowable is not the same as failed.
     """
     attempt = _attempt_for(payment)
-    if attempt is None:
+    if attempt is None or attempt.error.startswith("reconciliation_required:"):
         return payment
 
     result = provider.query(attempt.checkout_request_id)
+    if not isinstance(result, dict):
+        return payment
+    if result.get("CheckoutRequestID", attempt.checkout_request_id) != attempt.checkout_request_id:
+        return payment
     result_code = result.get("ResultCode")
     if result_code is None:
         # 500.001.1001 and friends: the request is not settled yet.

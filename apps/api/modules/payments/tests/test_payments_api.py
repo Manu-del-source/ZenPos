@@ -587,9 +587,9 @@ class TestCallbackAmountIsChecked:
 
         assert response.status_code == 200, response.data
         payment.refresh_from_db()
-        assert payment.status == Payment.Status.FAILED
+        assert payment.status == Payment.Status.PENDING
         product.refresh_from_db()
-        assert product.stock_level == 50  # reservation released, not held
+        assert product.stock_level == 48  # disputed debit must remain reserved
         assert AuditLog.objects.filter(action="payment.amount_mismatch").count() == 1
 
     def test_a_callback_for_a_settled_payment_is_a_duplicate_not_an_error(

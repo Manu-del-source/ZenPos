@@ -9,6 +9,7 @@ import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
 import ReceiptPrinter from '../components/ReceiptPrinter';
 import SaleReceipt from '../components/SaleReceipt';
+import { readDraft, writeDraft } from '../lib/checkoutDraft';
 import { usePOSStore } from '../store/posStore';
 
 const money = (value) => Number(value || 0).toLocaleString('en-KE', {
@@ -19,28 +20,9 @@ const money = (value) => Number(value || 0).toLocaleString('en-KE', {
 const CUSTOMER_PAGE_SIZE = 200;
 const MPESA_POLL_INTERVAL_MS = 2000;
 const MPESA_POLL_ATTEMPTS = 30;
-// The API refuses a second STK push for five minutes after one is issued; the
-// till should say so rather than let the cashier discover it as an error.
-const STK_PENDING_WINDOW_MS = 5 * 60 * 1000;
-
-const DRAFT_KEY = 'zenpos.pos.draft';
-
 const newClientReference = () => {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
   return `ref-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-};
-
-const readDraft = () => {
-  try {
-    return JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
-  } catch {
-    return null;
-  }
-};
-
-const writeDraft = (draft) => {
-  if (draft) sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-  else sessionStorage.removeItem(DRAFT_KEY);
 };
 
 const isTypingTarget = (target) =>
@@ -185,6 +167,7 @@ export default function POS() {
   const [customerId, setCustomerId] = useState('');
   const [step, setStep] = useState('sale');
   const [method, setMethod] = useState('');
+  const [savedSaleTotal, setSavedSaleTotal] = useState(null);
   const [phone, setPhone] = useState('');
   const [cashReceived, setCashReceived] = useState('');
   const [busy, setBusy] = useState(false);
@@ -205,7 +188,7 @@ export default function POS() {
   const pollTimer = useRef(null);
   const mounted = useRef(true);
 
-  const total = getTotal();
+  const total = savedSaleTotal ?? getTotal();
   const subtotal = getSubtotal();
   const taxTotal = getTaxTotal();
   const lineCount = getCount();
@@ -226,6 +209,7 @@ export default function POS() {
     clientRef.current = null;
     saleRef.current = null;
     clearCart();
+    setSavedSaleTotal(null);
     setCashReceived('');
     setPhone('');
     setMethod('');
@@ -334,14 +318,34 @@ export default function POS() {
   // a second sale for the same basket.
   useEffect(() => {
     const draft = readDraft();
-    if (!draft?.paymentId || !draft?.saleId) return;
+    if (!draft?.saleId) return;
     clientRef.current = draft.clientReference || null;
     saleRef.current = draft.saleId;
     setMethod('MPESA');
     setPhone('');
     setStep('payment');
-    setOutcome({ status: 'awaiting', saleId: draft.saleId, paymentId: draft.paymentId, message: 'Resuming the payment this till started before the page reloaded.' });
-    pollPayment(draft.paymentId, draft.saleId);
+    setBusy(true);
+    const resume = async () => {
+      try {
+        const { data: sale } = await api.get(`/sales/${draft.saleId}/`);
+        if (!mounted.current) return;
+        setSavedSaleTotal(Number(sale.total_amount));
+        const payment = draft.paymentId ? { id: draft.paymentId } : await recoverPayment(draft.saleId);
+        if (!mounted.current) return;
+        if (payment) {
+          writeDraft({ ...draft, paymentId: payment.id });
+          setOutcome({ status: 'awaiting', saleId: draft.saleId, paymentId: payment.id });
+          pollPayment(payment.id, draft.saleId);
+        } else {
+          setOutcome({ status: 'failed', saleId: draft.saleId, message: 'Saved sale recovered. No live payment found; check status before retrying.' });
+        }
+      } catch (error) {
+        if (mounted.current) setOutcome({ status: 'stuck', saleId: draft.saleId, paymentId: draft.paymentId, message: apiError(error, 'Recovery unavailable. Do not start another sale for this basket.') });
+      } finally {
+        if (mounted.current) setBusy(false);
+      }
+    };
+    resume();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -513,13 +517,15 @@ export default function POS() {
    * come back. Asking the server beats guessing, and beats starting a second
    * charge for the same basket.
    */
-  const recoverPendingPayment = async (saleId) => {
+  const recoverPayment = async (saleId) => {
     if (!saleId) return null;
     try {
       const { data } = await api.get('/payments/', {
-        params: { sale: saleId, status: 'PENDING' },
+        params: { sale: saleId },
       });
-      return (data?.results || [])[0] || null;
+      const payments = data?.results || [];
+      return payments.find((payment) => payment.method === 'MPESA' && payment.status === 'COMPLETED')
+        || payments.find((payment) => payment.method === 'MPESA' && payment.status === 'PENDING') || null;
     } catch {
       return null;
     }
@@ -530,6 +536,7 @@ export default function POS() {
     if (!sale) {
       const created = await createSale('MPESA');
       sale = created.id;
+      setSavedSaleTotal(Number(created.total_amount ?? total));
       // The sale exists on the server from here on. Remember it before the
       // push so a reload, or a retry, resumes this sale instead of creating a
       // second one and reserving the stock twice.
@@ -579,7 +586,7 @@ export default function POS() {
       const message = !error?.response
         ? 'The connection dropped, and M-Pesa cannot be queued. When it returns, retry — if the sale was created it is picked up, not repeated.'
         : apiError(error, 'The M-Pesa request could not be started.');
-      const existing = await recoverPendingPayment(saleRef.current || saleId);
+      const existing = await recoverPayment(saleRef.current || saleId);
       if (existing) {
         // The push did reach the server: adopt it and keep watching rather
         // than telling the cashier it failed.
@@ -607,11 +614,29 @@ export default function POS() {
     }
   };
 
-  const retryPayment = () => {
+  const retryPayment = async () => {
     if (outcome?.status === 'stuck' && outcome?.paymentId && outcome?.saleId) {
       setOutcome({ status: 'awaiting', saleId: outcome.saleId, paymentId: outcome.paymentId });
       setStatusMessage('Checking the payment status again…');
       pollPayment(outcome.paymentId, outcome.saleId, MPESA_POLL_ATTEMPTS - 1);
+      return;
+    }
+    if (outcome?.status === 'stuck' && outcome?.saleId) {
+      setBusy(true);
+      try {
+        const { data: sale } = await api.get(`/sales/${outcome.saleId}/`);
+        setSavedSaleTotal(Number(sale.total_amount));
+        const payment = await recoverPayment(outcome.saleId);
+        if (payment) {
+          writeDraft({ saleId: outcome.saleId, paymentId: payment.id });
+          setOutcome({ status: 'awaiting', saleId: outcome.saleId, paymentId: payment.id });
+          pollPayment(payment.id, outcome.saleId);
+        } else {
+          setOutcome({ status: 'failed', saleId: outcome.saleId, message: 'No live payment found. Reconcile any reported debit before requesting a new push.' });
+        }
+      } catch (error) {
+        toast.error(apiError(error, 'Status recovery is still unavailable. No new push was sent.'));
+      } finally { setBusy(false); }
       return;
     }
     payMpesa();
@@ -623,6 +648,7 @@ export default function POS() {
       resetSale();
       return;
     }
+    if (!me?.is_superuser && !me?.permissions?.includes('sales.refund')) { toast.error('A supervisor with refund permission must review this sale.'); return; }
     if (!window.confirm('Cancel this sale? Any reserved stock is returned and the sale is marked voided.')) return;
     try {
       await api.post(`/sales/${saleId}/void/`, { reason: 'Cancelled at the till' });
@@ -678,6 +704,7 @@ export default function POS() {
   };
 
   const enterCash = () => {
+    if (scanLock.current || busy) return;
     if (saleRef.current || (outcome?.paymentId && outcome?.status !== 'paid')) {
       toast.error('Finish or void the M-Pesa payment for this basket first.');
       return;
@@ -690,6 +717,7 @@ export default function POS() {
   };
 
   const enterMpesa = () => {
+    if (scanLock.current || busy) return;
     if (saleRef.current || (outcome?.paymentId && outcome?.status !== 'paid')) {
       setStep('payment');
       return;
@@ -987,7 +1015,7 @@ export default function POS() {
             <h1 className="page-title">{method === 'MPESA' ? 'M-Pesa payment' : 'Cash payment'}</h1>
             <p className="page-subtitle">Amount due KES {money(total)}</p>
           </div>
-          {awaiting ? (
+          {awaiting && (me?.is_superuser || me?.permissions?.includes('sales.refund')) ? (
             <button className="btn-secondary" onClick={voidSale} disabled={busy}>
               <X size={16} /> Cancel &amp; void
             </button>
@@ -1101,7 +1129,7 @@ export default function POS() {
                 >
                   {awaiting ? 'Waiting…' : failed || stuck ? 'Check again' : 'Send STK push'} <kbd className="kbd kbd--dark">F8</kbd>
                 </button>
-                {(failed || stuck) && (
+                {(failed || stuck) && (me?.is_superuser || me?.permissions?.includes('sales.refund')) && (
                   <button className="btn-secondary" onClick={voidSale}>
                     Void sale
                   </button>

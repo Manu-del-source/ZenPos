@@ -229,11 +229,7 @@ def test_callback_failure_is_parsed_without_a_receipt():
         "not-a-dict",
         {"Body": {}},
         {"Body": {"stkCallback": {"CheckoutRequestID": "ws_CO_1"}}},
-        {
-            "Body": {
-                "stkCallback": {"CheckoutRequestID": "ws_CO_1", "ResultCode": "zero"}
-            }
-        },
+        {"Body": {"stkCallback": {"CheckoutRequestID": "ws_CO_1", "ResultCode": "zero"}}},
     ],
 )
 def test_malformed_callbacks_raise(payload):
@@ -245,20 +241,74 @@ def test_malformed_callbacks_raise(payload):
 
 def test_real_daraja_name_metadata_is_parsed():
     provider = make_provider(StubTransport())
-    result = provider.handle_callback({"Body": {"stkCallback": {
-        "CheckoutRequestID": "ws-real", "ResultCode": 0,
-        "CallbackMetadata": {"Item": [
-            {"Name": "Amount", "Value": 125},
-            {"Name": "MpesaReceiptNumber", "Value": "TEST-RECEIPT"},
-        ]},
-    }}})
+    result = provider.handle_callback(
+        {
+            "Body": {
+                "stkCallback": {
+                    "CheckoutRequestID": "ws-real",
+                    "ResultCode": 0,
+                    "CallbackMetadata": {
+                        "Item": [
+                            {"Name": "Amount", "Value": 125},
+                            {"Name": "MpesaReceiptNumber", "Value": "TEST-RECEIPT"},
+                        ]
+                    },
+                }
+            }
+        }
+    )
     assert result.amount == Decimal("125.00")
     assert result.provider_reference == "TEST-RECEIPT"
 
 
-@pytest.mark.parametrize("body", [[], {"stkCallback": []}, {"stkCallback": {
-    "CheckoutRequestID": "ws", "ResultCode": 0, "CallbackMetadata": {"Item": [None]},
-}}])
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        {"stkCallback": []},
+        {
+            "stkCallback": {
+                "CheckoutRequestID": "ws",
+                "ResultCode": 0,
+                "CallbackMetadata": {"Item": [None]},
+            }
+        },
+    ],
+)
 def test_malformed_callback_is_rejected(body):
     with pytest.raises(PaymentCallbackError):
         make_provider(StubTransport()).handle_callback({"Body": body})
+
+
+@pytest.mark.parametrize(
+    "status,body", [(503, {"errorMessage": "Unavailable"}), (200, []), (200, {})]
+)
+def test_ambiguous_stk_responses_cannot_authorize_retry(status, body):
+    provider = make_provider(
+        StubTransport(
+            {
+                TOKEN_URL: StubResponse(json_data={"access_token": "tok"}),
+                STK_URL: StubResponse(status_code=status, json_data=body),
+            }
+        )
+    )
+    with pytest.raises(PaymentGatewayError) as error:
+        provider.initiate(payment=FakePayment(), phone="0722000000")
+    assert error.value.uncertain is True
+
+
+@pytest.mark.parametrize("amount", ["NaN", "Infinity", "0", "-1"])
+def test_non_finite_or_non_positive_callback_amount_rejected(amount):
+    provider = make_provider(StubTransport())
+    with pytest.raises(PaymentCallbackError):
+        provider.handle_callback(
+            {
+                "Body": {
+                    "stkCallback": {
+                        "CheckoutRequestID": "ws-invalid",
+                        "ResultCode": 0,
+                        "CallbackMetadata": {"Item": [{"Name": "Amount", "Value": amount}]},
+                    }
+                }
+            }
+        )

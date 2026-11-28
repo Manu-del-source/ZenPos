@@ -79,9 +79,11 @@ python manage.py makemigrations --check --dry-run
 - Uncertain payments without a request ID require operational reconciliation
   with Safaricom. They intentionally remain pending. There is no new manual
   "customer says paid" override. Train operators not to void/re-ring uncertain
-  debits merely to bypass the pending state.
+  debits merely to bypass the pending state. The backend now blocks voids,
+  cash legs and Till matching while an STK request remains pending.
 - Phone numbers are used for payment delivery/reconciliation only; checkout
-  recovery drafts no longer write them, and no customer/contact is created from
+  recovery drafts whitelist identifiers and scrub legacy phone fields on read.
+  No customer/contact is created from
   the payment number. Existing explicitly selected loyalty customers remain
   separate from payment delivery data.
 - Existing whole-shilling Daraja rounding remains: the attempt records the
@@ -118,3 +120,6 @@ reachable HTTPS callbacks, actual USB scanner timing, browser printer dialogs,
 QZ Tray and 80 mm printer hardware are not proven by mocked tests. Test these
 before rollout. No fiscal certification or authorized tax-device integration is
 claimed by this change. Existing tax/eTIMS functionality is preserved.
+
+See `docs/CHECKOUT-REVIEW.md` for the follow-up audit, regression results,
+migration safety checks and authorization-gated deployment checklist.

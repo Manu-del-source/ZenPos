@@ -56,8 +56,7 @@ def outstanding_stock_for_sale(sale) -> int:
     """How much stock this sale still owes the shelf, across all its lines."""
     taken, restored = _movements_for_sale(sale)
     return sum(
-        max(0, quantity - restored.get(product_id, 0))
-        for product_id, quantity in taken.items()
+        max(0, quantity - restored.get(product_id, 0)) for product_id, quantity in taken.items()
     )
 
 
@@ -203,7 +202,7 @@ def void_sale(*, sale, actor, reason: str = "", request=None) -> Sale:
     A sale that was never paid releases its reservation; a sale that was paid
     is a refund, so every COMPLETED payment is marked ``REFUNDED`` rather than
     deleted — the money movement stays explainable. Payments still in flight
-    are failed so a late callback cannot settle a voided sale.
+    must resolve before voiding: a local cancellation cannot cancel the STK prompt.
 
     Voiding an already-voided sale is a no-op that returns the same row: the
     ledger restore below and the status check both make that safe.
@@ -217,6 +216,17 @@ def void_sale(*, sale, actor, reason: str = "", request=None) -> Sale:
         return sale
 
     payments = Payment.objects.filter(sale=sale)
+    if payments.filter(method=Payment.Method.MPESA, status=Payment.Status.PENDING).exists():
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError(
+            {
+                "payment": (
+                    "M-Pesa is still pending. Verify or reconcile it before voiding; "
+                    "a local void cannot cancel an STK prompt."
+                )
+            }
+        )
     # Cash refunds leave the drawer, so remember how much before the rows are
     # marked REFUNDED — the session's ledger records it below, if that shift
     # is still open.
@@ -373,8 +383,8 @@ def complete_return(*, sale_return, actor, request=None):
 
     from .models import Sale, SaleItem, SaleReturn
 
-    sale_return = SaleReturn.objects.select_for_update().select_related("sale").get(
-        pk=sale_return.pk
+    sale_return = (
+        SaleReturn.objects.select_for_update().select_related("sale").get(pk=sale_return.pk)
     )
     if sale_return.status == SaleReturn.Status.COMPLETED:
         return sale_return
@@ -529,4 +539,3 @@ def complete_return(*, sale_return, actor, request=None):
         },
     )
     return sale_return
-
