@@ -241,3 +241,24 @@ def test_malformed_callbacks_raise(payload):
 
     with pytest.raises(PaymentCallbackError):
         provider.handle_callback(payload)
+
+
+def test_real_daraja_name_metadata_is_parsed():
+    provider = make_provider(StubTransport())
+    result = provider.handle_callback({"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws-real", "ResultCode": 0,
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 125},
+            {"Name": "MpesaReceiptNumber", "Value": "TEST-RECEIPT"},
+        ]},
+    }}})
+    assert result.amount == Decimal("125.00")
+    assert result.provider_reference == "TEST-RECEIPT"
+
+
+@pytest.mark.parametrize("body", [[], {"stkCallback": []}, {"stkCallback": {
+    "CheckoutRequestID": "ws", "ResultCode": 0, "CallbackMetadata": {"Item": [None]},
+}}])
+def test_malformed_callback_is_rejected(body):
+    with pytest.raises(PaymentCallbackError):
+        make_provider(StubTransport()).handle_callback({"Body": body})

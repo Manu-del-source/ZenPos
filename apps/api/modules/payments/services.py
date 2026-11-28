@@ -29,25 +29,11 @@ from .models import Payment, PaymentAttempt, WebhookEvent
 
 logger = logging.getLogger(__name__)
 
-#: A second STK push is refused while one is in flight, so a double-tap at the
-#: till cannot bill the customer twice. Ported from the legacy Node service,
-#: where ADR-0001 calls out that this check was worth keeping.
-PENDING_STK_WINDOW = timezone.timedelta(minutes=5)
-
-#: How long a PENDING STK request is left alone before polling asks Safaricom
-#: for the truth. The customer's prompt is long expired by then, so a missing
-#: callback is either late delivery or a lost message.
+#: Ask the provider once the customer's prompt has had time to settle.
 STK_RECONCILE_AFTER = timezone.timedelta(minutes=5)
 
-#: The point at which an unverifiable payment stops holding stock. Reaching it
-#: means the provider could not be asked (or would not answer), which is very
-#: different from "the provider said no".
-STK_HARD_TIMEOUT = timezone.timedelta(minutes=10)
-
-#: Whole shillings are what STK push charges, so a callback amount may differ
-#: from the sale total by the rounding. A whole shilling of slack covers that
-#: and nothing else.
-AMOUNT_TOLERANCE = Decimal("1.00")
+# The attempt already records the exact rounded shilling amount sent to Daraja.
+AMOUNT_TOLERANCE = Decimal("0.00")
 
 
 def release_mpesa_stock_reservation(*, sale, actor=None, request=None) -> int:
@@ -132,17 +118,11 @@ def complete_cash_payment(*, sale, amount, received_by) -> Payment:
 
 
 def assert_no_pending_stk(sale) -> None:
-    """Refuse a second STK push while one is young and unanswered.
-
-    The window bounds the harm of a stale PENDING row: a customer who never
-    entered their PIN is free to be asked again after it expires.
-    """
-    stale = timezone.now() - PENDING_STK_WINDOW
+    """An unanswered request blocks retries regardless of its age."""
     if Payment.objects.filter(
         sale=sale,
         method=Payment.Method.MPESA,
         status=Payment.Status.PENDING,
-        created_at__gte=stale,
     ).exists():
         raise PaymentGatewayError(
             "A payment request for this sale is already pending on the customer's phone."
@@ -182,7 +162,7 @@ def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payme
     except PaymentGatewayError as exc:
         with transaction.atomic():
             attempt = PaymentAttempt.objects.select_for_update().get(pk=attempt.pk)
-            attempt.status = Payment.Status.FAILED
+            attempt.status = Payment.Status.PENDING if exc.uncertain else Payment.Status.FAILED
             attempt.error = str(exc)[:255]
             attempt.request_payload = exc.request_payload or {}
             attempt.response_payload = exc.response_payload or {}
@@ -193,7 +173,7 @@ def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payme
             locked_payment = (
                 Payment.objects.select_for_update().select_related("sale").get(pk=payment.pk)
             )
-            locked_payment.status = Payment.Status.FAILED
+            locked_payment.status = attempt.status
             locked_payment.save(update_fields=["status", "updated_at"])
             record_audit(
                 action="payment.failed",
@@ -205,7 +185,8 @@ def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payme
                     "error": str(exc)[:255],
                 },
             )
-            release_mpesa_stock_reservation(sale=locked_payment.sale)
+            if not exc.uncertain:
+                release_mpesa_stock_reservation(sale=locked_payment.sale)
         raise
 
     with transaction.atomic():
@@ -369,6 +350,9 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
                 "No pending payment matches this callback's CheckoutRequestID."
             )
 
+        if callback.success and callback.amount is None:
+            raise PaymentCallbackError("Successful callback must include the paid amount.")
+
         if not _record_webhook_event(
             provider_name=provider.provider_name,
             external_id=callback.external_id,
@@ -434,15 +418,9 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
 
 
 def _amount_matches(payment, reported: Decimal | None) -> bool:
-    """Whether the provider's reported amount is the one we asked for.
-
-    A callback that carries no amount (some sandbox responses omit it) is not
-    treated as a mismatch: the request id and the secret URL have already
-    established this is our payment, and refusing to complete on a missing
-    optional field would strand a real payment.
-    """
+    """Only the exact amount recorded on the provider attempt is proof."""
     if reported is None:
-        return True
+        return False
     expected = expected_provider_amount(payment)
     return abs(Decimal(reported) - Decimal(expected)) <= AMOUNT_TOLERANCE
 
@@ -524,64 +502,19 @@ def reconcile_pending_payment(*, payment, provider, request=None) -> Payment:
 
 
 def settle_pending_mpesa(*, payment, actor=None, request=None) -> Payment:
-    """Ask the provider what happened to a stale PENDING STK payment.
+    """Query pending money; uncertainty never permits a second charge.
 
-    Shared by the POS poll (``PaymentViewSet._reconcile``) and the
-    ``reap_stale_mpesa`` command, so a payment gets the same decision no
-    matter who is asking. The provider is the authority: its query settles
-    what it knows, and a "not settled yet" answer leaves the payment PENDING
-    - a timeout is never forced over the provider's own word. The hard
-    timeout applies only when the provider cannot be asked at all
-    (credentials absent, no attempt carrying a request id to query, network
-    down): the payment is FAILED, the stock reservation is released and the
-    audit row says why, all in one transaction. Neither path can mark a
-    payment COMPLETED on a poll's say-so; that stays the callback's job, and
-    the query's inside ``reconcile_pending_payment``.
+    Outages, absent credentials and missing request ids need reconciliation,
+    not a fabricated failure or an automatic stock release.
     """
     try:
         provider = get_payment_provider()
     except ValueError:
-        provider = None
-
-    if provider is not None and _attempt_for(payment) is not None:
-        try:
-            payment = reconcile_pending_payment(payment=payment, provider=provider, request=request)
-            if payment.status != Payment.Status.PENDING:
-                return payment
-            # Reachable and asked: the provider still has the request in
-            # flight. Trust its word — a later poll or sweep asks again.
-            return payment
-        except Exception:
-            # A status poll must never crash its caller (a poll must not 500,
-            # a sweep must not die mid-run); the timeout below is the safety
-            # net.
-            logger.exception("M-Pesa status poll failed for payment %s", payment.pk)
-
-    # Everything from here is "the provider could not be asked": no
-    # credentials, no attempt carrying a request id to query (an initiation
-    # that crashed before it reached Safaricom), or a query that blew up.
-
-    if payment.created_at <= timezone.now() - STK_HARD_TIMEOUT:
-        with transaction.atomic():
-            # Re-read under lock: a callback may have settled the payment
-            # between the caller's SELECT and now, and COMPLETED must never
-            # be clobbered by a timeout.
-            payment = Payment.objects.select_for_update().get(pk=payment.pk)
-            if payment.status != Payment.Status.PENDING:
-                return payment
-            payment.status = Payment.Status.FAILED
-            payment.save(update_fields=["status", "updated_at"])
-            sync_attempt_outcome(payment)
-            release_mpesa_stock_reservation(sale=payment.sale, request=request)
-            record_audit(
-                action="payment.timed_out",
-                entity_type="payment",
-                entity_id=payment.pk,
-                actor=actor,
-                request=request,
-                before={"status": Payment.Status.PENDING},
-                after={"status": payment.status},
-            )
-            payment.refresh_from_db()
-    return payment
-
+        return payment
+    if _attempt_for(payment) is None:
+        return payment
+    try:
+        return reconcile_pending_payment(payment=payment, provider=provider, request=request)
+    except (PaymentGatewayError, ValueError, TypeError):
+        logger.exception("M-Pesa status poll failed for payment %s", payment.pk)
+        return payment

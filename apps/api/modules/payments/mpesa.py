@@ -155,6 +155,7 @@ class MpesaProvider(PaymentProvider):
         except requests.RequestException as exc:
             raise PaymentGatewayError(
                 f"M-Pesa request to {path} failed: {exc}",
+                uncertain=True,
                 request_payload=_redact(payload),
             ) from exc
         try:
@@ -162,6 +163,7 @@ class MpesaProvider(PaymentProvider):
         except ValueError:
             raise PaymentGatewayError(
                 f"M-Pesa returned non-JSON from {path} (HTTP {response.status_code}).",
+                uncertain=True,
                 request_payload=_redact(payload),
                 response_payload={
                     "status_code": response.status_code,
@@ -253,7 +255,11 @@ class MpesaProvider(PaymentProvider):
             raise PaymentCallbackError("Callback body must be a JSON object.")
 
         body = payload.get("Body") or {}
+        if not isinstance(body, dict):
+            raise PaymentCallbackError("Invalid callback Body.")
         stk_callback = body.get("stkCallback") or {}
+        if not isinstance(stk_callback, dict):
+            raise PaymentCallbackError("Invalid STK callback.")
         checkout_request_id = stk_callback.get("CheckoutRequestID", "")
         result_code = stk_callback.get("ResultCode")
         if not checkout_request_id or result_code is None:
@@ -264,11 +270,19 @@ class MpesaProvider(PaymentProvider):
         except (TypeError, ValueError):
             raise PaymentCallbackError(f"Unreadable ResultCode {result_code!r}.") from None
 
-        callback_items = stk_callback.get("CallbackMetadata", {}).get("Item", []) or []
+        callback_metadata = stk_callback.get("CallbackMetadata") or {}
+        if not isinstance(callback_metadata, dict):
+            raise PaymentCallbackError("Invalid callback metadata.")
+        callback_items = callback_metadata.get("Item", []) or []
+        if not isinstance(callback_items, list):
+            raise PaymentCallbackError("Invalid callback items.")
         metadata = {}
         for item in callback_items:
-            if "Key" in item and "Value" in item:
-                metadata[item["Key"]] = item["Value"]
+            if not isinstance(item, dict):
+                raise PaymentCallbackError("Invalid callback item.")
+            key = item.get("Name", item.get("Key"))
+            if isinstance(key, str) and "Value" in item:
+                metadata[key] = item["Value"]
 
         amount = None
         if "Amount" in metadata:

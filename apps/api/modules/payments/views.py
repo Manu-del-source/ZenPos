@@ -104,7 +104,7 @@ class PaymentViewSet(
         return Response(PaymentSerializer(payment, context={"request": request}).data)
 
     def _reconcile(self, payment):
-        """Ask the provider, then fall back to a bounded timeout.
+        """Ask the provider; uncertainty remains pending.
 
         Delegates to ``settle_pending_mpesa``, shared with the
         ``reap_stale_mpesa`` command: the provider is the authority, and only
@@ -181,6 +181,7 @@ class PaymentViewSet(
                 reserve_sale_stock(sale=sale, actor=self.request.user, request=self.request)
                 with transaction.atomic():
                     locked_sale = Sale.objects.select_for_update().get(pk=sale.pk)
+                    assert_no_pending_stk(locked_sale)
                     self._assert_leg_affordable(locked_sale, serializer.validated_data)
                     payment = serializer.save()
                 initiate_payment(
@@ -192,7 +193,10 @@ class PaymentViewSet(
                 # Provider configuration failures must also release the stock
                 # reservation; otherwise a failed STK request could leave a
                 # sale permanently consuming inventory.
-                release_mpesa_stock_reservation(sale=serializer.validated_data["sale"])
+                if not Payment.objects.filter(
+                    sale=serializer.validated_data["sale"], status=Payment.Status.PENDING
+                ).exists():
+                    release_mpesa_stock_reservation(sale=serializer.validated_data["sale"])
                 raise ValidationError({"detail": str(exc)}) from exc
             action = "payment.initiated"
         else:

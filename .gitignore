@@ -12,3 +12,8 @@ dist/
 *.log
 prisma/migrations/
 __pycache__/
+
+# Local verification toolchains and test caches
+.cache/
+.pytest_cache/
+.ruff_cache/

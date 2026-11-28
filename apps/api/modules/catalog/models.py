@@ -243,6 +243,9 @@ class ProductBarcode(BaseModel):
                 fields=["organization", "barcode"],
                 name="uniq_barcode_org",
             ),
+            models.CheckConstraint(
+                condition=~models.Q(barcode__regex=r"^\s*$"), name="barcode_not_blank",
+            ),
         ]
 
     def __str__(self):

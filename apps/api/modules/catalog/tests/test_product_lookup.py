@@ -229,3 +229,66 @@ class TestArchivingAProduct:
         )
 
         assert response.status_code == 400
+
+
+@pytest.mark.django_db
+class TestStrictCheckoutBarcodes:
+    def test_sku_is_not_a_barcode(self, authenticated_client, product):
+        response = authenticated_client.get(f"{PRODUCTS_URL}search/", {"barcode": product.sku})
+        assert response.status_code == 404
+
+    @pytest.mark.parametrize("archived", [False, True])
+    def test_unavailable_product_is_not_resolved(
+        self, authenticated_client, product, product_barcode, archived
+    ):
+        if archived:
+            product.soft_delete()
+        else:
+            product.is_active = False
+            product.save()
+        response = authenticated_client.get(
+            f"{PRODUCTS_URL}search/", {"barcode": product_barcode.barcode}
+        )
+        assert response.status_code == 404
+
+    def test_empty_barcode_rejected_by_database(self, organization, product):
+        from django.db import IntegrityError, transaction
+
+        with pytest.raises(IntegrityError), transaction.atomic():
+            ProductBarcode.objects.create(organization=organization, product=product, barcode=" ")
+
+    def test_branch_stock_used(self, authenticated_client, product, product_barcode, branch):
+        from modules.inventory.models import BranchStock
+
+        BranchStock.objects.create(
+            organization=product.organization, branch=branch, product=product, quantity=3
+        )
+        response = authenticated_client.get(
+            f"{PRODUCTS_URL}search/",
+            {"barcode": product_barcode.barcode, "branch": str(branch.pk)},
+        )
+        assert response.status_code == 200
+        assert Decimal(response.data["stock_level"]) == 3
+
+
+@pytest.mark.django_db
+def test_primary_barcode_can_be_saved_with_product(manager_client):
+    response = manager_client.post(
+        PRODUCTS_URL, product_payload(barcode="0123456789012"), format="json"
+    )
+    assert response.status_code == 201, response.data
+    lookup = manager_client.get(
+        f"{PRODUCTS_URL}search/", {"barcode": "0123456789012"}
+    )
+    assert lookup.status_code == 200
+    assert lookup.data["id"] == response.data["id"]
+    assert lookup.data["barcodes"][0]["is_primary"] is True
+
+
+@pytest.mark.django_db
+def test_duplicate_primary_barcode_does_not_create_product(manager_client, product_barcode):
+    response = manager_client.post(
+        PRODUCTS_URL, product_payload(barcode=product_barcode.barcode), format="json"
+    )
+    assert response.status_code == 400
+    assert not Product.objects.filter(sku="BREAD-400").exists()

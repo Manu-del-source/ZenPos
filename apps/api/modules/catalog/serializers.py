@@ -77,6 +77,9 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
     organization = serializers.SerializerMethodField()
     organization_bound_fields = ("category", "brand", "unit", "tax_rate")
 
+    barcode = serializers.CharField(
+        required=False, allow_blank=True, max_length=64, write_only=True
+    )
     barcodes = ProductBarcodeSerializer(many=True, read_only=True)
     category_name = serializers.ReadOnlyField(source="category.name")
     brand_name = serializers.ReadOnlyField(source="brand.name")
@@ -115,6 +118,7 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             "is_active",
             "stock_level",
             "barcodes",
+            "barcode",
             "created_at",
             "updated_at",
         )
@@ -128,14 +132,54 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             "updated_at",
         )
 
+    def validate_barcode(self, value):
+        organization_id = getattr(self.request_user, "organization_id", None)
+        matches = ProductBarcode.objects.filter(organization_id=organization_id, barcode=value)
+        if self.instance:
+            matches = matches.exclude(product=self.instance)
+        if value and matches.exists():
+            raise serializers.ValidationError(
+                "This barcode is already assigned to another product."
+            )
+        return value
+
+    def _save_barcode(self, product, barcode):
+        if barcode is None:
+            return
+        primary = product.barcodes.filter(is_primary=True)
+        if not barcode:
+            primary.delete()
+            return
+        primary.update(is_primary=False)
+        match, _ = ProductBarcode.objects.get_or_create(
+            organization=product.organization,
+            barcode=barcode,
+            defaults={"product": product, "is_primary": True},
+        )
+        if match.product_id != product.pk:
+            raise serializers.ValidationError({"barcode": "Barcode is already assigned."})
+        if not match.is_primary:
+            match.is_primary = True
+            match.save(update_fields=["is_primary", "updated_at"])
+
+    @transaction.atomic
+    def create(self, validated_data):
+        barcode = validated_data.pop("barcode", None)
+        product = super().create(validated_data)
+        self._save_barcode(product, barcode)
+        return product
+
     @transaction.atomic
     def get_organization(self, obj):
         return str(obj.organization_id)
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         """Apply the update and, if the selling price moved, record why."""
+        barcode = validated_data.pop("barcode", None)
         old_price = instance.price
         product = super().update(instance, validated_data)
+        self._save_barcode(product, barcode)
 
         if old_price != product.price:
             user = getattr(self.context.get("request"), "user", None)
@@ -143,9 +187,7 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
                 product=product,
                 old_price=old_price,
                 new_price=product.price,
-                changed_by=user
-                if getattr(user, "is_authenticated", False)
-                else None,
+                changed_by=user if getattr(user, "is_authenticated", False) else None,
             )
 
         return product

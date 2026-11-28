@@ -406,3 +406,27 @@ class TestSalesReport:
         assert response.status_code == 200, response.data
         assert response.data["total_sales"] == 0
         assert float(response.data["total_revenue"]) == 0.0
+
+
+@pytest.mark.django_db
+def test_cash_tender_must_cover_server_total(authenticated_client, product):
+    response = authenticated_client.post(
+        "/api/v2/sales/",
+        {"payment_method": "CASH", "cash_received": "1.00",
+         "items": [{"product": str(product.pk), "quantity": 1}]}, format="json",
+    )
+    assert response.status_code == 400
+    assert "cash_received" in response.data
+    product.refresh_from_db()
+    assert product.stock_level == 50
+
+
+@pytest.mark.django_db
+def test_sufficient_cash_tender_saves_sale(authenticated_client, product):
+    response = authenticated_client.post(
+        "/api/v2/sales/",
+        {"payment_method": "CASH", "cash_received": "150.00",
+         "items": [{"product": str(product.pk), "quantity": 1}]}, format="json",
+    )
+    assert response.status_code == 201, response.data
+    assert response.data["payments"][0]["status"] == "COMPLETED"

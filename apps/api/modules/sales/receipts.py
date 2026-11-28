@@ -58,6 +58,8 @@ def build_receipt_context(sale) -> dict:
         "organization_name": organization.name if organization else "",
         "currency": organization.currency if organization else "KES",
         "branch_name": sale.branch.name if sale.branch_id else "",
+        "business_address": sale.branch.address if sale.branch_id else "",
+        "business_phone": sale.branch.phone if sale.branch_id else "",
         "sale_number": sale.sale_number,
         "created_at": sale.created_at,
         "cashier_name": sale.cashier.get_username(),
@@ -113,6 +115,9 @@ def render_thermal_receipt(context: dict, columns: int = DEFAULT_THERMAL_COLUMNS
 
     if context.get("branch_name"):
         lines.append(centered(context["branch_name"]))
+    for field in ("business_address", "business_phone"):
+        if context.get(field):
+            lines.append(centered(context[field]))
     lines.append(context["created_at"].strftime("%Y-%m-%d %H:%M"))
     lines.append(f"Cashier: {context['cashier_name']}")
     if context["customer_name"]:

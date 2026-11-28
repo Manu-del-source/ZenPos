@@ -213,7 +213,7 @@ class TestAttemptOutcomeSync:
 class TestReaperCommand:
     """A payment nobody polled still gets asked, and its stock cannot leak."""
 
-    def test_unreachable_provider_times_out_and_releases_stock(
+    def test_unreachable_provider_preserves_pending_money_and_stock(
         self, cashier, product, till, branch
     ):
         stock_before = product.stock_level
@@ -229,14 +229,14 @@ class TestReaperCommand:
         ):
             output = _run_reaper()
 
-        assert "settled payment" in output
+        assert "left payment" in output
         payment.refresh_from_db()
         product.refresh_from_db()
-        assert payment.status == Payment.Status.FAILED
-        assert payment.attempts.get().status == Payment.Status.FAILED
-        assert product.stock_level == stock_before  # released
-        assert _restore_movements(sale) == 1
-        assert AuditLog.objects.filter(action="payment.timed_out").count() == 1
+        assert payment.status == Payment.Status.PENDING
+        assert payment.attempts.get().status == Payment.Status.PENDING
+        assert product.stock_level == stock_before - 2  # held pending verification
+        assert _restore_movements(sale) == 0
+        assert AuditLog.objects.filter(action="payment.timed_out").count() == 0
 
     def test_second_run_is_a_noop(self, cashier, product, till, branch):
         stock_before = product.stock_level
@@ -251,10 +251,10 @@ class TestReaperCommand:
             _run_reaper()
             output = _run_reaper()
 
-        assert "No stale PENDING" in output
+        assert "left payment" in output
         product.refresh_from_db()
-        assert product.stock_level == stock_before
-        assert _restore_movements(sale) == 1  # restored exactly once
+        assert product.stock_level == stock_before - 2
+        assert _restore_movements(sale) == 0  # restored exactly once
 
     def test_young_pending_payments_are_left_alone(self, cashier, product, till, branch):
         stock_before = product.stock_level
@@ -319,18 +319,18 @@ class TestReaperCommand:
 
         payment.refresh_from_db()
         product.refresh_from_db()
-        assert "left" in output and "in flight" in output
+        assert "left" in output and "verification or reconciliation" in output
         assert payment.status == Payment.Status.PENDING
         assert product.stock_level == stock_before - 2
         assert _restore_movements(sale) == 0
 
-    def test_crashed_initiation_with_no_attempt_is_timed_out(
+    def test_crashed_initiation_without_request_id_requires_reconciliation(
         self, cashier, product, till, branch
     ):
         """The process died between writing the attempt and reaching Safaricom.
 
         There is no request id to query, so the provider cannot be asked at
-        all: the payment must still time out instead of holding stock forever.
+        all: the payment stays pending for operational reconciliation.
         """
         stock_before = product.stock_level
         sale = create_mpesa_sale(cashier, product, till, branch=branch, quantity=2)
@@ -348,9 +348,9 @@ class TestReaperCommand:
 
         payment.refresh_from_db()
         product.refresh_from_db()
-        assert payment.status == Payment.Status.FAILED
-        assert product.stock_level == stock_before
-        assert _restore_movements(sale) == 1
+        assert payment.status == Payment.Status.PENDING
+        assert product.stock_level == stock_before - 2
+        assert _restore_movements(sale) == 0
 
     def test_dry_run_changes_nothing(self, cashier, product, till, branch):
         stock_before = product.stock_level
@@ -405,8 +405,8 @@ class TestReaperCommand:
         ):
             output = _run_reaper()
 
-        assert "settled payment" in output
+        assert "left payment" in output
         product.refresh_from_db()
         assert product.stock_level == stock_before - 2  # still held
         assert _restore_movements(sale) == 0
-        assert AuditLog.objects.filter(action="payment.timed_out").count() == 1
+        assert AuditLog.objects.filter(action="payment.timed_out").count() == 0

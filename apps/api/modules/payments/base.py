@@ -32,10 +32,12 @@ class PaymentGatewayError(PaymentError):
         self,
         message: str,
         *,
+        uncertain: bool = False,
         request_payload: dict | None = None,
         response_payload: dict | None = None,
     ):
         super().__init__(message)
+        self.uncertain = uncertain
         self.request_payload = request_payload
         self.response_payload = response_payload
 
