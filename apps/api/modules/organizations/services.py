@@ -57,6 +57,7 @@ def onboard_organization(
             email=admin_email,
             organization=organization,
             is_staff=True,
+            email_verified=False,
         )
         user.set_unusable_password()
         user.save(update_fields=["password", "updated_at"])
