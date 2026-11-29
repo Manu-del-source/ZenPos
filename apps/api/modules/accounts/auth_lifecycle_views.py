@@ -80,8 +80,10 @@ class PasswordResetConfirmView(APIView):
             user_id = force_str(urlsafe_base64_decode(data["uid"]))
             user = User.objects.get(pk=user_id, is_active=True)
         except (TypeError, ValueError, OverflowError, binascii.Error, User.DoesNotExist):
-            return Response({"detail": "This password link is invalid or has expired."},
-                            status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"detail": "This password link is invalid or has expired."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if not default_token_generator.check_token(user, data["token"]):
             return Response({"detail": "This password link is invalid or has expired."},
