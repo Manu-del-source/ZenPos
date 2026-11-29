@@ -152,13 +152,8 @@ AUTH_PASSWORD_VALIDATORS = [
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        (
-            "modules.accounts.authentication.ClerkJWTAuthentication",
-        )
-        if CLERK_AUTH_ENABLED
-        else ()
-    )
-    + ("rest_framework_simplejwt.authentication.JWTAuthentication",),
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+    ),
     # Authorization is enforced by the project's own class, which requires an
     # authenticated user plus whatever permissions the view declares in
     # ``required_permissions``. A view that declares nothing still needs a login,
