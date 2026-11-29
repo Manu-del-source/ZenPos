@@ -36,7 +36,6 @@ const EMPTY_FORM = {
   branch_name: '',
   branch_code: '',
   admin_username: '',
-  admin_password: '',
   admin_email: '',
 };
 
@@ -55,7 +54,7 @@ const OnboardForm = ({ onClose, onCreated }) => {
     Object.keys(payload).forEach((key) => { if (!payload[key]) delete payload[key]; });
     try {
       const { data } = await api.post('/platform/organizations/', payload);
-      toast.success(`Organization "${data.name}" is live.`);
+      toast.success(`Organization "${data.name}" created. Owner setup link sent by email.`);
       onCreated();
     } catch (err) {
       const nextErrors = fieldErrors(err);
@@ -75,8 +74,7 @@ const OnboardForm = ({ onClose, onCreated }) => {
           <div>
             <h2 className="panel-title">Open a new organization</h2>
             <p className="panel-subtitle">
-              Creates the organization, its first branch and its first administrator
-              in one audited transaction.
+              Creates the organization and first branch, then emails the owner a secure setup link.
             </p>
           </div>
           <button type="button" className="btn-secondary !px-3" onClick={onClose}><X size={16} /></button>
@@ -103,11 +101,8 @@ const OnboardForm = ({ onClose, onCreated }) => {
           <Field label="Administrator username" error={errors.admin_username}>
             <input className="input" value={form.admin_username} onChange={set('admin_username')} required />
           </Field>
-          <Field label="Administrator password" error={errors.admin_password} hint="Minimum 10 characters, not a common password.">
-            <input className="input" type="password" value={form.admin_password} onChange={set('admin_password')} required />
-          </Field>
-          <Field label="Administrator email (optional)" error={errors.admin_email}>
-            <input className="input" type="email" value={form.admin_email} onChange={set('admin_email')} />
+          <Field label="Administrator email" error={errors.admin_email} hint="A secure, single-use password setup link will be sent to this address.">
+            <input className="input" type="email" value={form.admin_email} onChange={set('admin_email')} required />
           </Field>
         </div>
         <div className="flex gap-2 border-t border-slate-800 px-5 py-4">
