@@ -9,6 +9,7 @@ import {
 import POS from './pages/POS';
 import Shift from './pages/Shift';
 import Login from './pages/Login';
+import PasswordReset from './pages/PasswordReset';
 import Dashboard from './pages/Dashboard';
 import Inventory from './pages/Inventory';
 import Orders from './pages/Orders';
@@ -141,6 +142,8 @@ const AppLayout = ({ token, user, handleLogout }) => {
       <main className="zen-public-shell min-h-screen">
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/forgot-password" element={<PasswordReset />} />
+          <Route path="/set-password" element={<PasswordReset />} />
           <Route path="/" element={<Landing />} />
           <Route path="*" element={<Navigate to={token ? '/pos' : '/login'} replace />} />
         </Routes>
