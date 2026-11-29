@@ -2,6 +2,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from django.db.models import Q
 from rest_framework import serializers
+from rest_framework_simplejwt.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from modules.branches.models import Branch
@@ -410,6 +411,8 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
 class AuditedTokenObtainPairSerializer(TokenObtainPairSerializer):
     def validate(self, attrs):
         data = super().validate(attrs)
+        if self.user is not None and not self.user.email_verified:
+            raise AuthenticationFailed("Verify your email address before signing in.")
         record_audit(
             action="auth.login", entity_type="user", entity_id=self.user.pk,
             actor=self.user, request=self.context.get("request"),
