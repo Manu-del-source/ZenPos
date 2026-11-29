@@ -2,6 +2,7 @@ from django.urls import path
 
 from config.routing import ModuleRouter
 
+from .auth_lifecycle_views import PasswordResetConfirmView, PasswordResetRequestView
 from .views import (
     AuditLogViewSet,
     EmployeeViewSet,
@@ -26,5 +27,7 @@ urlpatterns = [
     path("auth/refresh/", RefreshView.as_view(), name="token_refresh"),
     path("auth/me/", MeView.as_view(), name="me"),
     path("auth/logout/", LogoutView.as_view(), name="logout"),
+    path("auth/password-reset/", PasswordResetRequestView.as_view(), name="password-reset"),
+    path("auth/password-reset/confirm/", PasswordResetConfirmView.as_view(), name="password-reset-confirm"),
     *router.urls,
 ]
