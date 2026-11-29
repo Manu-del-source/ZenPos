@@ -1,9 +1,6 @@
-from urllib.parse import urlparse, parse_qs
-
 import pytest
 from django.core import mail
 from django.test import override_settings
-from django.urls import reverse
 from django.utils.http import urlsafe_base64_encode
 from django.utils.encoding import force_bytes
 
