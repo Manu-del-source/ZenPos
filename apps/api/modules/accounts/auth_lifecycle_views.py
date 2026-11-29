@@ -1,0 +1,93 @@
+"""Public password setup and recovery endpoints for existing ZenPOS accounts."""
+
+from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
+from rest_framework import serializers, status
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
+from rest_framework.views import APIView
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+
+from .auth_lifecycle import send_password_setup_email
+from .models import User
+
+
+class PasswordLifecycleThrottle(AnonRateThrottle):
+    scope = "password_lifecycle"
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate_password(self, value):
+        try:
+            validate_password(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
+        return value
+
+
+class PasswordResetRequestView(APIView):
+    """Always return the same response so callers cannot enumerate accounts."""
+
+    permission_classes = (AllowAny,)
+    authentication_classes = ()
+    throttle_classes = (PasswordLifecycleThrottle,)
+
+    def post(self, request):
+        payload = PasswordResetRequestSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        email = payload.validated_data["email"].strip()
+        users = User.objects.filter(email__iexact=email, is_active=True).exclude(email="")
+        for user in users:
+            # Sending is deliberately isolated per account; a duplicate email
+            # should not cause an exception or reveal which account matched.
+            send_password_setup_email(user, purpose="Reset your ZenPOS password")
+        return Response(
+            {"detail": "If an active account uses that email, a password reset link has been sent."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class PasswordResetConfirmView(APIView):
+    """Validate a single-use token, set a new password and revoke refresh sessions."""
+
+    permission_classes = (AllowAny,)
+    authentication_classes = ()
+    throttle_classes = (PasswordLifecycleThrottle,)
+
+    def post(self, request):
+        payload = PasswordResetConfirmSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+
+        try:
+            user_id = force_str(urlsafe_base64_decode(data["uid"]))
+            user = User.objects.get(pk=user_id, is_active=True)
+        except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+            return Response({"detail": "This password link is invalid or has expired."},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        if not default_token_generator.check_token(user, data["token"]):
+            return Response({"detail": "This password link is invalid or has expired."},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            user.set_password(data["password"])
+            user.save(update_fields=["password", "updated_at"])
+            for outstanding in OutstandingToken.objects.filter(user=user):
+                BlacklistedToken.objects.get_or_create(token=outstanding)
+
+        return Response({"detail": "Password updated. You can now sign in."})
