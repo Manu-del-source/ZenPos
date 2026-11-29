@@ -87,7 +87,8 @@ class PasswordResetConfirmView(APIView):
 
         with transaction.atomic():
             user.set_password(data["password"])
-            user.save(update_fields=["password", "updated_at"])
+            user.email_verified = True
+            user.save(update_fields=["password", "email_verified", "updated_at"])
             for outstanding in OutstandingToken.objects.filter(user=user):
                 BlacklistedToken.objects.get_or_create(token=outstanding)
 
