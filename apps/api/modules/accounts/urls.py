@@ -3,6 +3,7 @@ from django.urls import path
 from config.routing import ModuleRouter
 
 from .auth_lifecycle_views import PasswordResetConfirmView, PasswordResetRequestView
+from .google_auth_views import GoogleLoginView
 from .views import (
     AuditLogViewSet,
     EmployeeViewSet,
@@ -24,6 +25,7 @@ router.register("audit-logs", AuditLogViewSet, basename="audit-log")
 
 urlpatterns = [
     path("auth/login/", LoginView.as_view(), name="token_obtain_pair"),
+    path("auth/google/", GoogleLoginView.as_view(), name="google-login"),
     path("auth/refresh/", RefreshView.as_view(), name="token_refresh"),
     path("auth/me/", MeView.as_view(), name="me"),
     path("auth/logout/", LogoutView.as_view(), name="logout"),
