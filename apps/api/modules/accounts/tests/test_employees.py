@@ -76,7 +76,7 @@ class TestEmployees:
         DEFAULT_FROM_EMAIL="ZenPOS <accounts@zenpos.example>",
     )
     def test_manager_can_invite_employee_to_create_login(
-        self, manager_client, branch, organization, _on_commit
+        self, manager_client, branch, organization, manager, _on_commit
     ):
         response = manager_client.post(
             EMP_URL,
@@ -85,6 +85,7 @@ class TestEmployees:
                 "last_name": "Otieno",
                 "email": "amina@example.com",
                 "branch": branch.pk,
+                "role": manager.user_roles.get().role_id,
                 "create_login": True,
             },
             format="json",
