@@ -1,6 +1,5 @@
 import pytest
 from django.core import mail
-from django.test import override_settings
 from django.utils.http import urlsafe_base64_encode
 from django.utils.encoding import force_bytes
 
@@ -9,11 +8,12 @@ from modules.accounts.models import User
 
 
 @pytest.mark.django_db
-@override_settings(
-    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-    FRONTEND_URL="https://zenpos.example",
-)
 class TestPasswordLifecycle:
+    @pytest.fixture(autouse=True)
+    def configure_test_email(self, settings):
+        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+        settings.FRONTEND_URL = "https://zenpos.example"
+
     def test_reset_request_sends_a_single_use_link(self, api_client, make_user):
         user = make_user("reset-owner", email="owner@example.com")
         response = api_client.post(
