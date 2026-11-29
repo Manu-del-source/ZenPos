@@ -426,7 +426,12 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             organization_id = getattr(getattr(request, "user", None), "organization_id", None)
             if role and role.organization_id not in (None, organization_id):
                 raise serializers.ValidationError(
-                    {"role": "You can only assign a role from your own organization or a system role."}
+                    {
+                        "role": (
+                            "You can only assign a role from your own organization "
+                            "or a system role."
+                        )
+                    }
                 )
         return attrs
 
