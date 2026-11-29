@@ -112,7 +112,7 @@ class UserSerializer(serializers.ModelSerializer):
         fields = (
             "id", "username", "email", "first_name", "last_name",
             "organization", "default_branch", "roles", "branch_ids",
-            "permissions", "is_active", "is_superuser",
+            "permissions", "is_active", "is_superuser", "email_verified",
         )
         read_only_fields = fields
 
