@@ -1,5 +1,7 @@
 """Public password setup and recovery endpoints for existing ZenPOS accounts."""
 
+import binascii
+
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -12,7 +14,6 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
-
 
 from .auth_lifecycle import send_password_setup_email
 from .models import User
@@ -76,7 +77,7 @@ class PasswordResetConfirmView(APIView):
         try:
             user_id = force_str(urlsafe_base64_decode(data["uid"]))
             user = User.objects.get(pk=user_id, is_active=True)
-        except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+        except (TypeError, ValueError, OverflowError, binascii.Error, User.DoesNotExist):
             return Response({"detail": "This password link is invalid or has expired."},
                             status=status.HTTP_400_BAD_REQUEST)
 
