@@ -114,6 +114,7 @@ const Login = () => {
                 {submitting ? 'Signing in…' : 'Sign in'}
               </button>
             </form>
+            <div className="mt-4 text-right"><Link className="text-sm font-semibold text-blue-400 hover:text-blue-300" to="/forgot-password">Forgot password?</Link></div>
             <div className="login-hint">
               <ShieldCheck size={16} /> Use the staff account provided by your administrator. Ask them if you need access.
             </div>
