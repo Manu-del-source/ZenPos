@@ -1,5 +1,7 @@
 """Staff records: tenant isolation and status changes."""
 
+from unittest.mock import patch
+
 import pytest
 from django.core import mail
 from django.test import override_settings
@@ -64,13 +66,17 @@ class TestEmployees:
         assert response.status_code == 200
         assert response.data["results"] == []
 
+    @patch(
+        "modules.accounts.serializers.transaction.on_commit",
+        side_effect=lambda callback: callback(),
+    )
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
         FRONTEND_URL="https://zenpos.example",
         DEFAULT_FROM_EMAIL="ZenPOS <accounts@zenpos.example>",
     )
     def test_manager_can_invite_employee_to_create_login(
-        self, manager_client, branch, organization
+        self, manager_client, branch, organization, _on_commit
     ):
         response = manager_client.post(
             EMP_URL,
