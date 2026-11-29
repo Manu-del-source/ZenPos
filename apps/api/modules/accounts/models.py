@@ -48,6 +48,10 @@ class User(BaseModel, AbstractUser):
         unique=True,
         editable=False,
     )
+    email_verified = models.BooleanField(
+        default=True,
+        help_text="Whether the account email address has been verified.",
+    )
     organization = models.ForeignKey(
         "organizations.Organization",
         null=True,
