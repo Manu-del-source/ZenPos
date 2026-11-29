@@ -221,9 +221,7 @@ class SaleViewSet(
         else:
             start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
-        sales = self.get_queryset().filter(
-            created_at__gte=start_date, status=Sale.Status.COMPLETED
-        )
+        sales = self.get_queryset().filter(created_at__gte=start_date, status=Sale.Status.COMPLETED)
 
         # Materialised on purpose: a queryset inside a Response is only
         # serialisable by accident, and stops being so the moment anything
@@ -245,11 +243,7 @@ class SaleViewSet(
 
 
 def _next_return_number() -> str:
-    last = (
-        SaleReturn.objects.order_by("-number")
-        .values_list("number", flat=True)
-        .first()
-    )
+    last = SaleReturn.objects.order_by("-number").values_list("number", flat=True).first()
     if last is None or not last.startswith("RET-"):
         return "RET-000001"
     return f"RET-{int(last[4:]) + 1:06d}"
