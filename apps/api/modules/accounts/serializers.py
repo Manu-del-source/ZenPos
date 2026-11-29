@@ -411,6 +411,24 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        request = self.context.get("request")
+        caller = getattr(request, "user", None)
+        organization_id = getattr(caller, "organization_id", None)
+        role = attrs.get("role", getattr(self.instance, "role", None))
+        if (
+            role
+            and not getattr(caller, "is_superuser", False)
+            and role.organization_id not in (None, organization_id)
+        ):
+            raise serializers.ValidationError(
+                {
+                    "role": (
+                        "You can only assign a role from your own organization "
+                        "or a system role."
+                    )
+                }
+            )
+
         if attrs.get("create_login"):
             email = attrs.get("email") or getattr(self.instance, "email", "")
             if not email:
@@ -421,21 +439,9 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
                 raise serializers.ValidationError(
                     {"email": "A ZenPOS account already uses this email address."}
                 )
-            role = attrs.get("role", getattr(self.instance, "role", None))
             if role is None:
                 raise serializers.ValidationError(
                     {"role": "Assign a role before sending an employee login invitation."}
-                )
-            request = self.context.get("request")
-            organization_id = getattr(getattr(request, "user", None), "organization_id", None)
-            if role and role.organization_id not in (None, organization_id):
-                raise serializers.ValidationError(
-                    {
-                        "role": (
-                            "You can only assign a role from your own organization "
-                            "or a system role."
-                        )
-                    }
                 )
         return attrs
 
