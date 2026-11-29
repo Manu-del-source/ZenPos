@@ -67,8 +67,6 @@ class TenantAwareTokenObtainPairSerializer(AuditedTokenObtainPairSerializer):
 
     def validate(self, attrs):
         data = super().validate(attrs)
-        if self.user is not None and not self.user.email_verified:
-            raise AuthenticationFailed("Verify your email address before signing in.")
         if self.user is not None and not tenant_is_active(self.user):
             raise AuthenticationFailed("This organization is suspended.")
         return data
