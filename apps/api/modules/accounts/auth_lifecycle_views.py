@@ -15,6 +15,8 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
+from modules.core.audit import record_audit
+
 from .auth_lifecycle import send_password_setup_email
 from .models import User
 
@@ -86,10 +88,18 @@ class PasswordResetConfirmView(APIView):
                             status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
+            was_verified = user.email_verified
             user.set_password(data["password"])
             user.email_verified = True
             user.save(update_fields=["password", "email_verified", "updated_at"])
             for outstanding in OutstandingToken.objects.filter(user=user):
                 BlacklistedToken.objects.get_or_create(token=outstanding)
+            record_audit(
+                action="auth.password_reset" if was_verified else "auth.password_setup",
+                entity_type="user",
+                entity_id=user.pk,
+                actor=user,
+                request=request,
+            )
 
         return Response({"detail": "Password updated. You can now sign in."})
