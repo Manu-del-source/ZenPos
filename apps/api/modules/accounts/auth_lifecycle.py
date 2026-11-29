@@ -1,10 +1,14 @@
 """Email-based password setup and recovery for provisioned ZenPOS accounts."""
 
+import logging
+
 from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
+
+logger = logging.getLogger(__name__)
 
 
 def send_password_setup_email(user, *, purpose="Set up your ZenPOS password"):
@@ -24,10 +28,14 @@ def send_password_setup_email(user, *, purpose="Set up your ZenPOS password"):
         "If you did not expect this email, you can ignore it.\n\n"
         "ZenPOS"
     )
-    return send_mail(
-        subject=purpose,
-        message=message,
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[user.email],
-        fail_silently=False,
-    )
+    try:
+        return send_mail(
+            subject=purpose,
+            message=message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[user.email],
+            fail_silently=False,
+        )
+    except Exception:
+        logger.exception("Could not deliver a password setup email to user_id=%s", user.pk)
+        return False
