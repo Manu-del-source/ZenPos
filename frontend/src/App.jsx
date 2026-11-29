@@ -114,7 +114,8 @@ const AppLayout = ({ token, user, handleLogout }) => {
   };
   const items = NAV_ITEMS.filter(allows);
   const management = MANAGEMENT_ITEMS.filter(allows);
-  const showAppNav = Boolean(token) && pathname !== '/' && pathname !== '/login';
+  const isPublicAuthRoute = ['/', '/login', '/forgot-password', '/set-password'].includes(pathname);
+  const showAppNav = Boolean(token) && !isPublicAuthRoute;
   const current = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].find(
     (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
   );
