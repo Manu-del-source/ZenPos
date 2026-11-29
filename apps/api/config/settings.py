@@ -192,6 +192,7 @@ REST_FRAMEWORK = {
         # nothing, which is why these are wired explicitly.
         "login": "10/min",
         "refresh": "60/min",
+        "password_lifecycle": "5/min",
         # The unauthenticated M-Pesa callback: bounded so a flood of forged
         # bodies cannot pin the API, without slowing a real callback delivery.
         "mpesa_callback": "120/min",
@@ -276,4 +277,21 @@ STORAGES = {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
+# Email delivery is environment-configured. Use the console backend locally
+# unless SMTP credentials are explicitly supplied.
+EMAIL_BACKEND = os.environ.get(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend" if DEBUG
+    else "django.core.mail.backends.smtp.EmailBackend",
+)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = _env_int("EMAIL_PORT", 587)
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = _env_bool("EMAIL_USE_TLS", True)
+EMAIL_USE_SSL = _env_bool("EMAIL_USE_SSL", False)
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "ZenPOS <no-reply@zenpos.local>")
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+PASSWORD_RESET_TIMEOUT = _env_int("PASSWORD_RESET_TIMEOUT", 86400)
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
