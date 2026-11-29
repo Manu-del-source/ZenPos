@@ -27,6 +27,15 @@ class TestPasswordLifecycle:
         assert len(mail.outbox) == 1
         assert "https://zenpos.example/set-password?uid=" in mail.outbox[0].body
 
+    def test_unverified_owner_cannot_sign_in_before_using_setup_link(self, api_client, make_user):
+        user = make_user("pending-owner", email="pending@example.com", email_verified=False)
+        response = api_client.post(
+            "/api/v2/auth/login/",
+            {"username": user.username, "password": "test-password-1"},
+            format="json",
+        )
+        assert response.status_code == 401
+
     def test_reset_request_does_not_disclose_unknown_emails(self, api_client):
         response = api_client.post(
             "/api/v2/auth/password-reset/",
@@ -42,6 +51,8 @@ class TestPasswordLifecycle:
         self, api_client, make_user
     ):
         user = make_user("reset-user", email="reset@example.com")
+        user.email_verified = False
+        user.save(update_fields=["email_verified", "updated_at"])
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
         payload = {"uid": uid, "token": token, "password": "a-new-strong-password-9"}
@@ -52,6 +63,7 @@ class TestPasswordLifecycle:
         assert response.status_code == 200
         user.refresh_from_db()
         assert user.check_password(payload["password"])
+        assert user.email_verified is True
 
         second = api_client.post(
             "/api/v2/auth/password-reset/confirm/", payload, format="json"
