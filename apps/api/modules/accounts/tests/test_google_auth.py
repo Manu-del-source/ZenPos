@@ -1,6 +1,6 @@
-import pytest
 from unittest.mock import patch
 
+import pytest
 from django.test import override_settings
 
 from modules.accounts.models import User
@@ -31,7 +31,9 @@ def test_google_login_issues_django_tokens_for_existing_verified_email(api_clien
     assert response.data["user"]["id"] == str(user.pk)
     user.refresh_from_db()
     assert user.email_verified is True
-    assert AuditLog.objects.filter(action="auth.google_login", entity_id=str(user.pk)).exists()
+    assert AuditLog.objects.filter(
+        action="auth.google_login", entity_id=str(user.pk)
+    ).exists()
 
 
 @override_settings(GOOGLE_OAUTH_CLIENT_ID="google-client-id")
