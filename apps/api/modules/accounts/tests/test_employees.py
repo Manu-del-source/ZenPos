@@ -4,7 +4,7 @@ import pytest
 from django.core import mail
 from django.test import override_settings
 
-from modules.accounts.models import Employee, User
+from modules.accounts.models import Employee
 from modules.core.models import AuditLog
 
 pytestmark = pytest.mark.django_db
@@ -69,7 +69,9 @@ class TestEmployees:
         FRONTEND_URL="https://zenpos.example",
         DEFAULT_FROM_EMAIL="ZenPOS <accounts@zenpos.example>",
     )
-    def test_manager_can_invite_employee_to_create_login(self, manager_client, branch, organization):
+    def test_manager_can_invite_employee_to_create_login(
+        self, manager_client, branch, organization
+    ):
         response = manager_client.post(
             EMP_URL,
             {
