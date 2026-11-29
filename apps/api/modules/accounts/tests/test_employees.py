@@ -1,7 +1,5 @@
 """Staff records: tenant isolation and status changes."""
 
-from unittest.mock import patch
-
 import pytest
 from django.core import mail
 from django.test import override_settings
@@ -66,30 +64,27 @@ class TestEmployees:
         assert response.status_code == 200
         assert response.data["results"] == []
 
-    @patch(
-        "modules.accounts.serializers.transaction.on_commit",
-        side_effect=lambda callback: callback(),
-    )
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
         FRONTEND_URL="https://zenpos.example",
         DEFAULT_FROM_EMAIL="ZenPOS <accounts@zenpos.example>",
     )
     def test_manager_can_invite_employee_to_create_login(
-        self, manager_client, branch, organization, manager, _on_commit
+        self, manager_client, branch, organization, manager, django_capture_on_commit_callbacks
     ):
-        response = manager_client.post(
-            EMP_URL,
-            {
-                "first_name": "Amina",
-                "last_name": "Otieno",
-                "email": "amina@example.com",
-                "branch": branch.pk,
-                "role": manager.user_roles.get().role_id,
-                "create_login": True,
-            },
-            format="json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = manager_client.post(
+                EMP_URL,
+                {
+                    "first_name": "Amina",
+                    "last_name": "Otieno",
+                    "email": "amina@example.com",
+                    "branch": branch.pk,
+                    "role": manager.user_roles.get().role_id,
+                    "create_login": True,
+                },
+                format="json",
+            )
 
         assert response.status_code == 201, response.data
         employee = Employee.objects.get(pk=response.data["id"])
