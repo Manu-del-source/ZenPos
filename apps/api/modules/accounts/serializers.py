@@ -422,6 +422,10 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
                     {"email": "A ZenPOS account already uses this email address."}
                 )
             role = attrs.get("role", getattr(self.instance, "role", None))
+            if role is None:
+                raise serializers.ValidationError(
+                    {"role": "Assign a role before sending an employee login invitation."}
+                )
             request = self.context.get("request")
             organization_id = getattr(getattr(request, "user", None), "organization_id", None)
             if role and role.organization_id not in (None, organization_id):
