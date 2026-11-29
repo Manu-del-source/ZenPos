@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import api, { apiError, clearSession } from '../services/api';
 import { loginAndLoadProfile } from '../services/loginSession';
 import { Link, useNavigate } from 'react-router-dom';
@@ -9,6 +9,8 @@ import {
 import Brand from '../components/site/Brand';
 import '../styles/site.css';
 import '../styles/login.css';
+
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
 const benefits = [
   { icon: CircleDollarSign, title: 'Checkout, made clear', text: 'Find products, build the sale and keep totals in view.' },
@@ -22,6 +24,41 @@ const Login = () => {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const renderGoogleButton = () => {
+      const container = document.getElementById('google-signin-button');
+      if (!GOOGLE_CLIENT_ID || !container || !window.google?.accounts?.id) return;
+      container.innerHTML = '';
+      window.google.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: async ({ credential }) => {
+          setError('');
+          setSubmitting(true);
+          try {
+            const { data } = await api.post('/auth/google/', { credential });
+            localStorage.setItem('token', data.access);
+            localStorage.setItem('refreshToken', data.refresh);
+            localStorage.setItem('user', JSON.stringify(data.user));
+            window.dispatchEvent(new Event('zenpos:auth'));
+            const roles = Array.isArray(data.user?.roles) ? data.user.roles : [];
+            navigate(roles.includes('HR_MANAGER') || roles.includes('MANAGER') ? '/dashboard' : '/pos');
+          } catch (err) {
+            setError(apiError(err, 'Google sign-in failed.'));
+          } finally {
+            setSubmitting(false);
+          }
+        },
+      });
+      window.google.accounts.id.renderButton(container, {
+        theme: 'outline', size: 'large', shape: 'rectangular',
+        text: 'continue_with', width: 320,
+      });
+    };
+    window.addEventListener('google-gis-loaded', renderGoogleButton);
+    renderGoogleButton();
+    return () => window.removeEventListener('google-gis-loaded', renderGoogleButton);
+  }, [navigate]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -114,6 +151,15 @@ const Login = () => {
                 {submitting ? 'Signing in…' : 'Sign in'}
               </button>
             </form>
+            {GOOGLE_CLIENT_ID && (
+              <>
+                <div className="my-5 flex items-center gap-3 text-xs text-slate-500">
+                  <span className="h-px flex-1 bg-slate-700" /> OR <span className="h-px flex-1 bg-slate-700" />
+                </div>
+                <div id="google-signin-button" className="flex justify-center" />
+              </>
+            )}
+            <div className="mt-4 text-right"><Link className="text-sm font-semibold text-blue-400 hover:text-blue-300" to="/forgot-password">Forgot password?</Link></div>
             <div className="login-hint">
               <ShieldCheck size={16} /> Use the staff account provided by your administrator. Ask them if you need access.
             </div>

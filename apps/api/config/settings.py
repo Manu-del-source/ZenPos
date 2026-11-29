@@ -138,6 +138,7 @@ else:
     }
 
 AUTH_USER_MODEL = "accounts.User"
+GOOGLE_OAUTH_CLIENT_ID = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip()
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -149,30 +150,10 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-# Clerk authentication is opt-in. When disabled, the production SimpleJWT
-# authentication path is exactly the same as before.
-CLERK_AUTH_ENABLED = _env_bool("CLERK_AUTH_ENABLED", False)
-CLERK_ISSUER = os.environ.get("CLERK_ISSUER", "").rstrip("/")
-CLERK_JWKS_URL = os.environ.get(
-    "CLERK_JWKS_URL",
-    f"{CLERK_ISSUER}/.well-known/jwks.json" if CLERK_ISSUER else "",
-)
-CLERK_ALLOWED_PARTIES = _env_list("CLERK_ALLOWED_PARTIES")
-
-if CLERK_AUTH_ENABLED and not (CLERK_ISSUER and CLERK_JWKS_URL):
-    raise ImproperlyConfigured(
-        "CLERK_ISSUER and CLERK_JWKS_URL must be configured when CLERK_AUTH_ENABLED is true."
-    )
-
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        (
-            "modules.accounts.authentication.ClerkJWTAuthentication",
-        )
-        if CLERK_AUTH_ENABLED
-        else ()
-    )
-    + ("rest_framework_simplejwt.authentication.JWTAuthentication",),
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+    ),
     # Authorization is enforced by the project's own class, which requires an
     # authenticated user plus whatever permissions the view declares in
     # ``required_permissions``. A view that declares nothing still needs a login,
@@ -192,6 +173,7 @@ REST_FRAMEWORK = {
         # nothing, which is why these are wired explicitly.
         "login": "10/min",
         "refresh": "60/min",
+        "password_lifecycle": "5/min",
         # The unauthenticated M-Pesa callback: bounded so a flood of forged
         # bodies cannot pin the API, without slowing a real callback delivery.
         "mpesa_callback": "120/min",
@@ -276,4 +258,21 @@ STORAGES = {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
+# Email delivery is environment-configured. Use the console backend locally
+# unless SMTP credentials are explicitly supplied.
+EMAIL_BACKEND = os.environ.get(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend" if DEBUG
+    else "django.core.mail.backends.smtp.EmailBackend",
+)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = _env_int("EMAIL_PORT", 587)
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = _env_bool("EMAIL_USE_TLS", True)
+EMAIL_USE_SSL = _env_bool("EMAIL_USE_SSL", False)
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "ZenPOS <no-reply@zenpos.local>")
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+PASSWORD_RESET_TIMEOUT = _env_int("PASSWORD_RESET_TIMEOUT", 86400)
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

@@ -7,6 +7,7 @@ name.
 """
 
 import pytest
+from django.core import mail
 from rest_framework.test import APIClient
 
 from modules.accounts.models import User
@@ -24,7 +25,7 @@ ONBOARD_PAYLOAD = {
     "branch_name": "Nakuru",
     "branch_code": "NAK-001",
     "admin_username": "savannah-admin",
-    "admin_password": "savannah-opens-100",
+    "admin_email": "owner@savannah.example",
 }
 
 
@@ -35,8 +36,13 @@ def _client_for(user):
 
 
 class TestOnboarding:
-    def test_onboarding_creates_a_working_tenant(self, platform_client):
-        response = platform_client.post(PLATFORM_ORGS_URL, ONBOARD_PAYLOAD, format="json")
+    def test_onboarding_creates_owner_and_emails_secure_setup_link(
+        self, platform_client, settings, django_capture_on_commit_callbacks
+    ):
+        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+        settings.FRONTEND_URL = "https://zenpos.example"
+        with django_capture_on_commit_callbacks(execute=True):
+            response = platform_client.post(PLATFORM_ORGS_URL, ONBOARD_PAYLOAD, format="json")
 
         assert response.status_code == 201, response.data
         organization = Organization.objects.get(slug="savannah-traders")
@@ -47,21 +53,12 @@ class TestOnboarding:
         admin = User.objects.get(username="savannah-admin")
         assert admin.organization_id == organization.pk
         assert "ADMIN" in admin.role_names()
+        assert admin.email == ONBOARD_PAYLOAD["admin_email"]
+        assert admin.email_verified is False
+        assert admin.has_usable_password() is False
         assert AuditLog.objects.filter(action="organization.created").exists()
-
-        # The new administrator can sign in and reaches their shop.
-        client = APIClient()
-        login = client.post(
-            LOGIN_URL,
-            {"username": "savannah-admin", "password": ONBOARD_PAYLOAD["admin_password"]},
-            format="json",
-        )
-        assert login.status_code == 200, login.data
-        client.credentials(**{"HTTP_AUTHORIZATION": f"Bearer {login.data['access']}"})
-        me = client.get("/api/v2/auth/me/")
-        assert me.status_code == 200
-        assert me.data["organization"] == str(organization.pk)
-        assert "customers.manage" in me.data["permissions"]
+        assert len(mail.outbox) == 1
+        assert "https://zenpos.example/set-password?uid=" in mail.outbox[0].body
 
     def test_the_slug_defaults_from_the_name(self, platform_client):
         payload = {**ONBOARD_PAYLOAD, "name": "Kikuyu Grocers Ltd", "slug": ""}
@@ -75,17 +72,18 @@ class TestOnboarding:
         assert response.status_code == 400
         assert "slug" in response.data
 
+    def test_a_taken_email_is_a_400(self, platform_client, cashier):
+        cashier.email = "owner@savannah.example"
+        cashier.save(update_fields=["email", "updated_at"])
+        response = platform_client.post(PLATFORM_ORGS_URL, ONBOARD_PAYLOAD, format="json")
+        assert response.status_code == 400
+        assert "admin_email" in response.data
+
     def test_a_taken_username_is_a_400(self, platform_client, cashier):
         payload = {**ONBOARD_PAYLOAD, "admin_username": cashier.username}
         response = platform_client.post(PLATFORM_ORGS_URL, payload, format="json")
         assert response.status_code == 400
         assert "admin_username" in response.data
-
-    def test_a_weak_password_is_a_400(self, platform_client):
-        payload = {**ONBOARD_PAYLOAD, "admin_password": "short"}
-        response = platform_client.post(PLATFORM_ORGS_URL, payload, format="json")
-        assert response.status_code == 400
-        assert "admin_password" in response.data
 
     def test_onboarding_leaves_no_half_tenant_on_validation_failure(
         self, platform_client, organization

@@ -1,16 +1,14 @@
 """Tenant onboarding: the only API path that creates an organization.
 
-A new tenant must be usable the moment it exists, so the organization, its
-first branch and its first administrator are one atomic fact, and the audit
-row says who opened it. Everything a tenant needs beyond that (catalogue,
-staff, settings) is built by the tenant's own administrator.
+A new tenant is created with its first branch and owner in one transaction.
+The owner receives a single-use email link to choose their own password;
+platform credentials are never shared with the business.
 """
 
-from django.contrib.auth.password_validation import validate_password
-from django.core.exceptions import ValidationError as CoreValidationError
 from django.db import IntegrityError, transaction
 from rest_framework.exceptions import ValidationError
 
+from modules.accounts.auth_lifecycle import send_password_setup_email
 from modules.accounts.models import Role, User, UserRole
 from modules.branches.models import Branch
 from modules.core.audit import record_audit
@@ -27,25 +25,17 @@ def onboard_organization(
     branch_name,
     branch_code,
     admin_username,
-    admin_password,
-    admin_email="",
+    admin_email,
     actor=None,
     request=None,
 ) -> Organization:
-    """Create an organization with its first branch and administrator.
-
-    Raises ``ValidationError`` (a 400) for a slug or username that is taken,
-    or a password that fails the platform's validators. All three rows commit
-    together, so a failure leaves no half-open tenant behind.
-    """
+    """Create an organization and owner; send the owner a secure setup link."""
     if Organization.objects.filter(slug=slug).exists():
         raise ValidationError({"slug": "An organization with this slug already exists."})
     if User.objects.filter(username=admin_username).exists():
         raise ValidationError({"admin_username": "A user with this username already exists."})
-    try:
-        validate_password(admin_password)
-    except CoreValidationError as exc:
-        raise ValidationError({"admin_password": exc.messages}) from exc
+    if User.objects.filter(email__iexact=admin_email).exists():
+        raise ValidationError({"admin_email": "A user with this email already exists."})
 
     with transaction.atomic():
         try:
@@ -53,8 +43,6 @@ def onboard_organization(
                 name=name, slug=slug, currency=currency, timezone=timezone
             )
         except IntegrityError:
-            # Two onboarding calls raced on the slug; the pre-check above
-            # cannot cover that, the unique constraint is the authority.
             raise ValidationError(
                 {"slug": "An organization with this slug already exists."}
             ) from None
@@ -62,13 +50,18 @@ def onboard_organization(
         branch = Branch.objects.create(
             organization=organization, name=branch_name, code=branch_code
         )
+        # The owner chooses a private password through a one-time email link.
         user = User.objects.create_user(
             username=admin_username,
-            password=admin_password,
+            password=None,
             email=admin_email,
             organization=organization,
             is_staff=True,
+            email_verified=False,
         )
+        user.set_unusable_password()
+        user.save(update_fields=["password", "updated_at"])
+
         admin_role = Role.objects.get(name="ADMIN", organization__isnull=True)
         UserRole.objects.create(user=user, role=admin_role)
 
@@ -85,4 +78,6 @@ def onboard_organization(
                 "first_admin": admin_username,
             },
         )
+        transaction.on_commit(lambda: send_password_setup_email(user))
+
     return organization

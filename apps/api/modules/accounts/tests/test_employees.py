@@ -1,6 +1,8 @@
 """Staff records: tenant isolation and status changes."""
 
 import pytest
+from django.core import mail
+from django.test import override_settings
 
 from modules.accounts.models import Employee
 from modules.core.models import AuditLog
@@ -61,3 +63,35 @@ class TestEmployees:
         response = rival_client.get(EMP_URL)
         assert response.status_code == 200
         assert response.data["results"] == []
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        FRONTEND_URL="https://zenpos.example",
+        DEFAULT_FROM_EMAIL="ZenPOS <accounts@zenpos.example>",
+    )
+    def test_manager_can_invite_employee_to_create_login(
+        self, manager_client, branch, organization, manager, django_capture_on_commit_callbacks
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            response = manager_client.post(
+                EMP_URL,
+                {
+                    "first_name": "Amina",
+                    "last_name": "Otieno",
+                    "email": "amina@example.com",
+                    "branch": branch.pk,
+                    "role": manager.user_roles.get().role_id,
+                    "create_login": True,
+                },
+                format="json",
+            )
+
+        assert response.status_code == 201, response.data
+        employee = Employee.objects.get(pk=response.data["id"])
+        assert employee.user is not None
+        assert employee.user.organization == organization
+        assert employee.user.email_verified is False
+        assert employee.user.has_usable_password() is False
+        assert response.data["user_username"] == employee.user.username
+        assert len(mail.outbox) == 1
+        assert "set-password?uid=" in mail.outbox[0].body

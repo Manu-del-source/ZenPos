@@ -287,12 +287,8 @@ class TestVoidingASale:
     ):
         created = authenticated_client.post(SALES_URL, sale_payload(product), format="json")
 
-        first = supervisor_client.post(
-            f"{SALES_URL}{created.data['id']}/void/", {}, format="json"
-        )
-        second = supervisor_client.post(
-            f"{SALES_URL}{created.data['id']}/void/", {}, format="json"
-        )
+        first = supervisor_client.post(f"{SALES_URL}{created.data['id']}/void/", {}, format="json")
+        second = supervisor_client.post(f"{SALES_URL}{created.data['id']}/void/", {}, format="json")
 
         assert first.status_code == 200
         assert second.status_code == 200
