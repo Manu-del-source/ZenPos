@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import SaleReceipt from '../components/SaleReceipt';
 import { Ban, CheckCircle2, ChevronLeft, ChevronRight, Eye, FileText, Printer, RefreshCw, Search, Smartphone, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
@@ -31,6 +32,7 @@ export default function Orders({ user: userProp }) {
   let storedUser = {};
   try { storedUser = JSON.parse(localStorage.getItem('user') || '{}'); } catch { /* ignore */ }
   const user = userProp || storedUser;
+  const [receiptSaleId, setReceiptSaleId] = useState(null);
   const [sales, setSales] = useState([]);
   const [count, setCount] = useState(0);
   const [page, setPage] = useState(1);
@@ -119,20 +121,7 @@ export default function Orders({ user: userProp }) {
     }
   };
 
-  const printReceipt = async (saleId) => {
-    try {
-      const { data } = await api.get(`/sales/${saleId}/receipt/?paper=80mm`, { responseType: 'text' });
-      const printWindow = window.open('', '_blank', 'width=480,height=760');
-      if (!printWindow) return toast.error('Allow pop-ups to print receipts.');
-      printWindow.document.open();
-      printWindow.document.write(data);
-      printWindow.document.close();
-      printWindow.focus();
-      printWindow.onload = () => printWindow.print();
-    } catch (error) {
-      toast.error(apiError(error, 'Could not prepare the receipt.'));
-    }
-  };
+  const printReceipt = (saleId) => setReceiptSaleId(saleId);
 
   const voidSale = async (sale) => {
     const reason = window.prompt('Reason for voiding this sale? (recorded in the audit log)');
@@ -196,6 +185,11 @@ export default function Orders({ user: userProp }) {
 
   return (
     <div className="page-shell">
+      {receiptSaleId && (
+        <div className="fixed inset-0 z-[80] overflow-y-auto bg-slate-950/90 p-4" role="dialog" aria-modal="true" aria-label="Receipt reprint">
+          <div className="mx-auto max-w-xl"><SaleReceipt saleId={receiptSaleId} onClose={() => setReceiptSaleId(null)} /></div>
+        </div>
+      )}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <div className="eyebrow">Sales history</div>
@@ -394,7 +388,7 @@ export default function Orders({ user: userProp }) {
                   <button className="btn-secondary" onClick={() => printReceipt(selected.id)}>
                     <Printer size={16} /> Print receipt
                   </button>
-                  {selected.status === 'COMPLETED' && (
+                  {selected.status === 'COMPLETED' && can(user, 'returns.request') && (
                     <button
                       className="btn-secondary"
                       onClick={() => setReturning({

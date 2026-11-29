@@ -1,0 +1,132 @@
+import React from 'react';
+import { act, create } from 'react-test-renderer';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import api from '../services/api';
+import POS from './POS';
+import { usePOSStore } from '../store/posStore';
+
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() }, apiError: (_e, fallback) => fallback }));
+vi.mock('../hooks/useOfflineSync', () => ({ default: () => ({ online: true, queued: [], conflicts: [], history: [], enqueue: vi.fn(), retryConflict: vi.fn() }) }));
+vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('../components/SaleReceipt', () => ({ default: ({ saleId }) => <div data-receipt={saleId}>Saved receipt</div> }));
+
+const product = { id: 'p1', name: 'Milk', price: '100.00', is_active: true, track_inventory: true, stock_level: 5 };
+let view;
+const scanInput = () => view.root.findByProps({ 'aria-label': 'Scan product barcode' });
+const nodeText = (node) => typeof node === 'string' ? node : (node.children || []).map(nodeText).join('');
+const button = (text) => view.root.findAllByType('button').find((node) => nodeText(node).includes(text));
+async function scan(code) {
+  act(() => scanInput().props.onChange({ target: { value: code } }));
+  await act(async () => scanInput().props.onKeyDown({ key: 'Enter', preventDefault() {} }));
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  const storage = { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() };
+  vi.stubGlobal('localStorage', storage);
+  vi.stubGlobal('sessionStorage', storage);
+  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal('document', { getElementById: () => null });
+  vi.stubGlobal('navigator', { onLine: true });
+  usePOSStore.getState().clearCart();
+  api.get.mockImplementation(async (url) => ({ data: url === '/auth/me/' ? { username: 'cashier' } : url === '/products/search/' ? product : { results: [] } }));
+  await act(async () => { view = create(<POS />); });
+});
+afterEach(() => { act(() => view?.unmount()); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe('cashier workflow', () => {
+  it('uses exact barcode API, increments scans, and does not fetch a catalogue', async () => {
+    await scan('123456');
+    await scan('123456');
+    expect(usePOSStore.getState().cart[0].quantity).toBe(2);
+    expect(api.get).toHaveBeenCalledWith('/products/search/', { params: { barcode: '123456', branch: undefined } });
+    expect(api.get.mock.calls.some(([url]) => url === '/products/')).toBe(false);
+    expect(scanInput().props.value).toBe('');
+  });
+  it('shows an unknown barcode without substituting a name or SKU', async () => {
+    api.get.mockRejectedValueOnce({ response: { status: 404 } });
+    await scan('unknown');
+    expect(usePOSStore.getState().cart).toHaveLength(0);
+    expect(view.root.findByProps({ role: 'alert' }).children.join('')).toContain('Unknown barcode: unknown');
+  });
+  it('checks out on empty Enter and completes cash only with sufficient tender', async () => {
+    await scan('123456');
+    act(() => scanInput().props.onKeyDown({ key: 'Enter', preventDefault() {} }));
+    expect(view.root.findAllByType('table')).toHaveLength(1);
+    act(() => button('Cash').props.onClick());
+    const cash = () => view.root.findByProps({ id: 'cash-received' });
+    act(() => cash().props.onChange({ target: { value: '50' } }));
+    expect(button('Complete cash sale').props.disabled).toBe(true);
+    act(() => cash().props.onChange({ target: { value: '150' } }));
+    api.post.mockResolvedValueOnce({ data: { id: 'sale1', sale_number: 'SALE-1', total_amount: '100.00' } });
+    await act(async () => button('Complete cash sale').props.onClick());
+    expect(api.post).toHaveBeenCalledWith('/sales/', expect.objectContaining({ payment_method: 'CASH', cash_received: '150.00' }));
+    expect(view.root.findByProps({ 'data-receipt': 'sale1' })).toBeTruthy();
+    expect(JSON.stringify(view.toJSON())).toContain('50.00');
+  });
+  it('sends an STK request but does not complete until backend confirmation', async () => {
+    await scan('123456');
+    act(() => scanInput().props.onKeyDown({ key: 'Enter', preventDefault() {} }));
+    act(() => button('M-Pesa').props.onClick());
+    act(() => view.root.findByProps({ id: 'mpesa-phone' }).props.onChange({ target: { value: '0722000000' } }));
+    api.post.mockResolvedValueOnce({ data: { id: 'sale-mpesa' } })
+      .mockResolvedValueOnce({ data: { id: 'payment1' } });
+    api.get.mockResolvedValueOnce({ data: { id: 'payment1', status: 'PENDING' } });
+    await act(async () => button('Send STK push').props.onClick());
+    expect(api.post).toHaveBeenCalledWith('/payments/', { sale: 'sale-mpesa', method: 'MPESA', phone: '0722000000' });
+    expect(view.root.findAllByProps({ 'data-receipt': 'sale-mpesa' })).toHaveLength(0);
+    expect(usePOSStore.getState().cart).toHaveLength(1);
+    expect(JSON.stringify(sessionStorage.setItem.mock.calls)).not.toContain('0722000000');
+    await act(async () => button('Waiting').props.onClick());
+    expect(api.post).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers a sale-only legacy draft after a lost STK response without initiating a new payment', async () => {
+    act(() => view.unmount());
+    sessionStorage.getItem = (key) => key === 'zenpos.pos.draft' ? JSON.stringify({ saleId: 'saved-sale', phone: '0722000000' }) : null;
+    api.get.mockImplementation(async (url) => ({ data:
+      url === '/auth/me/' ? { username: 'cashier' } :
+      url === '/sales/saved-sale/' ? { id: 'saved-sale', total_amount: '100.00' } :
+      url === '/payments/' ? { results: [{ id: 'saved-payment', method: 'MPESA', status: 'COMPLETED' }] } :
+      url === '/payments/saved-payment/' ? { status: 'COMPLETED', amount: '100.00', sale_number: 'SALE-SAVED' } :
+      { results: [] }
+    }));
+    await act(async () => { view = create(<POS />); });
+    expect(view.root.findByProps({ 'data-receipt': 'saved-sale' })).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(JSON.stringify(sessionStorage.setItem.mock.calls)).not.toContain('0722000000');
+  });
+
+  it('does not offer void controls to a cashier without refund permission', async () => {
+    await scan('123456');
+    act(() => scanInput().props.onKeyDown({ key: 'Enter', preventDefault() {} }));
+    act(() => button('M-Pesa').props.onClick());
+    act(() => view.root.findByProps({ id: 'mpesa-phone' }).props.onChange({ target: { value: '0722000000' } }));
+    api.post.mockResolvedValueOnce({ data: { id: 'sale-mpesa', total_amount: '100.00' } })
+      .mockResolvedValueOnce({ data: { id: 'payment1' } });
+    api.get.mockResolvedValueOnce({ data: { status: 'PENDING' } });
+    await act(async () => button('Send STK push').props.onClick());
+    expect(button('Cancel & void')).toBeUndefined();
+    expect(button('Void sale')).toBeUndefined();
+  });
+
+  it('can check a sale-only recovery after an outage without re-entering a phone or sending STK', async () => {
+    act(() => view.unmount());
+    sessionStorage.getItem = (key) => key === 'zenpos.pos.draft' ? JSON.stringify({ saleId: 'saved-sale' }) : null;
+    let offline = true;
+    api.get.mockImplementation(async (url) => {
+      if (url === '/sales/saved-sale/' && offline) throw new Error('Offline');
+      return { data: url === '/auth/me/' ? { username: 'cashier' } :
+        url === '/sales/saved-sale/' ? { total_amount: '100.00' } :
+        url === '/payments/' ? { results: [{ id: 'recovered', method: 'MPESA', status: 'COMPLETED' }] } :
+        url === '/payments/recovered/' ? { status: 'COMPLETED', amount: '100.00' } : { results: [] } };
+    });
+    await act(async () => { view = create(<POS />); });
+    offline = false;
+    await act(async () => button('Check again').props.onClick());
+    expect(view.root.findByProps({ 'data-receipt': 'saved-sale' })).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+});

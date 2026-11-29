@@ -7,6 +7,8 @@
     <meta charset="utf-8">
     <title>Receipt {{ context.sale_number }}</title>
     <style>
+        * { box-sizing: border-box; }
+        {% if paper == "80mm" %}@page { size: 80mm auto; margin: 0; }{% endif %}
         body {
             font-family: "Courier New", monospace;
             color: #111;
@@ -17,10 +19,11 @@
         .receipt {
             background: #fff;
             margin: 0 auto;
-            padding: 16px 20px;
+            padding: 4mm;
             border: 1px solid #ccc;
             {% if paper == "80mm" %}
             width: 80mm;
+            max-width: 100%;
             {% else %}
             width: 160mm;
             {% endif %}
@@ -48,6 +51,8 @@
         {% if context.branch_name %}<p class="muted">{{ context.branch_name }}</p>{% endif %}
         <p class="muted">{{ context.sale_number }}</p>
 
+        {% if context.business_address %}<div>{{ context.business_address }}</div>{% endif %}
+        {% if context.business_phone %}<div>{{ context.business_phone }}</div>{% endif %}
         <div class="meta">
             <div>{{ context.created_at|date:"Y-m-d H:i" }}</div>
             <div>Cashier: {{ context.cashier_name }}</div>

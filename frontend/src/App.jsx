@@ -13,6 +13,7 @@ import Dashboard from './pages/Dashboard';
 import Inventory from './pages/Inventory';
 import Orders from './pages/Orders';
 import Customers from './pages/Customers';
+import Loyalty from './pages/Loyalty';
 import Suppliers from './pages/Suppliers';
 import PurchaseOrders from './pages/PurchaseOrders';
 import GoodsReceiving from './pages/GoodsReceiving';
@@ -52,6 +53,7 @@ const NAV_ITEMS = [
   { to: '/stock-counts', label: 'Stock Take', icon: ClipboardCheck, permission: 'inventory.adjust' },
   { to: '/transfers', label: 'Transfers', icon: ArrowLeftRight, permission: 'inventory.transfer' },
   { to: '/customers', label: 'Customers', icon: Users, permission: 'customers.manage' },
+  { to: '/loyalty', label: 'Loyalty points', icon: Users, permission: 'customers.manage' },
   { to: '/staff', label: 'Staff', icon: Contact, permission: 'users.manage' },
   { to: '/access', label: 'Access & roles', icon: ShieldCheck, permission: 'users.manage', tenantOnly: true },
   { to: '/dashboard', label: 'Overview', icon: LayoutDashboard, permission: ['reports.view', 'users.manage'] },
@@ -253,6 +255,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
             <Route path="/stock-counts" element={<ProtectedRoute><PermissionRoute user={user} permission="inventory.adjust"><StockCounts /></PermissionRoute></ProtectedRoute>} />
             <Route path="/transfers" element={<ProtectedRoute><PermissionRoute user={user} permission="inventory.transfer"><Transfers /></PermissionRoute></ProtectedRoute>} />
             <Route path="/customers" element={<ProtectedRoute><PermissionRoute user={user} permission="customers.manage"><Customers /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/loyalty" element={<ProtectedRoute><PermissionRoute user={user} permission="customers.manage"><Loyalty /></PermissionRoute></ProtectedRoute>} />
             <Route path="/staff" element={<ProtectedRoute><PermissionRoute user={user} permission="users.manage"><Staff /></PermissionRoute></ProtectedRoute>} />
             <Route path="/access" element={<ProtectedRoute><PermissionRoute user={user} permission="users.manage"><AccessManagement /></PermissionRoute></ProtectedRoute>} />
             <Route path="/reports" element={<ProtectedRoute><PermissionRoute user={user} permission="reports.view"><Reports /></PermissionRoute></ProtectedRoute>} />

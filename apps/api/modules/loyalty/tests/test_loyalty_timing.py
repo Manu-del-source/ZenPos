@@ -118,6 +118,7 @@ class TestPointsFollowTheMoney:
         stub_provider.handle_callback.return_value = ProviderCallback(
             checkout_request_id=REQUEST_ID,
             success=True,
+            amount=payment.amount,
             provider_reference="QK-LOY-1",
             external_id="QK-LOY-1",
             result_desc="processed",
@@ -134,10 +135,11 @@ class TestPointsFollowTheMoney:
         self, cashier, product, customer, loyalty_rule, stub_provider
     ):
         sale = _create_sale(cashier, product, customer, payment_method="MPESA")
-        _pending_payment(sale)
+        payment = _pending_payment(sale)
         stub_provider.handle_callback.return_value = ProviderCallback(
             checkout_request_id=REQUEST_ID,
             success=True,
+            amount=payment.amount,
             provider_reference="QK-LOY-1",
             external_id="QK-LOY-1",
             result_desc="processed",
@@ -205,6 +207,7 @@ class TestPointsFollowTheMoney:
         stub_provider.handle_callback.return_value = ProviderCallback(
             checkout_request_id=REQUEST_ID,
             success=True,
+            amount=payment.amount,
             provider_reference="QK-LOY-2",
             external_id="QK-LOY-2",
             result_desc="processed",

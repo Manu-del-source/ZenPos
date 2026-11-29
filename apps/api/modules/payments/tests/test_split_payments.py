@@ -395,11 +395,11 @@ class TestSplitPartialPaymentGuard:
 
         response = client_for(cashier).get(f"{PAYMENTS_URL}{payment.id}/")
         assert response.status_code == 200, response.data
-        assert response.data["status"] == Payment.Status.FAILED
+        assert response.data["status"] == Payment.Status.PENDING
 
         item.product.refresh_from_db()
         assert item.product.stock_level == stock_before  # still held, not released
-        assert AuditLog.objects.filter(action="payment.timed_out").count() == 1
+        assert AuditLog.objects.filter(action="payment.timed_out").count() == 0
 
 
 @pytest.mark.django_db

@@ -269,7 +269,7 @@ class TestExpenseScoping:
             amount=Decimal("10.00"),
             created_by=cashier,
         )
-        response = manager_client.get(EXPENSE_URL, {"date_from": "2026-10-01"})
+        response = manager_client.get(EXPENSE_URL, {"date_from": timezone.localdate().isoformat()})
         assert [row["expense_number"] for row in response.data["results"]] == ["EXP-TEST-0001"]
         response = manager_client.get(EXPENSE_URL, {"category": str(other_category.pk)})
         assert [row["expense_number"] for row in response.data["results"]] == ["EXP-TEST-0004"]

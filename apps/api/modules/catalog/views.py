@@ -1,9 +1,14 @@
 from django.db import models
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
+from modules.accounts.permissions import user_has_permission_at_branch
+from modules.branches.models import Branch
 from modules.core.mixins import OrganizationScopedMixin
+from modules.inventory.services import available_for_sale
 
 from .models import Brand, Category, PriceHistory, Product, ProductBarcode, TaxRate, Unit
 from .serializers import (
@@ -83,18 +88,28 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     @action(detail=False, methods=["get"])
     def search(self, request):
         """Resolve a scanned barcode to a single product."""
-        barcode = request.query_params.get("barcode")
+        barcode = request.query_params.get("barcode", "").strip()
         if barcode:
-            match = self._barcode_queryset().filter(barcode=barcode).first()
+            match = self._barcode_queryset().filter(
+                barcode=barcode, product__is_active=True, product__deleted_at__isnull=True
+            ).first()
             if match:
-                return Response(ProductSerializer(match.product).data)
-
-        # USB scanners often send the product SKU rather than a row in the
-        # optional ProductBarcode table. Treat an exact SKU as a barcode hit too.
-        if barcode:
-            product = self.get_queryset().filter(sku=barcode, is_active=True).first()
-            if product:
-                return Response(ProductSerializer(product).data)
+                branch = None
+                branch_id = request.query_params.get("branch")
+                if branch_id:
+                    branch = get_object_or_404(
+                        Branch, pk=branch_id,
+                        organization=match.product.organization, is_active=True
+                    )
+                    allowed = set(request.user.branch_access.values_list("branch_id", flat=True))
+                    if not request.user.is_superuser and allowed and branch.pk not in allowed:
+                        raise PermissionDenied("You are not posted to this branch.")
+                    if not user_has_permission_at_branch(request.user, "products.view", branch.pk):
+                        raise PermissionDenied("You cannot view products at this branch.")
+                data = ProductSerializer(match.product).data
+                if match.product.track_inventory:
+                    data["stock_level"] = str(available_for_sale(match.product, branch))
+                return Response(data)
 
         return Response(
             {"detail": "Product not found."},

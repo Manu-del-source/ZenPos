@@ -139,7 +139,11 @@ class MpesaProvider(PaymentProvider):
                     "body": response.text[:2000],
                 },
             )
-        token = response.json().get("access_token")
+        try:
+            body = response.json()
+        except ValueError:
+            raise PaymentGatewayError("Invalid M-Pesa token response.") from None
+        token = body.get("access_token") if isinstance(body, dict) else None
         if not token:
             raise PaymentGatewayError("M-Pesa token response contained no access_token.")
         return token
@@ -155,6 +159,7 @@ class MpesaProvider(PaymentProvider):
         except requests.RequestException as exc:
             raise PaymentGatewayError(
                 f"M-Pesa request to {path} failed: {exc}",
+                uncertain=True,
                 request_payload=_redact(payload),
             ) from exc
         try:
@@ -162,6 +167,7 @@ class MpesaProvider(PaymentProvider):
         except ValueError:
             raise PaymentGatewayError(
                 f"M-Pesa returned non-JSON from {path} (HTTP {response.status_code}).",
+                uncertain=True,
                 request_payload=_redact(payload),
                 response_payload={
                     "status_code": response.status_code,
@@ -171,9 +177,12 @@ class MpesaProvider(PaymentProvider):
         if response.status_code != 200:
             raise PaymentGatewayError(
                 f"M-Pesa request to {path} returned {response.status_code}.",
+                uncertain=response.status_code >= 500,
                 request_payload=_redact(payload),
                 response_payload=body,
             )
+        if not isinstance(body, dict):
+            raise PaymentGatewayError("Invalid M-Pesa response shape.", uncertain=True)
         return body
 
     def _timestamp_and_password(self) -> tuple[str, str]:
@@ -218,6 +227,7 @@ class MpesaProvider(PaymentProvider):
             refusal = body.get("errorMessage", "no CheckoutRequestID returned.")
             raise PaymentGatewayError(
                 f"M-Pesa STK push was refused: {refusal}",
+                uncertain=not bool(body.get("errorCode")),
                 request_payload=_redact(payload),
                 response_payload=body,
             )
@@ -253,7 +263,11 @@ class MpesaProvider(PaymentProvider):
             raise PaymentCallbackError("Callback body must be a JSON object.")
 
         body = payload.get("Body") or {}
+        if not isinstance(body, dict):
+            raise PaymentCallbackError("Invalid callback Body.")
         stk_callback = body.get("stkCallback") or {}
+        if not isinstance(stk_callback, dict):
+            raise PaymentCallbackError("Invalid STK callback.")
         checkout_request_id = stk_callback.get("CheckoutRequestID", "")
         result_code = stk_callback.get("ResultCode")
         if not checkout_request_id or result_code is None:
@@ -264,16 +278,26 @@ class MpesaProvider(PaymentProvider):
         except (TypeError, ValueError):
             raise PaymentCallbackError(f"Unreadable ResultCode {result_code!r}.") from None
 
-        callback_items = stk_callback.get("CallbackMetadata", {}).get("Item", []) or []
+        callback_metadata = stk_callback.get("CallbackMetadata") or {}
+        if not isinstance(callback_metadata, dict):
+            raise PaymentCallbackError("Invalid callback metadata.")
+        callback_items = callback_metadata.get("Item", []) or []
+        if not isinstance(callback_items, list):
+            raise PaymentCallbackError("Invalid callback items.")
         metadata = {}
         for item in callback_items:
-            if "Key" in item and "Value" in item:
-                metadata[item["Key"]] = item["Value"]
+            if not isinstance(item, dict):
+                raise PaymentCallbackError("Invalid callback item.")
+            key = item.get("Name", item.get("Key"))
+            if isinstance(key, str) and "Value" in item:
+                metadata[key] = item["Value"]
 
         amount = None
         if "Amount" in metadata:
             try:
-                amount = Decimal(str(metadata["Amount"])).quantize(Decimal("0.01"))
+                amount = Decimal(str(metadata["Amount"]))
+                if not amount.is_finite() or amount <= 0:
+                    raise PaymentCallbackError("Invalid payment amount.")
             except InvalidOperation:
                 amount = None
 

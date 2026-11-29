@@ -302,6 +302,7 @@ class TestMpesaCallback:
         stub_provider.handle_callback.return_value = ProviderCallback(
             checkout_request_id="ws_CO_OK",
             success=True,
+            amount=Decimal("100"),
             provider_reference="QK71HLN2X9",
             external_id="QK71HLN2X9",
             result_desc="processed",
@@ -322,6 +323,7 @@ class TestMpesaCallback:
         stub_provider.handle_callback.return_value = ProviderCallback(
             checkout_request_id="ws_CO_OK",
             success=True,
+            amount=Decimal("100"),
             provider_reference="QK71HLN2X9",
             external_id="QK71HLN2X9",
         )
@@ -391,6 +393,7 @@ class TestMpesaCallback:
         stub_provider.handle_callback.return_value = ProviderCallback(
             checkout_request_id="ws_CO_OK",
             success=True,
+            amount=Decimal("100"),
             provider_reference="QK71HLN2X9",
             external_id="QK71HLN2X9",
         )
@@ -516,7 +519,7 @@ class TestPendingPaymentReconciliation:
         assert response.data["status"] == Payment.Status.PENDING
         stub_provider.query.assert_not_called()
 
-    def test_an_unreachable_provider_does_not_500_and_releases_after_the_hard_timeout(
+    def test_an_unreachable_provider_stays_pending_even_after_ten_minutes(
         self, authenticated_client, product, cashier, stub_provider
     ):
         from modules.payments.base import PaymentGatewayError
@@ -527,10 +530,10 @@ class TestPendingPaymentReconciliation:
         response = authenticated_client.get(f"{PAYMENTS_URL}{stale.id}/")
 
         assert response.status_code == 200, response.data
-        assert response.data["status"] == Payment.Status.FAILED
+        assert response.data["status"] == Payment.Status.PENDING
         product.refresh_from_db()
-        assert product.stock_level == 50
-        assert AuditLog.objects.filter(action="payment.timed_out").count() == 1
+        assert product.stock_level == 48
+        assert AuditLog.objects.filter(action="payment.timed_out").count() == 0
 
     def test_an_unreachable_provider_leaves_an_unknowable_payment_pending(
         self, authenticated_client, product, cashier, stub_provider
@@ -584,9 +587,9 @@ class TestCallbackAmountIsChecked:
 
         assert response.status_code == 200, response.data
         payment.refresh_from_db()
-        assert payment.status == Payment.Status.FAILED
+        assert payment.status == Payment.Status.PENDING
         product.refresh_from_db()
-        assert product.stock_level == 50  # reservation released, not held
+        assert product.stock_level == 48  # disputed debit must remain reserved
         assert AuditLog.objects.filter(action="payment.amount_mismatch").count() == 1
 
     def test_a_callback_for_a_settled_payment_is_a_duplicate_not_an_error(
@@ -783,6 +786,7 @@ class TestRetryingAFailedPush:
         stub_provider.handle_callback.return_value = ProviderCallback(
             checkout_request_id="ws_CO_OK",
             success=True,
+            amount=Decimal("100"),
             provider_reference="QK71HLN2X9",
             external_id="QK71HLN2X9",
         )

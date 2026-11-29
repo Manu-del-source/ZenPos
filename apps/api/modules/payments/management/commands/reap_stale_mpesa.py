@@ -9,11 +9,10 @@ enough to be worth asking about and settles each one through the *same*
 ``settle_pending_mpesa`` path the poll uses, so a payment gets the same
 decision regardless of who is asking.
 
-It is deliberately conservative. For each payment it asks the provider first
-(the authority). Only when the provider cannot be asked at all, and the
-payment is past the hard timeout, does it fail the payment and release the
-stock it was holding. A provider that is reachable and says "still processing"
-leaves the payment PENDING for the next sweep.
+It is deliberately conservative: missing credentials, a lost provider response,
+or an unavailable provider leave money PENDING and stock reserved. Only a
+provider-confirmed failure releases stock. Uncertain payments need operational
+reconciliation, not an automatic retry that could debit the customer twice.
 
 Run it on a schedule (cron/systemd timer) in production; it is idempotent and
 safe to overlap.
@@ -78,7 +77,7 @@ class Command(BaseCommand):
             else:
                 self.stdout.write(
                     f"left {label} {payment.status} "
-                    "(provider still reports it in flight)"
+                    "(awaiting provider verification or reconciliation)"
                 )
 
         verb = "Would settle" if dry_run else "Swept"

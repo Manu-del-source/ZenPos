@@ -104,14 +104,10 @@ class PaymentViewSet(
         return Response(PaymentSerializer(payment, context={"request": request}).data)
 
     def _reconcile(self, payment):
-        """Ask the provider, then fall back to a bounded timeout.
+        """Share provider-verified recovery with the scheduled sweep.
 
-        Delegates to ``settle_pending_mpesa``, shared with the
-        ``reap_stale_mpesa`` command: the provider is the authority, and only
-        when it cannot be asked at all does the hard timeout apply, releasing
-        the reservation so an abandoned sale cannot hold stock forever.
-        Neither path can mark a payment COMPLETED; that remains the callback's
-        job, so a forged response here buys nothing.
+        Verified queries may settle a payment; outages and amount disputes
+        remain pending. Elapsed time alone never releases the reservation.
         """
         return settle_pending_mpesa(
             payment=payment, actor=self.request.user, request=self.request
@@ -142,6 +138,8 @@ class PaymentViewSet(
         concurrent legs serialize on the sale row, and only the first one
         that fits is written; the loser gets a 400, not an overpayment.
         """
+        if sale.status == Sale.Status.VOIDED:
+            raise ValidationError({"sale": "This sale has been voided."})
         outstanding = outstanding_for(sale)
         if outstanding <= 0:
             raise ValidationError({"sale": "This sale is already fully paid."})
@@ -173,26 +171,31 @@ class PaymentViewSet(
 
         if method == Payment.Method.MPESA:
             try:
-                # One un-answered push at a time, within the retry window.
+                # One unanswered push per sale, regardless of age.
                 sale = serializer.validated_data["sale"]
+                provider = get_payment_provider()
                 assert_no_pending_stk(sale)
                 # A retry after a failed attempt must hold the stock again
                 # before the customer is asked for money a second time.
                 reserve_sale_stock(sale=sale, actor=self.request.user, request=self.request)
                 with transaction.atomic():
                     locked_sale = Sale.objects.select_for_update().get(pk=sale.pk)
+                    assert_no_pending_stk(locked_sale)
                     self._assert_leg_affordable(locked_sale, serializer.validated_data)
                     payment = serializer.save()
                 initiate_payment(
                     payment=payment,
                     phone=serializer.validated_data["phone"],
-                    provider=get_payment_provider(),
+                    provider=provider,
                 )
             except (PaymentGatewayError, ValueError) as exc:
                 # Provider configuration failures must also release the stock
                 # reservation; otherwise a failed STK request could leave a
                 # sale permanently consuming inventory.
-                release_mpesa_stock_reservation(sale=serializer.validated_data["sale"])
+                if not Payment.objects.filter(
+                    sale=serializer.validated_data["sale"], status=Payment.Status.PENDING
+                ).exists():
+                    release_mpesa_stock_reservation(sale=serializer.validated_data["sale"])
                 raise ValidationError({"detail": str(exc)}) from exc
             action = "payment.initiated"
         else:
@@ -201,6 +204,10 @@ class PaymentViewSet(
             sale = serializer.validated_data["sale"]
             with transaction.atomic():
                 locked_sale = Sale.objects.select_for_update().get(pk=sale.pk)
+                try:
+                    assert_no_pending_stk(locked_sale)
+                except PaymentGatewayError as exc:
+                    raise ValidationError({"sale": str(exc)}) from exc
                 self._assert_leg_affordable(locked_sale, serializer.validated_data)
                 payment = serializer.save(
                     status=Payment.Status.COMPLETED,
@@ -488,6 +495,10 @@ def match_till_transaction(request):
             if branch_ids and incoming.account.branch_id and incoming.account.branch_id not in branch_ids:  # noqa: E501
                 return Response({"detail": "You do not have access to this receipt's branch."}, status=403)  # noqa: E501
 
+            try:
+                assert_no_pending_stk(sale)
+            except PaymentGatewayError as exc:
+                raise ValidationError({"sale": str(exc)}) from exc
             outstanding = outstanding_for(sale)
             if outstanding <= 0 or incoming.amount > outstanding:
                 return Response({"detail": f"Receipt amount must not exceed the outstanding balance of {outstanding}."}, status=400)  # noqa: E501

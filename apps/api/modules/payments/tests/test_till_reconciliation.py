@@ -172,3 +172,24 @@ class TestManualTillMatching:
         )
         assert response.status_code == 400
         assert not Payment.objects.filter(provider_reference="QK71HLN2Y1").exists()
+
+
+@pytest.mark.django_db
+def test_till_match_cannot_settle_a_sale_with_pending_stk(
+    authenticated_client, till_account, till_sale
+):
+    Payment.objects.create(
+        sale=till_sale, method="MPESA", status="PENDING", amount=till_sale.total_amount
+    )
+    incoming = IncomingTillTransaction.objects.create(
+        account=till_account, receipt_number="BLOCKED-STK", amount=till_sale.total_amount,
+        transaction_time="2026-10-17T14:05:30Z",
+    )
+    response = authenticated_client.post(
+        "/api/v2/mpesa/till-transactions/match/",
+        {"transaction_id": str(incoming.pk), "sale_id": str(till_sale.pk)}, format="json",
+    )
+    assert response.status_code == 400
+    incoming.refresh_from_db()
+    assert incoming.status == IncomingTillTransaction.Status.UNMATCHED
+    assert till_sale.payments.count() == 1

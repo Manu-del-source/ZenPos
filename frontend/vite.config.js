@@ -13,7 +13,7 @@ export default defineConfig({
   // injected, which is the whole point of keeping them browser-free.
   test: {
     environment: 'node',
-    include: ['src/**/*.test.js'],
+    include: ['src/**/*.test.{js,jsx}', 'tests/**/*.test.js'],
   },
   server: {
     host: '0.0.0.0',

@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, Barcode, CheckCircle2, ChevronLeft, CloudOff, CreditCard, Minus,
-  Package, Plus, Printer, RefreshCw, Search, Smartphone, Trash2, UserRound, Wallet, X,
+  Package, Plus, Printer, RefreshCw, Smartphone, Trash2, UserRound, Wallet, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import qz from 'qz-tray';
 import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
 import ReceiptPrinter from '../components/ReceiptPrinter';
+import SaleReceipt from '../components/SaleReceipt';
+import { readDraft, writeDraft } from '../lib/checkoutDraft';
 import { usePOSStore } from '../store/posStore';
 
 const money = (value) => Number(value || 0).toLocaleString('en-KE', {
@@ -15,32 +17,12 @@ const money = (value) => Number(value || 0).toLocaleString('en-KE', {
   maximumFractionDigits: 2,
 });
 
-const PRODUCT_PAGE_SIZE = 100;
 const CUSTOMER_PAGE_SIZE = 200;
 const MPESA_POLL_INTERVAL_MS = 2000;
 const MPESA_POLL_ATTEMPTS = 30;
-// The API refuses a second STK push for five minutes after one is issued; the
-// till should say so rather than let the cashier discover it as an error.
-const STK_PENDING_WINDOW_MS = 5 * 60 * 1000;
-
-const DRAFT_KEY = 'zenpos.pos.draft';
-
 const newClientReference = () => {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
   return `ref-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-};
-
-const readDraft = () => {
-  try {
-    return JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
-  } catch {
-    return null;
-  }
-};
-
-const writeDraft = (draft) => {
-  if (draft) sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-  else sessionStorage.removeItem(DRAFT_KEY);
 };
 
 const isTypingTarget = (target) =>
@@ -51,8 +33,8 @@ const Shortcuts = ({ open, onClose }) => {
   if (!open) return null;
   const rows = [
     ['F1', 'Show this list'],
-    ['F2', 'Focus search / barcode box'],
-    ['Enter', 'In search: add the scanned product'],
+    ['F2', 'Focus barcode box'],
+    ['Enter', 'Add barcode; on empty input review checkout'],
     ['F3', 'Take cash payment'],
     ['F4', 'Send an M-Pesa STK push'],
     ['F8', 'Confirm the payment on screen'],
@@ -175,9 +157,9 @@ export default function POS() {
     retryConflict,
   } = useOfflineSync();
 
-  const [products, setProducts] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
-  const [loadingProducts, setLoadingProducts] = useState(true);
+  const [scanError, setScanError] = useState('');
+  const [scanning, setScanning] = useState(false);
   const [customers, setCustomers] = useState([]);
   const [branches, setBranches] = useState([]);
   const [me, setMe] = useState(null);
@@ -185,6 +167,7 @@ export default function POS() {
   const [customerId, setCustomerId] = useState('');
   const [step, setStep] = useState('sale');
   const [method, setMethod] = useState('');
+  const [savedSaleTotal, setSavedSaleTotal] = useState(null);
   const [phone, setPhone] = useState('');
   const [cashReceived, setCashReceived] = useState('');
   const [busy, setBusy] = useState(false);
@@ -198,12 +181,14 @@ export default function POS() {
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   const searchRef = useRef(null);
+  const scanLock = useRef(false);
+  const scanQueue = useRef([]);
   const clientRef = useRef(null);
   const saleRef = useRef(null);
   const pollTimer = useRef(null);
   const mounted = useRef(true);
 
-  const total = getTotal();
+  const total = savedSaleTotal ?? getTotal();
   const subtotal = getSubtotal();
   const taxTotal = getTaxTotal();
   const lineCount = getCount();
@@ -218,26 +203,13 @@ export default function POS() {
     }
   }, []);
 
-  const loadProducts = useCallback(async (term = '') => {
-    setLoadingProducts(true);
-    try {
-      const { data } = await api.get('/products/', {
-        params: { search: term || undefined, page_size: PRODUCT_PAGE_SIZE },
-      });
-      setProducts(data?.results || (Array.isArray(data) ? data : []));
-    } catch (error) {
-      toast.error(apiError(error, 'Could not load the catalogue.'));
-    } finally {
-      setLoadingProducts(false);
-    }
-  }, []);
-
   const resetSale = useCallback(() => {
     stopPolling();
     writeDraft(null);
     clientRef.current = null;
     saleRef.current = null;
     clearCart();
+    setSavedSaleTotal(null);
     setCashReceived('');
     setPhone('');
     setMethod('');
@@ -279,11 +251,6 @@ export default function POS() {
   }, []);
 
   useEffect(() => {
-    const timer = setTimeout(() => loadProducts(searchTerm), 250);
-    return () => clearTimeout(timer);
-  }, [searchTerm, loadProducts]);
-
-  useEffect(() => {
     if (branchId) localStorage.setItem('pos.branch', branchId);
   }, [branchId]);
 
@@ -307,7 +274,6 @@ export default function POS() {
         });
         setStep('done');
         clearCart();
-        loadProducts(searchTerm);
         return;
       }
 
@@ -317,7 +283,7 @@ export default function POS() {
         setOutcome({
           status: 'failed',
           saleId,
-          message: 'The M-Pesa payment failed or was cancelled. Nothing was charged; the reserved stock has been returned.',
+          message: 'The backend reports this payment failed or was cancelled. If the customer reports a debit, reconcile with Safaricom before retrying.',
         });
         return;
       }
@@ -345,21 +311,41 @@ export default function POS() {
         message: apiError(error, 'Could not read the payment status. Check the connection and try again.'),
       });
     }
-  }, [clearCart, loadProducts, searchTerm]);
+  }, [clearCart]);
 
   // Resume an unfinished sale after a refresh: the sale and its payment exist
   // on the server, so the till must pick the thread back up rather than start
   // a second sale for the same basket.
   useEffect(() => {
     const draft = readDraft();
-    if (!draft?.paymentId || !draft?.saleId) return;
+    if (!draft?.saleId) return;
     clientRef.current = draft.clientReference || null;
     saleRef.current = draft.saleId;
     setMethod('MPESA');
-    setPhone(draft.phone || '');
+    setPhone('');
     setStep('payment');
-    setOutcome({ status: 'awaiting', saleId: draft.saleId, paymentId: draft.paymentId, message: 'Resuming the payment this till started before the page reloaded.' });
-    pollPayment(draft.paymentId, draft.saleId);
+    setBusy(true);
+    const resume = async () => {
+      try {
+        const { data: sale } = await api.get(`/sales/${draft.saleId}/`);
+        if (!mounted.current) return;
+        setSavedSaleTotal(Number(sale.total_amount));
+        const payment = draft.paymentId ? { id: draft.paymentId } : await recoverPayment(draft.saleId);
+        if (!mounted.current) return;
+        if (payment) {
+          writeDraft({ ...draft, paymentId: payment.id });
+          setOutcome({ status: 'awaiting', saleId: draft.saleId, paymentId: payment.id });
+          pollPayment(payment.id, draft.saleId);
+        } else {
+          setOutcome({ status: 'failed', saleId: draft.saleId, message: 'Saved sale recovered. No live payment found; check status before retrying.' });
+        }
+      } catch (error) {
+        if (mounted.current) setOutcome({ status: 'stuck', saleId: draft.saleId, paymentId: draft.paymentId, message: apiError(error, 'Recovery unavailable. Do not start another sale for this basket.') });
+      } finally {
+        if (mounted.current) setBusy(false);
+      }
+    };
+    resume();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -391,53 +377,36 @@ export default function POS() {
   const submitSearch = async () => {
     const term = searchTerm.trim();
     if (!term) return;
-
+    scanQueue.current.push({ barcode: term, branch: branchId || undefined });
+    setSearchTerm('');
+    if (scanLock.current) return;
+    scanLock.current = true;
+    setScanning(true);
+    setScanError('');
     try {
-      const { data } = await api.get('/products/search/', { params: { barcode: term } });
-      if (data?.id) {
-        addProduct(data);
-        setSearchTerm('');
-        searchRef.current?.focus();
-        return;
+      while (scanQueue.current.length) {
+        const params = scanQueue.current.shift();
+        try {
+          const { data } = await api.get('/products/search/', { params });
+          if (mounted.current) addProduct(data);
+        } catch (error) {
+          const message = error.response?.status === 404
+            ? `Unknown barcode: ${params.barcode}. Check the label or ask a supervisor.`
+            : apiError(error, 'Barcode lookup failed. Please scan again.');
+          if (mounted.current) setScanError(message);
+          toast.error(message);
+        }
       }
-    } catch (error) {
-      if (error.response?.status !== 404) {
-        toast.error(apiError(error, 'Barcode lookup failed.'));
-        return;
-      }
-    }
-
-    let matches = [];
-    try {
-      const { data } = await api.get('/products/', {
-        params: { search: term, page_size: PRODUCT_PAGE_SIZE },
-      });
-      matches = (data?.results || (Array.isArray(data) ? data : []))
-        .filter((product) => product.is_active !== false);
-    } catch (error) {
-      toast.error(apiError(error, 'Product search failed.'));
-      return;
-    }
-
-    const exact = matches.find(
-      (product) => product.sku?.toLowerCase() === term.toLowerCase(),
-    );
-    const match = exact || matches[0];
-    if (match) {
-      // Enter adds the best API-ranked search match; suggestions let the
-      // cashier choose a different product when several names match.
-      addProduct(match);
-      setSearchTerm('');
+    } finally {
+      scanLock.current = false;
+      if (mounted.current) setScanning(false);
       searchRef.current?.focus();
-      return;
     }
-
-    toast.error(`No product matches “${term}”.`);
   };
 
   // --- checkout ----------------------------------------------------------
   const openReview = () => {
-    if (!cart.length) return;
+    if (!cart.length || scanLock.current) return;
     if (!clientRef.current) clientRef.current = newClientReference();
     setStep('review');
   };
@@ -447,6 +416,7 @@ export default function POS() {
     const payload = {
       client_reference: clientRef.current,
       payment_method: paymentMethod,
+      ...(paymentMethod === 'CASH' ? { cash_received: cash.toFixed(2) } : {}),
       customer: customerId || null,
       branch: branchId || null,
       till: localStorage.getItem('pos.till.branch') === branchId ? (localStorage.getItem('pos.till') || null) : null,
@@ -470,6 +440,7 @@ export default function POS() {
       payload: {
         client_reference: reference,
         payment_method: 'CASH',
+        cash_received: cash.toFixed(2),
         customer: customerId || null,
         branch: branchId || null,
         till: localStorage.getItem('pos.till.branch') === branchId ? (localStorage.getItem('pos.till') || null) : null,
@@ -500,8 +471,8 @@ export default function POS() {
   };
 
   const payCash = async () => {
-    if (!cart.length || cash < total || busy) return;
-    if (outcome?.paymentId && outcome?.status !== 'paid') {
+    if (!cart.length || !Number.isFinite(cash) || cash < total || busy) return;
+    if (saleRef.current || (outcome?.paymentId && outcome?.status !== 'paid')) {
       toast.error('This basket already has an M-Pesa payment. Void it first, or wait for it to resolve.');
       return;
     }
@@ -524,7 +495,6 @@ export default function POS() {
       setStep('done');
       clearCart();
       setStatusMessage('');
-      await loadProducts(searchTerm);
     } catch (error) {
       if (!error?.response) {
         // No answer from the server at all: queue it, and if the connection
@@ -547,13 +517,15 @@ export default function POS() {
    * come back. Asking the server beats guessing, and beats starting a second
    * charge for the same basket.
    */
-  const recoverPendingPayment = async (saleId) => {
+  const recoverPayment = async (saleId) => {
     if (!saleId) return null;
     try {
       const { data } = await api.get('/payments/', {
-        params: { sale: saleId, status: 'PENDING' },
+        params: { sale: saleId },
       });
-      return (data?.results || [])[0] || null;
+      const payments = data?.results || [];
+      return payments.find((payment) => payment.method === 'MPESA' && payment.status === 'COMPLETED')
+        || payments.find((payment) => payment.method === 'MPESA' && payment.status === 'PENDING') || null;
     } catch {
       return null;
     }
@@ -564,11 +536,12 @@ export default function POS() {
     if (!sale) {
       const created = await createSale('MPESA');
       sale = created.id;
+      setSavedSaleTotal(Number(created.total_amount ?? total));
       // The sale exists on the server from here on. Remember it before the
       // push so a reload, or a retry, resumes this sale instead of creating a
       // second one and reserving the stock twice.
       saleRef.current = sale;
-      writeDraft({ saleId: sale, phone, startedAt: Date.now() });
+      writeDraft({ saleId: sale, startedAt: Date.now() });
     }
 
     const { data: payment } = await api.post('/payments/', {
@@ -580,7 +553,7 @@ export default function POS() {
 
     saleRef.current = sale;
     clientRef.current = null;
-    writeDraft({ saleId: sale, paymentId: payment.id, phone, startedAt: Date.now() });
+    writeDraft({ saleId: sale, paymentId: payment.id, startedAt: Date.now() });
     setOutcome({ status: 'awaiting', saleId: sale, paymentId: payment.id });
     setStatusMessage('STK push sent. Ask the customer to enter their M-Pesa PIN.');
     pollPayment(payment.id, sale);
@@ -613,7 +586,7 @@ export default function POS() {
       const message = !error?.response
         ? 'The connection dropped, and M-Pesa cannot be queued. When it returns, retry — if the sale was created it is picked up, not repeated.'
         : apiError(error, 'The M-Pesa request could not be started.');
-      const existing = await recoverPendingPayment(saleRef.current || saleId);
+      const existing = await recoverPayment(saleRef.current || saleId);
       if (existing) {
         // The push did reach the server: adopt it and keep watching rather
         // than telling the cashier it failed.
@@ -621,7 +594,6 @@ export default function POS() {
         writeDraft({
           saleId: existing.sale,
           paymentId: existing.id,
-          phone: normalized,
           startedAt: Date.now(),
         });
         setOutcome({ status: 'awaiting', saleId: existing.sale, paymentId: existing.id });
@@ -642,11 +614,29 @@ export default function POS() {
     }
   };
 
-  const retryPayment = () => {
+  const retryPayment = async () => {
     if (outcome?.status === 'stuck' && outcome?.paymentId && outcome?.saleId) {
       setOutcome({ status: 'awaiting', saleId: outcome.saleId, paymentId: outcome.paymentId });
       setStatusMessage('Checking the payment status again…');
       pollPayment(outcome.paymentId, outcome.saleId, MPESA_POLL_ATTEMPTS - 1);
+      return;
+    }
+    if (outcome?.status === 'stuck' && outcome?.saleId) {
+      setBusy(true);
+      try {
+        const { data: sale } = await api.get(`/sales/${outcome.saleId}/`);
+        setSavedSaleTotal(Number(sale.total_amount));
+        const payment = await recoverPayment(outcome.saleId);
+        if (payment) {
+          writeDraft({ saleId: outcome.saleId, paymentId: payment.id });
+          setOutcome({ status: 'awaiting', saleId: outcome.saleId, paymentId: payment.id });
+          pollPayment(payment.id, outcome.saleId);
+        } else {
+          setOutcome({ status: 'failed', saleId: outcome.saleId, message: 'No live payment found. Reconcile any reported debit before requesting a new push.' });
+        }
+      } catch (error) {
+        toast.error(apiError(error, 'Status recovery is still unavailable. No new push was sent.'));
+      } finally { setBusy(false); }
       return;
     }
     payMpesa();
@@ -658,12 +648,12 @@ export default function POS() {
       resetSale();
       return;
     }
+    if (!me?.is_superuser && !me?.permissions?.includes('sales.refund')) { toast.error('A supervisor with refund permission must review this sale.'); return; }
     if (!window.confirm('Cancel this sale? Any reserved stock is returned and the sale is marked voided.')) return;
     try {
       await api.post(`/sales/${saleId}/void/`, { reason: 'Cancelled at the till' });
       toast.success('Sale voided.');
       resetSale();
-      await loadProducts(searchTerm);
     } catch (error) {
       toast.error(apiError(error, 'The sale could not be voided. A supervisor may be required.'));
     }
@@ -714,7 +704,8 @@ export default function POS() {
   };
 
   const enterCash = () => {
-    if (outcome?.paymentId && outcome?.status !== 'paid') {
+    if (scanLock.current || busy) return;
+    if (saleRef.current || (outcome?.paymentId && outcome?.status !== 'paid')) {
       toast.error('Finish or void the M-Pesa payment for this basket first.');
       return;
     }
@@ -726,6 +717,11 @@ export default function POS() {
   };
 
   const enterMpesa = () => {
+    if (scanLock.current || busy) return;
+    if (saleRef.current || (outcome?.paymentId && outcome?.status !== 'paid')) {
+      setStep('payment');
+      return;
+    }
     setMethod('MPESA');
     setStatusMessage('');
     setOutcome(null);
@@ -743,6 +739,7 @@ export default function POS() {
       }
       if (event.key === 'F2') {
         event.preventDefault();
+        if (saleRef.current) { toast.error('Resolve or void the saved M-Pesa sale before scanning again.'); return; }
         setStep('sale');
         searchRef.current?.focus();
         searchRef.current?.select();
@@ -753,7 +750,7 @@ export default function POS() {
         if (isTypingTarget(event.target) && step === 'sale') { setSearchTerm(''); return; }
         if (step === 'review') { setStep('sale'); return; }
         if (step === 'payment') {
-          if (outcome?.status === 'awaiting') {
+          if (saleRef.current) {
             toast.error('The M-Pesa request is still live. Wait for it, or cancel and void the sale.');
             return;
           }
@@ -848,6 +845,7 @@ export default function POS() {
     return (
       <div className="page-shell !max-w-3xl">
         <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
+        {outcome.saleId && <SaleReceipt saleId={outcome.saleId} />}
         <section className="panel mt-6 overflow-hidden">
           <div className="border-b border-emerald-900/40 bg-emerald-500/10 px-6 py-5 text-center">
             <CheckCircle2 className="mx-auto mb-2 text-amber-400" size={34} />
@@ -924,11 +922,16 @@ export default function POS() {
         </div>
 
         <section className="panel overflow-hidden">
+          <div className="border-b border-slate-700 p-4 text-center">
+            <h2 className="font-bold">Checkout preview · {me?.organization_name || 'ZenPOS'}</h2>
+            <p className="text-sm text-slate-400">Cashier: {me?.username || 'Current cashier'} · {new Date().toLocaleString('en-KE')}</p>
+            <p className="text-xs text-slate-400">Unpaid preview — receipt number assigned when saved</p>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-800 text-left text-xs font-bold uppercase tracking-wide text-slate-200">
                 <tr>
-                  <th className="p-4">Code</th>
+                  <th className="p-4">Barcode</th>
                   <th className="p-4">Product</th>
                   <th className="p-4 text-right">Unit</th>
                   <th className="p-4 text-right">Qty</th>
@@ -938,7 +941,7 @@ export default function POS() {
               <tbody className="divide-y divide-slate-700">
                 {cart.map((item, index) => (
                   <tr key={item.id} className={index % 2 === 0 ? "bg-slate-900" : "bg-slate-800/80"}>
-                    <td className="p-4 font-mono text-xs font-semibold text-slate-200">{item.sku || '—'}</td>
+                    <td className="p-4 font-mono text-xs font-semibold text-slate-200">{item.barcodes?.find((code) => code.is_primary)?.barcode || item.barcodes?.[0]?.barcode || '—'}</td>
                     <td className="p-4 font-semibold text-white">{item.name}</td>
                     <td className="p-4 text-right font-medium text-white">KES {money(item.price)}</td>
                     <td className="p-4 text-right font-semibold text-white">{item.quantity}</td>
@@ -954,6 +957,9 @@ export default function POS() {
             <dl className="mb-5 space-y-2 rounded-xl border border-slate-600 bg-slate-900 p-4 text-sm">
               <div className="flex justify-between gap-4 text-white">
                 <dt className="font-semibold">Subtotal (before tax)</dt><dd className="font-bold tabular-nums text-white">KES {money(subtotal)}</dd>
+              </div>
+              <div className="flex justify-between gap-4 text-white">
+                <dt className="font-semibold">Discount</dt><dd className="font-bold tabular-nums text-white">KES 0.00</dd>
               </div>
               <div className="flex justify-between gap-4 text-white">
                 <dt className="font-semibold">VAT / tax</dt><dd className="font-bold tabular-nums text-white">KES {money(taxTotal)}</dd>
@@ -1009,12 +1015,12 @@ export default function POS() {
             <h1 className="page-title">{method === 'MPESA' ? 'M-Pesa payment' : 'Cash payment'}</h1>
             <p className="page-subtitle">Amount due KES {money(total)}</p>
           </div>
-          {awaiting ? (
+          {awaiting && (me?.is_superuser || me?.permissions?.includes('sales.refund')) ? (
             <button className="btn-secondary" onClick={voidSale} disabled={busy}>
               <X size={16} /> Cancel &amp; void
             </button>
           ) : (
-            <button className="btn-secondary" onClick={() => { stopPolling(); setStep('review'); }} disabled={busy}>
+            <button className="btn-secondary" onClick={() => { if (saleRef.current) { toast.error('Resolve or void this saved sale first.'); return; } stopPolling(); setStep('review'); }} disabled={busy}>
               <ChevronLeft size={16} /> Back
             </button>
           )}
@@ -1123,7 +1129,7 @@ export default function POS() {
                 >
                   {awaiting ? 'Waiting…' : failed || stuck ? 'Check again' : 'Send STK push'} <kbd className="kbd kbd--dark">F8</kbd>
                 </button>
-                {(failed || stuck) && (
+                {(failed || stuck) && (me?.is_superuser || me?.permissions?.includes('sales.refund')) && (
                   <button className="btn-secondary" onClick={voidSale}>
                     Void sale
                   </button>
@@ -1131,7 +1137,7 @@ export default function POS() {
               </div>
               {(failed || stuck) && (
                 <p className="mt-3 text-xs text-slate-500">
-                  Retrying asks Safaricom again for the same sale. A new push can only be sent once the previous request has expired.
+                  Retrying asks Safaricom again for the same sale. A new push is blocked until the backend has resolved the previous request.
                 </p>
               )}
             </>
@@ -1159,7 +1165,7 @@ export default function POS() {
         <div>
           <div className="eyebrow">Step 1 of 4 — Current sale</div>
           <h1 className="page-title">Point of sale</h1>
-          <p className="page-subtitle">Scan or search, then take payment.</p>
+          <p className="page-subtitle">Scan a barcode, review the sale, then take payment.</p>
         </div>
         <div className="flex items-center gap-3 text-xs text-slate-500">
           <button className="btn-secondary !py-2" onClick={() => setShowShortcuts(true)}>
@@ -1168,7 +1174,7 @@ export default function POS() {
           {branchOptions.length > 1 && (
             <label className="flex items-center gap-2">
               <span className="uppercase tracking-wider">Branch</span>
-              <select className="input !w-auto !py-2" value={branchId} onChange={(event) => setBranchId(event.target.value)}>
+              <select className="input !w-auto !py-2" value={branchId} disabled={cart.length > 0 || scanning} onChange={(event) => setBranchId(event.target.value)}>
                 <option value="">Select…</option>
                 {branchOptions.map((branch) => (
                   <option key={branch.id} value={branch.id}>{branch.name}</option>
@@ -1185,8 +1191,8 @@ export default function POS() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="mb-1 text-xs font-bold uppercase tracking-[0.18em] text-amber-400">Cashier terminal</div>
-                <h2 className="text-lg font-bold text-white">Scan or find a product</h2>
-                <p className="mt-1 text-sm text-slate-400">Barcode scans and search selections go straight into the cart. No product catalogue grid.</p>
+                <h2 className="text-lg font-bold text-white">Scan a product barcode</h2>
+                <p className="mt-1 text-sm text-slate-400">Use a USB scanner or enter a barcode, then press Enter.</p>
               </div>
               <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-300">
                 <Package size={16} className="text-amber-400" />
@@ -1200,7 +1206,7 @@ export default function POS() {
               <input
                 ref={searchRef}
                 className="h-16 w-full rounded-xl border border-slate-600 bg-slate-900 py-4 pl-12 pr-28 text-base text-white shadow-inner outline-none placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
-                placeholder="Scan barcode or search product name / SKU…"
+                placeholder="Scan or enter barcode…"
                 value={searchTerm}
                 onChange={(event) => setSearchTerm(event.target.value)}
                 onKeyDown={(event) => {
@@ -1210,64 +1216,25 @@ export default function POS() {
                     else if (cart.length) openReview();
                   }
                 }}
-                aria-label="Scan barcode or search products"
+                aria-label="Scan product barcode"
                 autoComplete="off"
               />
               <button
                 type="button"
                 onClick={submitSearch}
-                aria-label="Add searched or scanned product"
+                aria-label="Add scanned barcode"
                 title="Add product to cart"
                 className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={!searchTerm.trim()}
               >
                 Add item
               </button>
-              {searchTerm.trim() && (
-                <div className="absolute inset-x-0 top-full z-30 mt-2 overflow-hidden rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
-                  {loadingProducts ? (
-                    <div className="flex items-center gap-2 px-4 py-4 text-sm text-slate-400">
-                      <RefreshCw size={16} className="animate-spin text-amber-400" /> Searching products…
-                    </div>
-                  ) : products.filter((product) => product.is_active !== false).length > 0 ? (
-                    <div className="max-h-72 overflow-y-auto divide-y divide-slate-800">
-                      {products.filter((product) => product.is_active !== false).slice(0, 8).map((product) => {
-                        const stock = Number(product.stock_level || 0);
-                        const out = product.track_inventory && stock <= 0;
-                        return (
-                          <button
-                            key={product.id}
-                            type="button"
-                            disabled={out}
-                            onClick={() => {
-                              addProduct(product);
-                              setSearchTerm('');
-                              searchRef.current?.focus();
-                            }}
-                            className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <span className="min-w-0">
-                              <span className="block truncate text-sm font-semibold text-white">{product.name}</span>
-                              <span className="mt-1 block truncate font-mono text-xs text-slate-500">{product.sku || 'No SKU'}{product.category_name ? ` · ${product.category_name}` : ''}</span>
-                            </span>
-                            <span className="shrink-0 text-right">
-                              <span className="block text-sm font-bold text-amber-300">KES {money(product.price)}</span>
-                              <span className={`mt-1 block text-[11px] ${out ? 'text-red-400' : product.track_inventory && stock <= Number(product.low_stock_threshold ?? 0) ? 'text-orange-300' : 'text-slate-500'}`}>{out ? 'Out of stock' : product.track_inventory ? `${stock} in stock` : 'Available'}</span>
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="px-4 py-4 text-sm text-slate-400">No matches. Check the product name or scan the barcode again.</div>
-                  )}
-                  <div className="border-t border-slate-800 px-4 py-2 text-[11px] text-slate-500">Press Enter to add the top match · Click a result to choose it</div>
-                </div>
-              )}
+              {scanError && <p className="mt-3 text-sm text-red-300" role="alert">{scanError}</p>}
+              {scanning && <p className="mt-3 text-sm text-amber-300" role="status">Looking up barcode…</p>}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
               <span><kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300">Enter</kbd> Add product; press Enter again to checkout</span>
-              <span><kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300">F2</kbd> Search</span>
+              <span><kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300">F2</kbd> Scan</span>
               <span><kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300">F8</kbd> Checkout</span>
             </div>
           </div>
@@ -1276,7 +1243,7 @@ export default function POS() {
             <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500"><Package size={15} /> Cart lines</div>
               <div className="mt-2 text-2xl font-black text-white">{lineCount}</div>
-              <p className="mt-1 text-xs text-slate-500">Different products in this sale</p>
+              <p className="mt-1 text-xs text-slate-500">Units in this sale</p>
             </div>
             <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500"><Wallet size={15} /> Subtotal</div>
@@ -1290,7 +1257,7 @@ export default function POS() {
             </div>
           </div>
           <div className="flex flex-col gap-3 border-t border-slate-700 bg-slate-950/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-            <p className="text-sm text-slate-400">{cart.length ? 'Keep scanning to add items. Press Enter with the search box empty to review the sale and choose Cash or M-Pesa.' : 'Ready for the next scan. Search by name or SKU if a barcode is unavailable.'}</p>
+            <p className="text-sm text-slate-400">{cart.length ? 'Keep scanning to add items. Press Enter with the search box empty to review the sale and choose Cash or M-Pesa.' : 'Ready for the next barcode scan.'}</p>
             <div className="flex gap-2">
               <button className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length} onClick={openReview}>Checkout <kbd className="ml-1 rounded border border-slate-950/20 px-1.5 py-0.5">F8</kbd></button>
             </div>
@@ -1304,42 +1271,40 @@ export default function POS() {
               <p className="mt-1 text-sm text-slate-300">{lineCount} product line{lineCount === 1 ? '' : 's'} · quantities and totals update as you scan</p>
             </div>
             {cart.length > 0 && (
-              <button className="btn-secondary !py-2 !text-red-300 hover:!text-red-200" onClick={clearCart}>Clear cart</button>
+              <button className="btn-secondary !py-2 !text-red-300 hover:!text-red-200" disabled={scanning} onClick={clearCart}>Clear cart</button>
             )}
           </div>
           {cart.length === 0 ? (
             <div className="px-5 py-10 text-center">
               <Package className="mx-auto mb-3 text-slate-500" size={28} />
               <p className="font-semibold text-slate-200">Your cart is empty</p>
-              <p className="mt-1 text-sm text-slate-400">Search for a product or scan its barcode. Added products will stay visible here.</p>
+              <p className="mt-1 text-sm text-slate-400">Scan or enter a barcode. Added products will stay visible here.</p>
             </div>
           ) : (
             <>
-              <div className="divide-y divide-slate-700">
-                {cart.map((item) => (
-                  <div key={item.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 bg-slate-800/70 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_120px_150px_40px] sm:px-6">
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold text-white">{item.name}</p>
-                      <p className="mt-1 text-sm text-slate-300">KES {money(item.price)} each</p>
-                    </div>
-                    <div className="flex items-center rounded-lg border border-slate-600 bg-slate-950">
-                      <button className="p-2 text-slate-300 hover:text-white" onClick={() => changeQuantity(item, -1)} aria-label={`Decrease quantity of ${item.name}`}>
-                        <Minus size={14} />
-                      </button>
-                      <input type="number" min="1" className="w-12 border-0 bg-transparent text-center text-sm font-bold text-white outline-none" value={item.quantity} onChange={(event) => setQuantity(item.id, event.target.value)} aria-label={`Quantity for ${item.name}`} />
-                      <button className="p-2 text-slate-300 hover:text-white" onClick={() => changeQuantity(item, 1)} aria-label={`Increase quantity of ${item.name}`}>
-                        <Plus size={14} />
-                      </button>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-bold tabular-nums text-white">KES {money(getLineTotal(item))}</p>
-                      <p className="mt-1 text-xs text-slate-400">Line total</p>
-                    </div>
-                    <button className="justify-self-end text-slate-300 hover:text-red-400" onClick={() => removeFromCart(item.id)} aria-label={`Remove ${item.name} from cart`}>
-                      <Trash2 size={17} />
-                    </button>
-                  </div>
-                ))}
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[600px] text-sm" aria-label="Transaction items">
+                  <thead className="bg-slate-950 text-left text-xs uppercase text-slate-400">
+                    <tr><th className="p-4">Description</th><th className="p-4">Quantity</th><th className="p-4 text-right">Unit price</th><th className="p-4 text-right">Line total</th><th className="p-4"><span className="sr-only">Remove</span></th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-700">
+                    {cart.map((item) => (
+                      <tr key={item.id} className="bg-slate-800/70">
+                        <td className="p-4 font-semibold text-white">{item.name}</td>
+                        <td className="p-4">
+                          <div className="inline-flex items-center rounded-lg border border-slate-600 bg-slate-950">
+                            <button className="p-2 text-slate-300 hover:text-white" onClick={() => changeQuantity(item, -1)} aria-label={`Decrease quantity of ${item.name}`}><Minus size={14} /></button>
+                            <input type="number" min="1" max={item.track_inventory ? item.stock_level : undefined} className="w-12 border-0 bg-transparent text-center text-sm font-bold text-white outline-none" value={item.quantity} onChange={(event) => setQuantity(item.id, event.target.value)} aria-label={`Quantity for ${item.name}`} />
+                            <button className="p-2 text-slate-300 hover:text-white" onClick={() => changeQuantity(item, 1)} aria-label={`Increase quantity of ${item.name}`}><Plus size={14} /></button>
+                          </div>
+                        </td>
+                        <td className="p-4 text-right tabular-nums text-slate-300">KES {money(item.price)}</td>
+                        <td className="p-4 text-right font-bold tabular-nums text-white">KES {money(getLineTotal(item))}</td>
+                        <td className="p-4 text-right"><button className="text-slate-300 hover:text-red-400" onClick={() => removeFromCart(item.id)} aria-label={`Remove ${item.name} from cart`}><Trash2 size={17} /></button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
               <div className="border-t border-slate-700 bg-slate-950 p-4 sm:p-6">
                 <div className="ml-auto max-w-md space-y-3">
