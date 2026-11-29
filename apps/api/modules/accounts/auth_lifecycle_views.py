@@ -59,7 +59,12 @@ class PasswordResetRequestView(APIView):
             # should not cause an exception or reveal which account matched.
             send_password_setup_email(user, purpose="Reset your ZenPOS password")
         return Response(
-            {"detail": "If an active account uses that email, a password reset link has been sent."},
+            {
+                "detail": (
+                    "If an active account uses that email, "
+                    "a password reset link has been sent."
+                )
+            },
             status=status.HTTP_200_OK,
         )
 
