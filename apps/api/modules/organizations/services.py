@@ -76,7 +76,6 @@ def onboard_organization(
                 "slug": organization.slug,
                 "first_branch": str(branch.pk),
                 "first_admin": admin_username,
-                "owner_invitation_email": admin_email,
             },
         )
         transaction.on_commit(lambda: send_password_setup_email(user))
