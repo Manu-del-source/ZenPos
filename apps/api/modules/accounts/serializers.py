@@ -10,7 +10,7 @@ from modules.core.audit import record_audit, snapshot
 from modules.core.models import AuditLog
 from modules.core.serializers import OrganizationScopedSerializerMixin
 
-from .models import Employee, Permission, Role, User
+from .models import Employee, Permission, Role, User, UserBranchAccess, UserRole
 from .permissions import permission_codes_for
 
 SAFE_USER_FIELDS = (
@@ -366,6 +366,7 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
     role_name = serializers.CharField(source="role.name", read_only=True)
     user_username = serializers.CharField(source="user.username", read_only=True)
     organization_bound_fields = ("branch", "user")
+    create_login = serializers.BooleanField(write_only=True, required=False, default=False)
 
     class Meta:
         model = Employee
@@ -387,6 +388,7 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             "status",
             "start_date",
             "notes",
+            "create_login",
             "created_at",
             "updated_at",
         )
@@ -406,6 +408,74 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
         if value not in Employee.Status.values:
             raise serializers.ValidationError("Unknown employment status.")
         return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs.get("create_login"):
+            email = attrs.get("email") or getattr(self.instance, "email", "")
+            if not email:
+                raise serializers.ValidationError(
+                    {"email": "An email address is required to invite this employee."}
+                )
+            if User.objects.filter(email__iexact=email).exists():
+                raise serializers.ValidationError(
+                    {"email": "A ZenPOS account already uses this email address."}
+                )
+            role = attrs.get("role", getattr(self.instance, "role", None))
+            request = self.context.get("request")
+            organization_id = getattr(getattr(request, "user", None), "organization_id", None)
+            if role and role.organization_id not in (None, organization_id):
+                raise serializers.ValidationError(
+                    {"role": "You can only assign a role from your own organization or a system role."}
+                )
+        return attrs
+
+    def create(self, validated_data):
+        create_login = validated_data.pop("create_login", False)
+        employee = super().create(validated_data)
+        if not create_login:
+            return employee
+
+        from django.utils.text import slugify
+
+        from .auth_lifecycle import send_password_setup_email
+
+        base_username = slugify(employee.email.split("@", 1)[0]).replace("-", "_")[:140] or "staff"
+        username = base_username
+        suffix = 1
+        while User.objects.filter(username=username).exists():
+            username = f"{base_username[:135]}_{suffix}"
+            suffix += 1
+
+        user = User.objects.create_user(
+            username=username,
+            email=employee.email.strip().lower(),
+            password=None,
+            first_name=employee.first_name,
+            last_name=employee.last_name,
+            organization=employee.organization,
+            default_branch=employee.branch,
+            is_staff=True,
+            email_verified=False,
+        )
+        user.set_unusable_password()
+        user.save(update_fields=["password", "updated_at"])
+        if employee.role:
+            UserRole.objects.create(user=user, role=employee.role, branch=employee.branch)
+        if employee.branch:
+            UserBranchAccess.objects.create(user=user, branch=employee.branch, is_default=True)
+        employee.user = user
+        employee.save(update_fields=["user", "updated_at"])
+        record_audit(
+            action="staff.account_invited",
+            entity_type="employee",
+            entity_id=employee.pk,
+            actor=self.context["request"].user,
+            request=self.context["request"],
+            after={"user_id": str(user.pk), "username": user.username, "email": user.email},
+        )
+        transaction.on_commit(lambda: send_password_setup_email(user))
+        return employee
 
 
 class AuditedTokenObtainPairSerializer(TokenObtainPairSerializer):
