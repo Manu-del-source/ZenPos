@@ -11,7 +11,7 @@ const STATUS_STYLES = {
 };
 
 const emptyForm = {
-  first_name: '', last_name: '', phone: '', email: '', branch: '', role: '', status: 'ACTIVE', start_date: '', notes: '',
+  first_name: '', last_name: '', phone: '', email: '', branch: '', role: '', status: 'ACTIVE', start_date: '', notes: '', create_login: false,
 };
 
 export default function Staff() {
@@ -59,6 +59,7 @@ export default function Staff() {
       branch: form.branch || null,
       role: form.role || null,
       start_date: form.start_date || null,
+      create_login: !editing && form.create_login,
     };
     try {
       if (editing) {
@@ -66,7 +67,7 @@ export default function Staff() {
         toast.success('Staff record updated');
       } else {
         await api.post('/employees/', payload);
-        toast.success('Staff record created');
+        toast.success(form.create_login ? 'Employee created. A password setup invitation has been queued.' : 'Staff record created');
       }
       setForm(null);
       setEditing(null);
@@ -176,10 +177,11 @@ export default function Staff() {
                 {Object.keys(STATUS_STYLES).map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
+            {!editing && <label className="mt-4 flex items-start gap-3 rounded-xl border border-slate-700 p-3 text-sm text-slate-300"><input type="checkbox" className="mt-1" checked={form.create_login} onChange={(e) => setForm({ ...form, create_login: e.target.checked })} /><span><strong className="block text-white">Send login invitation</strong><span className="text-xs text-slate-500">The employee must have an email address and an assigned role. They will set their own password using a secure, single-use link.</span></span></label>}
             <textarea className="mt-3 w-full bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" rows={2} placeholder="Notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
             <div className="flex gap-2 mt-4">
               <button type="button" className="flex-1 bg-slate-800 py-3 rounded-2xl font-bold text-slate-300" onClick={() => setForm(null)}>Cancel</button>
-              <button type="submit" disabled={saving} className="flex-1 bg-blue-600 py-3 rounded-2xl font-black text-white">{saving ? 'Saving…' : 'Save'}</button>
+              <button type="submit" disabled={saving || (form.create_login && (!form.email.trim() || !form.role))} className="flex-1 bg-blue-600 py-3 rounded-2xl font-black text-white">{saving ? 'Saving…' : form.create_login ? 'Create and invite' : 'Save'}</button>
             </div>
           </form>
         </div>
