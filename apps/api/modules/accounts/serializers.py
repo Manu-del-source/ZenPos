@@ -134,55 +134,26 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class UserWriteSerializer(OrganizationScopedSerializerMixin, serializers.ModelSerializer):
+    """Edit profile metadata only; password changes use the dedicated lifecycle endpoint."""
+
     organization_bound_fields = ("default_branch",)
-    password = serializers.CharField(write_only=True, required=False, trim_whitespace=False)
 
     class Meta:
         model = User
         fields = (
             "id", "username", "email", "first_name", "last_name",
-            "is_active", "default_branch", "password",
+            "is_active", "default_branch",
         )
         read_only_fields = ("id",)
-
-    def validate_password(self, value):
-        validate_password(value)
-        return value
-
-    def validate(self, attrs):
-        attrs = super().validate(attrs)
-        if self.instance is None and not attrs.get("password"):
-            raise serializers.ValidationError({"password": "Required when creating a user."})
-        return attrs
 
     def to_representation(self, instance):
         return UserSerializer(instance, context=self.context).to_representation(instance)
 
-    def create(self, validated_data):
-        password = validated_data.pop("password")
-        with transaction.atomic():
-            user = User.objects.create_user(password=password, **validated_data)
-            record_audit(
-                action="user.created", entity_type="user", entity_id=user.pk,
-                actor=self.context["request"].user, request=self.context.get("request"),
-                after=snapshot(user, SAFE_USER_FIELDS),
-            )
-            return user
-
     def update(self, instance, validated_data):
-        password = validated_data.pop("password", None)
         request = self.context.get("request")
         with transaction.atomic():
             before = snapshot(instance, SAFE_USER_FIELDS)
             user = super().update(instance, validated_data)
-            if password:
-                user.set_password(password)
-                user.save(update_fields=["password", "updated_at"])
-                record_audit(
-                    action="user.password_reset", entity_type="user",
-                    entity_id=user.pk, actor=request.user if request else None,
-                    request=request,
-                )
             record_audit(
                 action="user.updated", entity_type="user", entity_id=user.pk,
                 actor=request.user if request else None, request=request,
