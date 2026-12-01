@@ -359,6 +359,13 @@ class UserViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     required_permissions = ("users.manage",)
     queryset = User.objects.all()
 
+    def create(self, request, *args, **kwargs):
+        """Accounts are provisioned only through owner onboarding or employee invitations."""
+        raise MethodNotAllowed(
+            "POST",
+            detail="Create an employee record and send a password setup invitation instead.",
+        )
+
     def get_queryset(self):
         queryset = (
             super()
