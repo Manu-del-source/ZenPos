@@ -89,6 +89,19 @@ class TestStaffUpdates:
         other_cashier.refresh_from_db()
         assert other_cashier.is_active is False
 
+    def test_profile_update_cannot_change_a_staff_password(self, manager_client, other_cashier):
+        original_password = "test-password-1"
+        response = manager_client.patch(
+            f"{USERS_URL}{other_cashier.id}/",
+            {"password": "replacement-password-9"},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.data
+        other_cashier.refresh_from_db()
+        assert other_cashier.check_password(original_password)
+        assert not other_cashier.check_password("replacement-password-9")
+
     def test_a_manager_cannot_deactivate_their_own_account(self, manager_client, manager):
         response = manager_client.patch(
             f"{USERS_URL}{manager.id}/", {"is_active": False}, format="json"
