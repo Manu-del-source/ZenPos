@@ -4,7 +4,7 @@ import pytest
 
 from modules.catalog.models import TaxRate
 from modules.inventory.models import BranchStock, InventoryMovement, StockAdjustment
-from modules.organizations.models import BusinessUnit
+from modules.organizations.models import BusinessUnit, Organization
 from modules.sales.models import Sale, SaleItem
 
 SALES_URL = "/api/v2/sales/"
