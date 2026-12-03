@@ -155,8 +155,8 @@ be reported historically once the product's cost changes.
 makes split payment, partial payment and per-method reconciliation possible.
 
 Restaurant order tables are also built in the sales module: `restaurant_orders`
-(store, department, dine-in/takeaway type, table reference, status and priced
-totals) and `restaurant_order_items` (shared catalogue product, quantity,
+(store, department, dine-in/takeaway type, table reference, status, retry key
+and priced totals) and `restaurant_order_items` (shared catalogue product, quantity,
 notes and server-captured price/tax snapshot). Orders follow
 `OPEN -> SENT -> READY -> SERVED`, with cancellation before service. They do
 not deduct inventory or create payment rows; conversion into a paid sale is a
