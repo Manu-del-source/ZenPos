@@ -51,12 +51,18 @@ class TestBusinessUnitAccess:
         self, admin_client, organization, branch, other_organization, foreign_branch
     ):
         BusinessUnit.objects.create(
-            organization=organization, branch=branch, name="Retail",
-            code="retail", unit_type=BusinessUnit.UnitType.RETAIL,
+            organization=organization,
+            branch=branch,
+            name="Retail",
+            code="retail",
+            unit_type=BusinessUnit.UnitType.RETAIL,
         )
         BusinessUnit.objects.create(
-            organization=other_organization, branch=foreign_branch, name="Rival Retail",
-            code="retail", unit_type=BusinessUnit.UnitType.RETAIL,
+            organization=other_organization,
+            branch=foreign_branch,
+            name="Rival Retail",
+            code="retail",
+            unit_type=BusinessUnit.UnitType.RETAIL,
         )
         response = admin_client.get(BUSINESS_UNITS_URL)
 
