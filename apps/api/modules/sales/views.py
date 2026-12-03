@@ -500,15 +500,12 @@ class RestaurantOrderViewSet(
 
     @action(detail=True, methods=["post"])
     def ready(self, request, pk=None):
-        from .models import RestaurantOrder
         return self._transition(request, RestaurantOrder.Status.READY, "ready_at")
 
     @action(detail=True, methods=["post"])
     def serve(self, request, pk=None):
-        from .models import RestaurantOrder
         return self._transition(request, RestaurantOrder.Status.SERVED, "served_at")
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
-        from .models import RestaurantOrder
         return self._transition(request, RestaurantOrder.Status.CANCELLED)
