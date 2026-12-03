@@ -17,6 +17,7 @@ from modules.payments.services import complete_cash_payment
 
 from .models import (
     RestaurantOrder,
+    RestaurantOrderItem,
     Sale,
     SaleItem,
     SaleReturn,
@@ -729,8 +730,6 @@ class RestaurantOrderItemSerializer(serializers.ModelSerializer):
     line_total = serializers.SerializerMethodField()
 
     class Meta:
-        from .models import RestaurantOrderItem
-
         model = RestaurantOrderItem
         fields = (
             "id", "product", "product_name", "quantity", "notes",
@@ -813,8 +812,6 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
 
     @transaction.atomic
     def create(self, validated_data):
-        from .models import RestaurantOrderItem
-
         items_data = validated_data.pop("items")
         priced_lines = [
             compute_line_money(line["product"], line["quantity"])
