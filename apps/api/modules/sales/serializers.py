@@ -15,7 +15,14 @@ from modules.organizations.models import BusinessUnit
 from modules.payments.serializers import PaymentSerializer
 from modules.payments.services import complete_cash_payment
 
-from .models import Sale, SaleItem, SaleReturn, SaleReturnLine
+from .models import (
+    RestaurantOrder,
+    RestaurantOrderItem,
+    Sale,
+    SaleItem,
+    SaleReturn,
+    SaleReturnLine,
+)
 
 # Money is handled to the cent everywhere. ROUND_HALF_UP is what a cashier's
 # till and every Kenyan tax invoice expect; Python's default (banker's
@@ -741,8 +748,6 @@ class RestaurantOrderItemSerializer(serializers.ModelSerializer):
 
 
 class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.ModelSerializer):
-    from .models import RestaurantOrder, RestaurantOrderItem
-
     organization_bound_fields = ("branch", "business_unit")
     branch = serializers.PrimaryKeyRelatedField(queryset=Branch.objects.all())
     business_unit = serializers.PrimaryKeyRelatedField(queryset=BusinessUnit.objects.all())
