@@ -53,6 +53,14 @@ class Sale(models.Model):
     # no open session still sells — the session is simply not stamped. When a
     # session is stamped, cash flows through the drawer are recorded as
     # movements on it, which is what makes shift reconciliation add up.
+    business_unit = models.ForeignKey(
+        "organizations.BusinessUnit",
+        null=True,
+        blank=True,
+        related_name="sales",
+        on_delete=models.PROTECT,
+        help_text="The department that owns this sale; null for legacy/unattributed sales.",
+    )
     till = models.ForeignKey(
         "branches.Till",
         null=True,
