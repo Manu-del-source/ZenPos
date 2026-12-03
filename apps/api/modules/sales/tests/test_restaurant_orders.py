@@ -1,6 +1,5 @@
-from decimal import Decimal
-
 import pytest
+from decimal import Decimal
 
 from modules.inventory.models import InventoryMovement
 from modules.organizations.models import BusinessUnit
