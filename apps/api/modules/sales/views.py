@@ -126,7 +126,13 @@ class SaleViewSet(
         rejected by changed catalogue or stock state, and must never create a
         second payment or inventory movement.
         """
-        reference = str(request.data.get("client_reference", "") or "").strip()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        # Validate tenant-bound fields (especially products) before resolving
+        # the replay. This rejects cross-tenant payloads while still avoiding
+        # stock/catalogue-state checks performed during serializer.create().
+        reference = str(serializer.validated_data.get("client_reference", "") or "").strip()
         if reference:
             existing = Sale.objects.filter(
                 organization_id=request.user.organization_id,
@@ -140,8 +146,6 @@ class SaleViewSet(
                 self.assert_branch_permissions(existing.branch_id)
                 return Response(self.get_serializer(existing).data, status=200)
 
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
         self.perform_create(serializer)
         headers = self.get_success_headers(serializer.data)
         status_code = 200 if serializer.replayed else 201
