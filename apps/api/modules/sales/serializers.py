@@ -824,9 +824,23 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         attrs["table_reference"] = table_reference
         return attrs
 
+    @property
+    def replayed(self):
+        return getattr(self, "_replayed", False)
+
     @transaction.atomic
     def create(self, validated_data):
         items_data = validated_data.pop("items")
+        reference = validated_data.pop("client_reference", "")
+        user = self.request_user
+        if reference:
+            existing = RestaurantOrder.objects.filter(
+                organization=user.organization, client_reference=reference
+            ).first()
+            if existing is not None:
+                self._replayed = True
+                return existing
+
         priced_lines = [
             compute_line_money(line["product"], line["quantity"])
             for line in items_data
