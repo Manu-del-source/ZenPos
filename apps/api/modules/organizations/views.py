@@ -73,6 +73,9 @@ class BusinessUnitViewSet(
     def get_queryset(self):
         user = self.request.user
         queryset = BusinessUnit.objects.select_related("organization", "branch")
+        branch_id = self.request.query_params.get("branch")
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         if getattr(user, "is_superuser", False):
             return queryset
         organization_id = getattr(user, "organization_id", None)
