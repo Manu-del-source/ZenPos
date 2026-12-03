@@ -91,7 +91,7 @@ class InventoryMovementViewSet(
     """
 
     queryset = InventoryMovement.objects.select_related(
-        "product", "branch", "actor", "organization"
+        "product", "branch", "business_unit", "actor", "organization"
     ).all()
     serializer_class = InventoryMovementSerializer
     branch_field = "branch"
