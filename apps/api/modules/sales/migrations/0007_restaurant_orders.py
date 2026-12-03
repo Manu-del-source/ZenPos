@@ -39,6 +39,19 @@ class Migration(migrations.Migration):
             model_name="restaurantorder",
             constraint=models.UniqueConstraint(fields=("organization", "order_number"), name="uniq_rest_order_org_number"),
         ),
+        migrations.AddField(
+            model_name="restaurantorder",
+            name="client_reference",
+            field=models.CharField(blank=True, default="", max_length=64),
+        ),
+        migrations.AddConstraint(
+            model_name="restaurantorder",
+            constraint=models.UniqueConstraint(
+                condition=~models.Q(("client_reference", "")),
+                fields=("organization", "client_reference"),
+                name="uniq_rest_order_org_client_ref",
+            ),
+        ),
         migrations.AddIndex(
             model_name="restaurantorder",
             index=models.Index(fields=["branch", "status", "created_at"], name="idx_rest_order_branch_status"),
