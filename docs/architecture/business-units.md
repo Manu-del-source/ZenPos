@@ -72,3 +72,20 @@ before checkout, locks that choice while the basket is non-empty, sends the
 unit ID with cash and M-Pesa sales, and persists it in the offline cash queue.
 A failed department lookup blocks checkout rather than risking an unattributed
 or rejected sale after cash has been collected.
+
+## Restaurant order foundation (phase 15)
+
+Restaurant orders are now recorded against a branch and an active Restaurant
+or Cafe business unit while using the same organization product catalogue as
+retail. Each line snapshots the server-resolved unit price and tax; dine-in
+orders require a table reference, while takeaway orders must not carry one.
+The initial lifecycle is `OPEN -> SENT -> READY -> SERVED`, with cancellation
+allowed before service. Invalid transitions are rejected and each transition
+is audited.
+
+This phase deliberately does not deduct inventory or mark an order paid. Stock
+must move once through the shared branch/product inventory ledger when the
+order is converted into a completed sale. Kitchen display tickets, real table
+records and occupancy, menu modifiers, recipes/ingredient consumption,
+settlement and customer-facing ordering remain follow-on work.
+
