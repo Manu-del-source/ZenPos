@@ -438,12 +438,30 @@ class RestaurantOrderViewSet(
             queryset = queryset.filter(business_unit_id=unit_id)
         return queryset
 
+    def create(self, request, *args, **kwargs):
+        reference = str(request.data.get("client_reference", "") or "").strip()
+        if reference:
+            existing = self.get_queryset().filter(client_reference=reference).first()
+            if existing is not None:
+                return Response(self.get_serializer(existing).data, status=200)
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        return Response(
+            serializer.data,
+            status=200 if serializer.replayed else 201,
+            headers=self.get_success_headers(serializer.data),
+        )
+
     def perform_create(self, serializer):
         branch = serializer.validated_data["branch"]
         self.assert_branch_access(branch.pk)
         self.assert_branch_permissions(branch.pk)
         order_number = f"R-{uuid.uuid4().hex[:10].upper()}"
         serializer.save(order_number=order_number)
+        if serializer.replayed:
+            return
         order = serializer.instance
         record_audit(
             action="restaurant_order.created",
