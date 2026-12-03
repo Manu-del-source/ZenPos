@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 
 from django.db import transaction
@@ -22,7 +23,7 @@ from .receipts import (
     build_receipt_context,
     render_thermal_receipt,
 )
-from .serializers import SaleReturnSerializer, SaleSerializer
+from .serializers import RestaurantOrderSerializer, SaleReturnSerializer, SaleSerializer
 from .services import complete_return, void_sale
 
 
@@ -402,3 +403,118 @@ class SaleReturnViewSet(
             )
         return Response(self.get_serializer(ret).data)
 
+
+
+
+class RestaurantOrderViewSet(
+    BranchScopedMixin,
+    mixins.CreateModelMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    from .models import RestaurantOrder
+
+    queryset = RestaurantOrder.objects.select_related(
+        "organization", "branch", "business_unit", "created_by"
+    ).prefetch_related("items__product")
+    serializer_class = RestaurantOrderSerializer
+    organization_field = "organization"
+    branch_field = "branch"
+    required_permissions = ("sales.view",)
+    required_permissions_by_action = {
+        "create": ("sales.create",),
+        "send": ("sales.create",),
+        "ready": ("sales.create",),
+        "serve": ("sales.create",),
+        "cancel": ("sales.create",),
+    }
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        status_value = self.request.query_params.get("status")
+        unit_id = self.request.query_params.get("business_unit")
+        if status_value:
+            queryset = queryset.filter(status=status_value.upper())
+        if unit_id:
+            queryset = queryset.filter(business_unit_id=unit_id)
+        return queryset
+
+    def perform_create(self, serializer):
+        branch = serializer.validated_data["branch"]
+        self.assert_branch_access(branch.pk)
+        self.assert_branch_permissions(branch.pk)
+        order_number = f"R-{uuid.uuid4().hex[:10].upper()}"
+        serializer.save(order_number=order_number)
+        order = serializer.instance
+        record_audit(
+            action="restaurant_order.created",
+            entity_type="restaurant_order",
+            entity_id=order.pk,
+            actor=self.request.user,
+            request=self.request,
+            branch=order.branch,
+            after={
+                "order_number": order.order_number,
+                "order_type": order.order_type,
+                "business_unit": str(order.business_unit_id),
+                "total_amount": str(order.total_amount),
+                "line_count": order.items.count(),
+            },
+        )
+
+    def _transition(self, request, target_status, timestamp_field=None):
+        from django.utils import timezone
+        from .models import RestaurantOrder
+
+        visible = self.get_object()
+        with transaction.atomic():
+            order = RestaurantOrder.objects.select_for_update().get(pk=visible.pk)
+            if not order.can_transition_to(target_status):
+                return Response(
+                    {"detail": f"Cannot move an order from {order.status} to {target_status}."},
+                    status=HTTP_BAD_REQUEST,
+                )
+            before = order.status
+            order.status = target_status
+            fields = ["status", "updated_at"]
+            if timestamp_field:
+                setattr(order, timestamp_field, timezone.now())
+                fields.append(timestamp_field)
+            if target_status == RestaurantOrder.Status.CANCELLED:
+                reason = str(request.data.get("reason", "") or "").strip()
+                order.cancel_reason = reason[:255]
+                order.cancelled_at = timezone.now()
+                fields.extend(["cancel_reason", "cancelled_at"])
+            order.save(update_fields=fields)
+            record_audit(
+                action=f"restaurant_order.{target_status.lower()}",
+                entity_type="restaurant_order",
+                entity_id=order.pk,
+                actor=request.user,
+                request=request,
+                branch=order.branch,
+                before={"status": before},
+                after={"status": order.status, "order_number": order.order_number},
+            )
+        return Response(self.get_serializer(order).data)
+
+    @action(detail=True, methods=["post"])
+    def send(self, request, pk=None):
+        from .models import RestaurantOrder
+        return self._transition(request, RestaurantOrder.Status.SENT, "sent_at")
+
+    @action(detail=True, methods=["post"])
+    def ready(self, request, pk=None):
+        from .models import RestaurantOrder
+        return self._transition(request, RestaurantOrder.Status.READY, "ready_at")
+
+    @action(detail=True, methods=["post"])
+    def serve(self, request, pk=None):
+        from .models import RestaurantOrder
+        return self._transition(request, RestaurantOrder.Status.SERVED, "served_at")
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        from .models import RestaurantOrder
+        return self._transition(request, RestaurantOrder.Status.CANCELLED)
