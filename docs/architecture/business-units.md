@@ -64,3 +64,11 @@ Sales and inventory movement lists accept a `business_unit` query parameter.
 The stock ledger response includes `business_unit` and
 `business_unit_name`. Legacy records remain null/unattributed; no historical
 department is guessed.
+
+
+The browser POS loads active units from `GET /api/v2/business-units/?branch={branch_id}`.
+For a branch with more than one active unit it requires a department choice
+before checkout, locks that choice while the basket is non-empty, sends the
+unit ID with cash and M-Pesa sales, and persists it in the offline cash queue.
+A failed department lookup blocks checkout rather than risking an unattributed
+or rejected sale after cash has been collected.
