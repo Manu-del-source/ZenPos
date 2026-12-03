@@ -3,7 +3,8 @@ from decimal import Decimal
 import pytest
 
 from modules.catalog.models import TaxRate
-from modules.inventory.models import StockAdjustment
+from modules.inventory.models import InventoryMovement, StockAdjustment
+from modules.organizations.models import BusinessUnit
 from modules.sales.models import Sale, SaleItem
 
 SALES_URL = "/api/v2/sales/"
@@ -67,6 +68,46 @@ class TestSaleCreation:
         assert movement.quantity == -2
         assert movement.product_id == product.id
         assert movement.notes == f"Sale {sale.sale_number}"
+
+    def test_sale_uses_the_only_active_business_unit_and_tags_stock_movement(
+        self, authenticated_client, product, branch
+    ):
+        unit = branch.business_units.get(code="retail")
+        response = authenticated_client.post(SALES_URL, sale_payload(product), format="json")
+
+        assert response.status_code == 201, response.data
+        sale = Sale.objects.get()
+        assert sale.business_unit_id == unit.pk
+        movement = InventoryMovement.objects.get(reference_type="sale", reference_id=str(sale.pk))
+        assert movement.business_unit_id == unit.pk
+
+    def test_multi_unit_branch_requires_explicit_department(
+        self, authenticated_client, product, organization, branch
+    ):
+        organization.business_type = Organization.BusinessType.HYBRID
+        organization.save(update_fields=["business_type", "updated_at"])
+        restaurant = BusinessUnit.objects.create(
+            organization=organization,
+            branch=branch,
+            name="Restaurant",
+            code="restaurant",
+            unit_type=BusinessUnit.UnitType.RESTAURANT,
+        )
+
+        missing = authenticated_client.post(SALES_URL, sale_payload(product), format="json")
+        assert missing.status_code == 400
+        assert "business_unit" in missing.data
+        assert Sale.objects.count() == 0
+
+        payload = sale_payload(product, sale_number="SALE-RESTAURANT") | {
+            "business_unit": str(restaurant.pk)
+        }
+        response = authenticated_client.post(SALES_URL, payload, format="json")
+        assert response.status_code == 201, response.data
+        sale = Sale.objects.get()
+        assert sale.business_unit_id == restaurant.pk
+        movement = InventoryMovement.objects.get(reference_type="sale", reference_id=str(sale.pk))
+        assert movement.business_unit_id == restaurant.pk
 
     def test_insufficient_stock_rejects_and_persists_nothing(
         self, authenticated_client, product
