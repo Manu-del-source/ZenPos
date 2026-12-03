@@ -102,6 +102,10 @@ class InventoryMovementViewSet(
         queryset = super().get_queryset()
         params = self.request.query_params
 
+        business_unit = params.get("business_unit")
+        if business_unit:
+            queryset = queryset.filter(business_unit_id=business_unit)
+
         branch = params.get("branch")
         if branch:
             queryset = queryset.filter(branch_id=branch)
