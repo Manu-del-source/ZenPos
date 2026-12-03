@@ -17,7 +17,6 @@ from modules.payments.services import complete_cash_payment
 
 from .models import (
     RestaurantOrder,
-    RestaurantOrderItem,
     Sale,
     SaleItem,
     SaleReturn,
