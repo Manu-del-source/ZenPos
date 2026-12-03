@@ -48,7 +48,7 @@ class SaleViewSet(
     """
 
     queryset = Sale.objects.select_related(
-        "cashier", "customer", "branch", "voided_by"
+        "cashier", "customer", "branch", "business_unit", "voided_by"
     ).prefetch_related("items", "payments")
     serializer_class = SaleSerializer
     organization_field = "organization"
@@ -69,6 +69,10 @@ class SaleViewSet(
         status_param = params.get("status")
         if status_param:
             queryset = queryset.filter(status=status_param.upper())
+
+        business_unit = params.get("business_unit")
+        if business_unit:
+            queryset = queryset.filter(business_unit_id=business_unit)
 
         payment_method = params.get("payment_method")
         if payment_method:
