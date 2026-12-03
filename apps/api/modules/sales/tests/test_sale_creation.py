@@ -3,7 +3,7 @@ from decimal import Decimal
 import pytest
 
 from modules.catalog.models import TaxRate
-from modules.inventory.models import InventoryMovement, StockAdjustment
+from modules.inventory.models import BranchStock, InventoryMovement, StockAdjustment
 from modules.organizations.models import BusinessUnit
 from modules.sales.models import Sale, SaleItem
 
@@ -108,6 +108,27 @@ class TestSaleCreation:
         assert sale.business_unit_id == restaurant.pk
         movement = InventoryMovement.objects.get(reference_type="sale", reference_id=str(sale.pk))
         assert movement.business_unit_id == restaurant.pk
+
+        retail = branch.business_units.get(code="retail")
+        retail_payload = sale_payload(product, sale_number="SALE-RETAIL") | {
+            "business_unit": str(retail.pk)
+        }
+        retail_response = authenticated_client.post(
+            SALES_URL, retail_payload, format="json"
+        )
+        assert retail_response.status_code == 201, retail_response.data
+
+        # Both departments consume the same branch/product balance. They do
+        # not get duplicate BranchStock rows or separate copies of inventory.
+        product.refresh_from_db()
+        assert product.stock_level == 46
+        assert BranchStock.objects.filter(branch=branch, product=product).count() == 1
+        assert BranchStock.objects.get(branch=branch, product=product).quantity == Decimal("46")
+        assert set(
+            InventoryMovement.objects.filter(reference_type="sale").values_list(
+                "business_unit_id", flat=True
+            )
+        ) == {restaurant.pk, retail.pk}
 
     def test_insufficient_stock_rejects_and_persists_nothing(
         self, authenticated_client, product
