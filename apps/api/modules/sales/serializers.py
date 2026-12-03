@@ -11,6 +11,7 @@ from modules.core.audit import record_audit
 from modules.core.serializers import OrganizationScopedSerializerMixin
 from modules.inventory.models import InventoryMovement, StockAdjustment
 from modules.inventory.services import apply_stock_movement, available_for_sale
+from modules.organizations.models import BusinessUnit
 from modules.payments.serializers import PaymentSerializer
 from modules.payments.services import complete_cash_payment
 
@@ -110,6 +111,10 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
     cashier_name = serializers.ReadOnlyField(source="cashier.username")
     customer_name = serializers.ReadOnlyField(source="customer.name")
     branch_name = serializers.ReadOnlyField(source="branch.name")
+    business_unit = serializers.PrimaryKeyRelatedField(
+        queryset=BusinessUnit.objects.all(), required=False, allow_null=True
+    )
+    business_unit_name = serializers.ReadOnlyField(source="business_unit.name")
     voided_by_name = serializers.ReadOnlyField(source="voided_by.username")
     client_reference = serializers.CharField(
         max_length=64,
@@ -139,6 +144,8 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             "organization",
             "branch",
             "branch_name",
+            "business_unit",
+            "business_unit_name",
             "till",
             "cash_session",
             "customer",
@@ -368,6 +375,37 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             branch = till.branch
             cash_session = self._open_session_for_till(till)
 
+        business_unit = validated_data.pop("business_unit", None)
+        if business_unit is None and branch is not None:
+            available_units = list(
+                BusinessUnit.objects.filter(
+                    organization_id=cashier.organization_id,
+                    branch=branch,
+                    is_active=True,
+                ).order_by("id")
+            )
+            if len(available_units) == 1:
+                business_unit = available_units[0]
+            elif len(available_units) > 1:
+                raise serializers.ValidationError(
+                    {
+                        "business_unit": (
+                            "Select the department for this sale. This branch has "
+                            "multiple active business units."
+                        )
+                    }
+                )
+        if business_unit is not None:
+            if (
+                business_unit.organization_id != cashier.organization_id
+                or branch is None
+                or business_unit.branch_id != branch.pk
+                or not business_unit.is_active
+            ):
+                raise serializers.ValidationError(
+                    {"business_unit": "Select an active department at the sale's branch."}
+                )
+
         # Idempotency, decided by the client's reference rather than by
         # anything the client claims about the sale: a POS retry after a
         # dropped connection must not become a second sale with a second stock
@@ -385,6 +423,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             **validated_data,
             "organization_id": cashier.organization_id,
             "branch": branch,
+            "business_unit": business_unit,
             "till": till,
             "cash_session": cash_session,
         }
@@ -484,6 +523,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
                     movement_type=InventoryMovement.MovementType.SALE,
                     organization=sale.organization,
                     branch=branch,
+                    business_unit=sale.business_unit,
                     reference_type="sale",
                     reference_id=sale.pk,
                     actor=sale.cashier,
