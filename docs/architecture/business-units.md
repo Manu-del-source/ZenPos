@@ -41,3 +41,26 @@ This is the foundation only. Department attribution on sales and stock
 movements, recipe inventory, restaurant orders, tables, kitchen tickets and
 department-specific reports are separate phases. Do not infer that those
 workflows are implemented merely because a business unit exists.
+
+
+## POS and shared stock attribution (phase 14)
+
+Sales now carry an optional `business_unit` foreign key. On a branch with
+exactly one active unit, the API assigns it automatically so existing retail
+and restaurant POS clients remain compatible. When a branch has multiple
+active units, the POS must submit the selected `business_unit`; the API checks
+that it is active and belongs to the cashier's organization and resolved sale
+branch. Idempotent retries return the original sale before the new department
+selection requirement is evaluated.
+
+Inventory movements also carry an optional business unit. Sale deductions,
+M-Pesa reservations, void/restoration movements, and return movements inherit
+the originating sale's unit. The `BranchStock` key remains
+`(branch, product)`, not `(branch, business_unit, product)`: both departments
+therefore consume and replenish the same physical balance. No separate
+department stock quantities are created.
+
+Sales and inventory movement lists accept a `business_unit` query parameter.
+The stock ledger response includes `business_unit` and
+`business_unit_name`. Legacy records remain null/unattributed; no historical
+department is guessed.
