@@ -173,6 +173,7 @@ def reserve_sale_stock(*, sale, actor=None, request=None, reason: str = "") -> i
             movement_type=InventoryMovement.MovementType.SALE,
             organization=sale.organization,
             branch=sale.branch,
+            business_unit=sale.business_unit,
             reference_type="sale",
             reference_id=f"{sale.pk}:reserve",
             actor=actor,
