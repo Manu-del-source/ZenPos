@@ -57,6 +57,21 @@ class TestRestaurantOrders:
         product.refresh_from_db()
         assert product.stock_level == 50
 
+    def test_retried_client_reference_returns_the_original_order(
+        self, authenticated_client, branch, restaurant_unit, product
+    ):
+        payload = order_payload(branch, restaurant_unit, product)
+        payload["client_reference"] = "waiter-device-order-001"
+
+        first = authenticated_client.post(ORDERS_URL, payload, format="json")
+        retry = authenticated_client.post(ORDERS_URL, payload, format="json")
+
+        assert first.status_code == 201, first.data
+        assert retry.status_code == 200, retry.data
+        assert retry.data["id"] == first.data["id"]
+        assert RestaurantOrder.objects.count() == 1
+        assert RestaurantOrder.objects.get().items.count() == 1
+
     def test_dine_in_requires_table_reference(
         self, authenticated_client, branch, restaurant_unit, product
     ):
