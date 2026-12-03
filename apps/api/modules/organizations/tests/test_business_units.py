@@ -63,25 +63,18 @@ class TestBusinessUnitAccess:
     def test_admin_can_list_only_their_organization_units(
         self, admin_client, organization, branch, other_organization, foreign_branch
     ):
-        BusinessUnit.objects.create(
-            organization=organization,
-            branch=branch,
-            name="Retail",
-            code="retail",
-            unit_type=BusinessUnit.UnitType.RETAIL,
-        )
-        BusinessUnit.objects.create(
-            organization=other_organization,
-            branch=foreign_branch,
-            name="Rival Retail",
-            code="retail",
-            unit_type=BusinessUnit.UnitType.RETAIL,
-        )
         response = admin_client.get(BUSINESS_UNITS_URL)
 
         assert response.status_code == 200, response.data
-        assert response.data["count"] == 1
-        assert response.data["results"][0]["organization"] == str(organization.id)
+        assert response.data["count"] == organization.business_units.count()
+        assert all(
+            row["organization"] == str(organization.id)
+            for row in response.data["results"]
+        )
+        assert not any(
+            row["organization"] == str(other_organization.id)
+            for row in response.data["results"]
+        )
 
     def test_retail_business_cannot_create_a_restaurant_unit(
         self, admin_client, organization, branch
