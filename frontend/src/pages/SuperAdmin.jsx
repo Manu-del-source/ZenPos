@@ -5,7 +5,6 @@ import api, { apiError } from '../services/api';
 
 const unwrap = (data) => (Array.isArray(data) ? data : data?.results || []);
 
-/** Field-level errors out of a DRF 400, as { field: "message" }. */
 const fieldErrors = (error) => {
   const data = error?.response?.data;
   const out = {};
@@ -33,6 +32,7 @@ const EMPTY_FORM = {
   slug: '',
   currency: 'KES',
   timezone: 'Africa/Nairobi',
+  business_type: 'RETAIL',
   branch_name: '',
   branch_code: '',
   admin_username: '',
@@ -43,7 +43,6 @@ const OnboardForm = ({ onClose, onCreated }) => {
   const [form, setForm] = useState(EMPTY_FORM);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
-
   const set = (key) => (event) => setForm({ ...form, [key]: event.target.value });
 
   const submit = async (event) => {
@@ -59,9 +58,7 @@ const OnboardForm = ({ onClose, onCreated }) => {
     } catch (err) {
       const nextErrors = fieldErrors(err);
       setErrors(nextErrors);
-      if (Object.keys(nextErrors).length === 0) {
-        toast.error(apiError(err, 'Could not create the organization'));
-      }
+      if (Object.keys(nextErrors).length === 0) toast.error(apiError(err, 'Could not create the organization'));
     } finally {
       setSaving(false);
     }
@@ -73,9 +70,7 @@ const OnboardForm = ({ onClose, onCreated }) => {
         <div className="panel-header">
           <div>
             <h2 className="panel-title">Open a new organization</h2>
-            <p className="panel-subtitle">
-              Creates the organization and first branch, then emails the owner a secure setup link.
-            </p>
+            <p className="panel-subtitle">Creates the organization, first branch, business units and owner account in one transaction.</p>
           </div>
           <button type="button" className="btn-secondary !px-3" onClick={onClose}><X size={16} /></button>
         </div>
@@ -85,6 +80,13 @@ const OnboardForm = ({ onClose, onCreated }) => {
           </Field>
           <Field label="Slug" error={errors.slug} hint="Leave blank to derive it from the name.">
             <input className="input" value={form.slug} onChange={set('slug')} placeholder="savannah-traders" />
+          </Field>
+          <Field label="Business type" error={errors.business_type} hint="Controls which workspaces are enabled after setup.">
+            <select className="input" value={form.business_type} onChange={set('business_type')}>
+              <option value="RETAIL">Retail</option>
+              <option value="RESTAURANT">Restaurant</option>
+              <option value="HYBRID">Hybrid — retail and restaurant</option>
+            </select>
           </Field>
           <Field label="Currency (ISO 4217)" error={errors.currency}>
             <input className="input" value={form.currency} onChange={set('currency')} maxLength={3} />
@@ -138,10 +140,7 @@ export default function SuperAdmin() {
     const labels = ['organizations', 'branches', 'users'];
     requests.forEach((result, index) => {
       if (result.status === 'fulfilled') setters[index](unwrap(result.value.data));
-      else {
-        setters[index]([]);
-        nextErrors.push(`Could not load ${labels[index]}: ${apiError(result.reason, 'request failed')}`);
-      }
+      else { setters[index]([]); nextErrors.push(`Could not load ${labels[index]}: ${apiError(result.reason, 'request failed')}`); }
     });
     setErrors(nextErrors);
     setLoading(false);
@@ -150,10 +149,7 @@ export default function SuperAdmin() {
   useEffect(() => { load(); }, [load]);
 
   const flip = async (org, activate) => {
-    if (!activate && !window.confirm(
-      `Suspend "${org.name}"? Every account in that organization stops working `
-      + 'immediately (login, refresh and all API calls) until the platform activates it again.',
-    )) return;
+    if (!activate && !window.confirm(`Suspend "${org.name}"? Every account in that organization stops working immediately until the platform activates it again.`)) return;
     setFlipping(org.id);
     try {
       await api.post(`/platform/organizations/${org.id}/${activate ? 'activate' : 'suspend'}/`);
@@ -161,17 +157,12 @@ export default function SuperAdmin() {
       await load();
     } catch (err) {
       toast.error(apiError(err, 'Could not change the organization status'));
-    } finally {
-      setFlipping(null);
-    }
+    } finally { setFlipping(null); }
   };
 
   const setBranchActive = async (branch, activate) => {
     const action = activate ? 'reactivate' : 'deactivate';
-    if (!window.confirm(
-      `${activate ? 'Reactivate' : 'Deactivate'} "${branch.name}" (${branch.organization_name || 'business'})? `
-      + 'Historical sales, stock, tills, and cash-session records will be retained.',
-    )) return;
+    if (!window.confirm(`${activate ? 'Reactivate' : 'Deactivate'} "${branch.name}" (${branch.organization_name || 'business'})? Historical records will be retained.`)) return;
     setFlippingBranch(branch.id);
     try {
       if (activate) await api.patch(`/branches/${branch.id}/`, { is_active: true });
@@ -180,9 +171,7 @@ export default function SuperAdmin() {
       await load();
     } catch (error) {
       toast.error(apiError(error, `Could not ${action} branch`));
-    } finally {
-      setFlippingBranch(null);
-    }
+    } finally { setFlippingBranch(null); }
   };
 
   const cards = [
@@ -200,11 +189,8 @@ export default function SuperAdmin() {
           <h1 className="page-title">Super Admin</h1>
           <p className="page-subtitle">Open, suspend and monitor the organizations on the platform.</p>
         </div>
-        <button className="btn-secondary" onClick={load} disabled={loading}>
-          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh data
-        </button>
+        <button className="btn-secondary" onClick={load} disabled={loading}><RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh data</button>
       </div>
-
       {errors.length > 0 && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
           <div className="mb-2 flex items-center gap-2 font-bold"><AlertTriangle size={17} /> Some platform data could not be loaded</div>
@@ -212,7 +198,6 @@ export default function SuperAdmin() {
           <p className="mt-2 text-amber-100/70">Counts below show only successful API responses. Access is still enforced by the server.</p>
         </div>
       )}
-
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map(({ label, value, icon: Icon, detail }) => (
           <article key={label} className="panel p-5">
@@ -224,66 +209,39 @@ export default function SuperAdmin() {
           </article>
         ))}
       </section>
-
       <section className="panel">
         <div className="panel-header">
           <div><h2 className="panel-title">Organizations</h2><p className="panel-subtitle">Businesses registered on the platform</p></div>
-          <div className="flex items-center gap-3">
-            <span className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-400">{organizations.length} loaded</span>
-            <button className="btn-primary !py-2" onClick={() => setOnboarding(true)}>
-              <Plus size={16} /> New organization
-            </button>
-          </div>
+          <div className="flex items-center gap-3"><span className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-400">{organizations.length} loaded</span><button className="btn-primary !py-2" onClick={() => setOnboarding(true)}><Plus size={16} /> New organization</button></div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-800/40 text-[10px] uppercase tracking-widest text-slate-400">
-              <tr>
-                <th className="p-4 text-left">Organization</th>
-                <th className="p-4 text-left">Slug</th>
-                <th className="p-4 text-left">Currency</th>
-                <th className="p-4 text-left">Timezone</th>
-                <th className="p-4 text-left">Status</th>
-                <th className="p-4 text-right"></th>
-              </tr>
+              <tr><th className="p-4 text-left">Organization</th><th className="p-4 text-left">Type</th><th className="p-4 text-left">Slug</th><th className="p-4 text-left">Currency</th><th className="p-4 text-left">Timezone</th><th className="p-4 text-left">Status</th><th className="p-4 text-right"></th></tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
               {organizations.map((org) => (
                 <tr key={org.id}>
                   <td className="p-4 font-semibold text-white">{org.name || 'Unnamed organization'}</td>
+                  <td className="p-4 text-slate-300">{({ RETAIL: 'Retail', RESTAURANT: 'Restaurant', HYBRID: 'Hybrid' })[org.business_type] || 'Retail'}</td>
                   <td className="p-4 text-slate-400">{org.slug || '—'}</td>
                   <td className="p-4 text-slate-300">{org.currency || '—'}</td>
                   <td className="p-4 text-slate-400">{org.timezone || '—'}</td>
-                  <td className="p-4">
-                    <span className={`rounded-md border px-2 py-1 text-xs ${org.is_active === false ? 'border-red-500/30 text-red-300' : 'border-emerald-500/20 text-emerald-300'}`}>
-                      {org.is_active === false ? 'Suspended' : 'Active'}
-                    </span>
-                  </td>
+                  <td className="p-4"><span className={`rounded-md border px-2 py-1 text-xs ${org.is_active === false ? 'border-red-500/30 text-red-300' : 'border-emerald-500/20 text-emerald-300'}`}>{org.is_active === false ? 'Suspended' : 'Active'}</span></td>
                   <td className="p-4 text-right">
                     {org.is_active === false ? (
-                      <button className="btn-secondary !py-1.5 !text-xs" disabled={flipping === org.id} onClick={() => flip(org, true)}>
-                        <Power size={14} /> {flipping === org.id ? 'Working…' : 'Activate'}
-                      </button>
+                      <button className="btn-secondary !py-1.5 !text-xs" disabled={flipping === org.id} onClick={() => flip(org, true)}><Power size={14} /> {flipping === org.id ? 'Working…' : 'Activate'}</button>
                     ) : (
-                      <button
-                        className="rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-500/10 disabled:opacity-50"
-                        disabled={flipping === org.id}
-                        onClick={() => flip(org, false)}
-                      >
-                        <PowerOff size={14} className="mr-1 inline" />{flipping === org.id ? 'Working…' : 'Suspend'}
-                      </button>
+                      <button className="rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-500/10 disabled:opacity-50" disabled={flipping === org.id} onClick={() => flip(org, false)}><PowerOff size={14} className="mr-1 inline" />{flipping === org.id ? 'Working…' : 'Suspend'}</button>
                     )}
                   </td>
                 </tr>
               ))}
-              {!loading && organizations.length === 0 && (
-                <tr><td colSpan={6} className="p-8 text-center text-slate-500">No organizations returned, or this endpoint is not available to this account.</td></tr>
-              )}
+              {!loading && organizations.length === 0 && <tr><td colSpan={7} className="p-8 text-center text-slate-500">No organizations returned.</td></tr>}
             </tbody>
           </table>
         </div>
       </section>
-
       <section className="panel">
         <div className="panel-header">
           <div><h2 className="panel-title">All branches</h2><p className="panel-subtitle">Platform-wide branch controls. Deactivation preserves historical records.</p></div>
@@ -297,19 +255,13 @@ export default function SuperAdmin() {
             <tbody className="divide-y divide-slate-800">
               {branches.map((branch) => (
                 <tr key={branch.id}>
-                  <td className="p-4 font-semibold text-white">{branch.name}</td>
-                  <td className="p-4 text-slate-400">{branch.organization_name || branch.organization}</td>
-                  <td className="p-4 text-slate-400">{branch.code}</td>
+                  <td className="p-4 font-semibold text-white">{branch.name}</td><td className="p-4 text-slate-400">{branch.organization_name || branch.organization}</td><td className="p-4 text-slate-400">{branch.code}</td>
                   <td className="p-4"><span className={`rounded-md border px-2 py-1 text-xs ${branch.is_active ? 'border-emerald-500/20 text-emerald-300' : 'border-red-500/30 text-red-300'}`}>{branch.is_active ? 'Active' : 'Inactive'}</span></td>
                   <td className="p-4 text-right">
                     {branch.is_active ? (
-                      <button className="rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-500/10 disabled:opacity-50" disabled={flippingBranch === branch.id} onClick={() => setBranchActive(branch, false)}>
-                        <PowerOff size={14} className="mr-1 inline" />{flippingBranch === branch.id ? 'Working…' : 'Deactivate'}
-                      </button>
+                      <button className="rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-500/10 disabled:opacity-50" disabled={flippingBranch === branch.id} onClick={() => setBranchActive(branch, false)}><PowerOff size={14} className="mr-1 inline" />{flippingBranch === branch.id ? 'Working…' : 'Deactivate'}</button>
                     ) : (
-                      <button className="btn-secondary !py-1.5 !text-xs" disabled={flippingBranch === branch.id} onClick={() => setBranchActive(branch, true)}>
-                        <Power size={14} />{flippingBranch === branch.id ? 'Working…' : 'Reactivate'}
-                      </button>
+                      <button className="btn-secondary !py-1.5 !text-xs" disabled={flippingBranch === branch.id} onClick={() => setBranchActive(branch, true)}><Power size={14} />{flippingBranch === branch.id ? 'Working…' : 'Reactivate'}</button>
                     )}
                   </td>
                 </tr>
@@ -319,29 +271,17 @@ export default function SuperAdmin() {
           </table>
         </div>
       </section>
-
       <section className="grid gap-4 lg:grid-cols-2">
         <article className="panel p-5">
           <div className="flex items-center gap-3"><div className="rounded-lg bg-blue-500/10 p-2 text-blue-300"><Activity size={19} /></div><h2 className="panel-title">Platform operations</h2></div>
-          <p className="mt-3 text-sm leading-6 text-slate-400">
-            Opening an organization creates it with its first branch and its first
-            administrator in one audited transaction. Suspending cuts the tenant off
-            at login, refresh and every API call immediately; activating puts it
-            back. Both actions are recorded in the audit log with you as the actor.
-          </p>
+          <p className="mt-3 text-sm leading-6 text-slate-400">Opening an organization creates it with its first branch, business units and administrator in one audited transaction. Suspending cuts the tenant off at login, refresh and every API call immediately; activating puts it back.</p>
         </article>
         <article className="panel p-5">
           <div className="flex items-center gap-3"><div className="rounded-lg bg-violet-500/10 p-2 text-violet-300"><ShieldCheck size={19} /></div><h2 className="panel-title">Security boundary</h2></div>
-          <p className="mt-3 text-sm leading-6 text-slate-400">
-            These actions exist only for superuser accounts — the platform routes
-            refuse every other caller, even a tenant administrator holding every
-            tenant permission. This console is a navigation surface; Django verifies
-            superuser status for every platform-level operation.
-          </p>
+          <p className="mt-3 text-sm leading-6 text-slate-400">These actions exist only for superuser accounts. Django verifies superuser status for every platform-level operation.</p>
           <a href="/admin/" target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-blue-300 hover:text-blue-200">Open Django technical admin <ExternalLink size={14} /></a>
         </article>
       </section>
-
       {onboarding && <OnboardForm onClose={() => setOnboarding(false)} onCreated={() => { setOnboarding(false); load(); }} />}
     </div>
   );
