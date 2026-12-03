@@ -45,6 +45,19 @@ class TestBusinessUnitOnboarding:
             BusinessUnit.UnitType.RESTAURANT
         ]
 
+    def test_new_hybrid_branch_gets_both_default_units(self, admin_client, organization):
+        organization.business_type = Organization.BusinessType.HYBRID
+        organization.save(update_fields=["business_type", "updated_at"])
+        from modules.branches.models import Branch
+
+        branch = Branch.objects.create(
+            organization=organization, name="Second branch", code="BR-002"
+        )
+        assert set(branch.business_units.values_list("unit_type", flat=True)) == {
+            BusinessUnit.UnitType.RETAIL,
+            BusinessUnit.UnitType.RESTAURANT,
+        }
+
 
 class TestBusinessUnitAccess:
     def test_admin_can_list_only_their_organization_units(
