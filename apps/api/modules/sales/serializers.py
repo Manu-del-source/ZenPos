@@ -715,3 +715,128 @@ class SaleReturnSerializer(OrganizationScopedSerializerMixin, serializers.ModelS
         )
         return sale_return
 
+
+
+
+class RestaurantOrderItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    line_total = serializers.SerializerMethodField()
+
+    class Meta:
+        from .models import RestaurantOrderItem
+
+        model = RestaurantOrderItem
+        fields = (
+            "id", "product", "product_name", "quantity", "notes",
+            "unit_price", "subtotal", "tax_amount", "tax_rate_name",
+            "tax_rate_percent", "line_total",
+        )
+        read_only_fields = (
+            "id", "product_name", "unit_price", "subtotal", "tax_amount",
+            "tax_rate_name", "tax_rate_percent", "line_total",
+        )
+
+    def get_line_total(self, obj):
+        return obj.subtotal + obj.tax_amount
+
+
+class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.ModelSerializer):
+    from .models import RestaurantOrder, RestaurantOrderItem
+
+    organization_bound_fields = ("branch", "business_unit")
+    branch = serializers.PrimaryKeyRelatedField(queryset=Branch.objects.all())
+    business_unit = serializers.PrimaryKeyRelatedField(queryset=BusinessUnit.objects.all())
+    items = RestaurantOrderItemSerializer(many=True)
+
+    class Meta:
+        model = RestaurantOrder
+        fields = (
+            "id", "order_number", "organization", "branch", "business_unit",
+            "order_type", "table_reference", "status", "subtotal_amount",
+            "tax_amount", "total_amount", "items", "created_by", "created_at",
+            "sent_at", "ready_at", "served_at", "cancelled_at", "cancel_reason",
+        )
+        read_only_fields = (
+            "id", "order_number", "organization", "status", "subtotal_amount",
+            "tax_amount", "total_amount", "created_by", "created_at", "sent_at",
+            "ready_at", "served_at", "cancelled_at", "cancel_reason",
+        )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        user = self.request_user
+        branch = attrs.get("branch")
+        unit = attrs.get("business_unit")
+        order_type = attrs.get("order_type")
+        table_reference = (attrs.get("table_reference") or "").strip()
+        items = attrs.get("items") or []
+
+        if not items:
+            raise serializers.ValidationError({"items": "Add at least one order item."})
+        if branch.organization_id != getattr(user, "organization_id", None):
+            raise serializers.ValidationError({"branch": "Choose a branch in your organization."})
+        if unit.organization_id != branch.organization_id or unit.branch_id != branch.pk:
+            raise serializers.ValidationError(
+                {"business_unit": "Choose a business unit belonging to the selected branch."}
+            )
+        if not unit.is_active or unit.unit_type not in {
+            BusinessUnit.UnitType.RESTAURANT, BusinessUnit.UnitType.CAFE
+        }:
+            raise serializers.ValidationError(
+                {"business_unit": "Choose an active restaurant or cafe business unit."}
+            )
+        if order_type == "DINE_IN" and not table_reference:
+            raise serializers.ValidationError(
+                {"table_reference": "A table reference is required for dine-in orders."}
+            )
+        if order_type == "TAKEAWAY" and table_reference:
+            raise serializers.ValidationError(
+                {"table_reference": "Takeaway orders must not specify a table."}
+            )
+
+        for line in items:
+            product = line["product"]
+            if product.organization_id != branch.organization_id or not product.is_active:
+                raise serializers.ValidationError(
+                    {"items": "Every item must be an active product in your organization."}
+                )
+            if line["quantity"] < 1:
+                raise serializers.ValidationError(
+                    {"items": "Order quantities must be greater than zero."}
+                )
+        attrs["table_reference"] = table_reference
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data):
+        from .models import RestaurantOrderItem
+
+        items_data = validated_data.pop("items")
+        priced_lines = [
+            compute_line_money(line["product"], line["quantity"])
+            for line in items_data
+        ]
+        subtotal = sum((line["subtotal"] for line in priced_lines), Decimal("0.00"))
+        tax_total = sum((line["tax_amount"] for line in priced_lines), Decimal("0.00"))
+        user = self.request_user
+        order = self.Meta.model.objects.create(
+            **validated_data,
+            organization=user.organization,
+            created_by=user,
+            subtotal_amount=subtotal,
+            tax_amount=tax_total,
+            total_amount=subtotal + tax_total,
+        )
+        for item_data, priced in zip(items_data, priced_lines, strict=True):
+            RestaurantOrderItem.objects.create(
+                order=order,
+                product=item_data["product"],
+                quantity=item_data["quantity"],
+                notes=item_data.get("notes", ""),
+                unit_price=priced["unit_price"],
+                subtotal=priced["subtotal"],
+                tax_amount=priced["tax_amount"],
+                tax_rate_name=priced["tax_rate_name"],
+                tax_rate_percent=priced["tax_rate_percent"],
+            )
+        return order
