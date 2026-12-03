@@ -344,10 +344,6 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         """True when this request returned an existing sale instead of a new one."""
         return getattr(self, "_replayed", False)
 
-    @property
-    def replayed(self):
-        return getattr(self, "_replayed", False)
-
     @transaction.atomic
     def create(self, validated_data):
         items_data = validated_data.pop("items")
@@ -762,7 +758,9 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
     organization_bound_fields = ("branch", "business_unit")
     branch = serializers.PrimaryKeyRelatedField(queryset=Branch.objects.all())
     business_unit = serializers.PrimaryKeyRelatedField(queryset=BusinessUnit.objects.all())
-    client_reference = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    client_reference = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, default=""
+    )
     items = RestaurantOrderItemSerializer(many=True)
 
     class Meta:
