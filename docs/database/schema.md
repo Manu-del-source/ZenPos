@@ -91,7 +91,7 @@ per branch, which silently blocked two branches from stocking the same item.
 ```
 branch_inventory       id, branch_id, product_id, quantity, updated_at
                        UNIQUE (branch_id, product_id)
-inventory_movements    id, branch_id, product_id, delta, quantity_after,
+inventory_movements    id, branch_id, business_unit_id (nullable), product_id, delta, quantity_after,
                        reason (enum), reference_type, reference_id,
                        actor_id, notes, created_at
 stock_transfers        id, from_branch_id, to_branch_id, status, requested_by,
@@ -130,7 +130,7 @@ goods_receipt_items   id, goods_receipt_id, purchase_item_id, quantity, unit_cos
 ### Sales
 
 ```
-sales             id, organization_id, branch_id, till_id, cash_session_id,
+sales             id, organization_id, branch_id, business_unit_id (nullable), till_id, cash_session_id,
                   sale_number (unique per branch), cashier_id, customer_id,
                   subtotal, discount_total, tax_total, total,
                   status (DRAFT|HELD|COMPLETED|VOIDED), completed_at,
@@ -279,3 +279,13 @@ The API route is `/api/v2/business-units/`, tenant-scoped and
 `settings.manage`-gated for writes. Restaurant orders, kitchen tickets,
 recipes, tables and department-attributed sales/stock movements remain future
 phases; this schema addition does not claim those workflows are implemented.
+
+
+## Business unit attribution (phase 14)
+
+`sales.business_unit_id` and `inventory_movements.business_unit_id` are
+nullable foreign keys to `business_units`. They classify the sale or movement
+by department without partitioning the physical branch inventory balance.
+`branch_inventory` remains unique on `(branch_id, product_id)`; it is not
+unique per business unit. Existing rows remain null because historical
+department ownership cannot be safely inferred.
