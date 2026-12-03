@@ -113,3 +113,21 @@ switch is enforced at login, token refresh and every API call
 
 [`database/schema.md`](database/schema.md) documents the tables, the
 append-only invariants and the tenant/branch scoping columns.
+
+## Restaurant orders (phase 15)
+
+`POST restaurant-orders/` creates a dine-in or takeaway order using the shared
+catalogue. The payload includes `branch`, an active restaurant/cafe
+`business_unit`, `order_type`, and `items` (`product`, `quantity`, optional
+`notes`). Dine-in requires `table_reference`; takeaway rejects it. Prices and
+tax are snapshotted from the product catalogue by the server. The endpoint
+never deducts stock or records a payment.
+
+`GET restaurant-orders/` supports `?status=` and `?business_unit=` filters;
+retrieve uses the order UUID. Lifecycle actions are `POST
+restaurant-orders/{id}/send/`, `/ready/`, `/serve/`, and `/cancel/`.
+Transitions are validated and audited. Orders are tenant- and branch-scoped;
+creation and lifecycle actions require `sales.create`, reads require
+`sales.view`. Kitchen display tickets, table management, modifiers, recipe
+consumption and payment/checkout are not part of this phase.
+
