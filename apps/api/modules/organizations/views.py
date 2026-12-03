@@ -81,7 +81,11 @@ class BusinessUnitViewSet(
         return queryset.filter(organization_id=organization_id)
 
     def perform_create(self, serializer):
-        organization = self.request.user.organization
+        organization = (
+            serializer.validated_data["branch"].organization
+            if self.request.user.is_superuser
+            else self.request.user.organization
+        )
         serializer.save(organization=organization)
 
 
