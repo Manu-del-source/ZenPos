@@ -348,10 +348,10 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
     def create(self, validated_data):
         items_data = validated_data.pop("items")
         reference = validated_data.pop("client_reference", "")
-        user = self.request_user
+        cashier = validated_data["cashier"]
         if reference:
-            existing = RestaurantOrder.objects.filter(
-                organization=user.organization, client_reference=reference
+            existing = Sale.objects.filter(
+                organization_id=cashier.organization_id, client_reference=reference
             ).first()
             if existing is not None:
                 self._replayed = True
@@ -378,9 +378,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         validated_data.pop("sale_number", None)
         sale_number = f"SALE-{timezone_now_stamp()}-{uuid.uuid4().hex[:8].upper()}"
 
-        cashier = validated_data["cashier"]
         branch = self._resolve_branch(cashier)
-        reference = validated_data.pop("client_reference", "")
 
         # A named register is the authority on where the sale happened and
         # which shift owns its cash. The session is resolved server-side — the
@@ -390,17 +388,6 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         if till is not None:
             branch = till.branch
             cash_session = self._open_session_for_till(till)
-
-        # Resolve retries before enforcing new department-selection rules. A
-        # replay must return the original sale even if the branch configuration
-        # has changed since the first request.
-        if reference:
-            existing = Sale.objects.filter(
-                organization_id=cashier.organization_id, client_reference=reference
-            ).first()
-            if existing is not None:
-                self._replayed = True
-                return existing
 
         business_unit = validated_data.pop("business_unit", None)
         if business_unit is None and branch is not None:
