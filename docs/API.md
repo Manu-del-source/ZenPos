@@ -45,7 +45,10 @@ can drift.
 **Workspace** (`organizations`, `branches`)
 `organizations/` (read own org; superusers see all; profile edit with
 `settings.manage`), `branches/`, `tills/`, `cash-sessions/`
-(open/close with a counted opening and closing float — Phase 1)
+(open/close with a counted opening and closing float — Phase 1),
+`business-units/` (branch-level departments, tenant-scoped; create/update
+with `settings.manage`). Organizations choose `RETAIL`, `RESTAURANT` or
+`HYBRID` during platform onboarding.
 
 **Catalogue** (`catalog`)
 `products/` (`?search=` matches name/SKU/barcode; delete archives),
