@@ -92,6 +92,7 @@ class StockAdjustmentSerializer(
 class InventoryMovementSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
     branch_name = serializers.CharField(source="branch.name", read_only=True)
+    business_unit_name = serializers.CharField(source="business_unit.name", read_only=True)
     actor_name = serializers.CharField(source="actor.username", read_only=True)
 
     class Meta:
@@ -101,6 +102,8 @@ class InventoryMovementSerializer(serializers.ModelSerializer):
             "organization",
             "branch",
             "branch_name",
+            "business_unit",
+            "business_unit_name",
             "product",
             "product_name",
             "quantity",
