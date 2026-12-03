@@ -42,14 +42,17 @@ class BusinessUnitSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         user = getattr(request, "user", None)
         branch = attrs.get("branch", getattr(self.instance, "branch", None))
-        organization = getattr(user, "organization", None)
-        if not getattr(user, "is_superuser", False):
-            if organization is None or branch is None or branch.organization_id != organization.pk:
-                raise serializers.ValidationError(
-                    {"branch": "Choose a branch belonging to your organization."}
-                )
-            unit_type = attrs.get("unit_type", getattr(self.instance, "unit_type", None))
-            allowed = {
+        organization = (
+            getattr(self.instance, "organization", None)
+            if getattr(user, "is_superuser", False)
+            else getattr(user, "organization", None)
+        )
+        if organization is None or branch is None or branch.organization_id != organization.pk:
+            raise serializers.ValidationError(
+                {"branch": "Choose a branch belonging to the business unit's organization."}
+            )
+        unit_type = attrs.get("unit_type", getattr(self.instance, "unit_type", None))
+        allowed = {
                 Organization.BusinessType.RETAIL: {
                     BusinessUnit.UnitType.RETAIL,
                     BusinessUnit.UnitType.BAKERY,
@@ -64,10 +67,10 @@ class BusinessUnitSerializer(serializers.ModelSerializer):
                 },
                 Organization.BusinessType.HYBRID: set(BusinessUnit.UnitType.values),
             }
-            if unit_type not in allowed.get(organization.business_type, set()):
-                raise serializers.ValidationError(
-                    {"unit_type": "This business unit is not enabled for the organization's business type."}
-                )
+        if unit_type not in allowed.get(organization.business_type, set()):
+            raise serializers.ValidationError(
+                {"unit_type": "This business unit is not enabled for the organization's business type."}
+            )
         return attrs
 
 
