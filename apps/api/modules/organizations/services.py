@@ -1,8 +1,8 @@
 """Tenant onboarding: the only API path that creates an organization.
 
-A new tenant is created with its first branch and owner in one transaction.
-The owner receives a single-use email link to choose their own password;
-platform credentials are never shared with the business.
+A new tenant is created with its first branch, initial business units and owner
+in one transaction. The owner receives a single-use email link to choose their
+own password; platform credentials are never shared with the business.
 """
 
 from django.db import IntegrityError, transaction
@@ -13,7 +13,30 @@ from modules.accounts.models import Role, User, UserRole
 from modules.branches.models import Branch
 from modules.core.audit import record_audit
 
-from .models import Organization
+from .models import BusinessUnit, Organization
+
+
+def _default_business_units(organization, branch):
+    if organization.business_type == Organization.BusinessType.RESTAURANT:
+        definitions = [("Restaurant", "RESTAURANT", "RESTAURANT")]
+    elif organization.business_type == Organization.BusinessType.HYBRID:
+        definitions = [
+            ("Supermarket", "RETAIL", "RETAIL"),
+            ("Restaurant", "RESTAURANT", "RESTAURANT"),
+        ]
+    else:
+        definitions = [("Retail", "RETAIL", "RETAIL")]
+
+    return [
+        BusinessUnit(
+            organization=organization,
+            branch=branch,
+            name=name,
+            code=code.lower(),
+            unit_type=unit_type,
+        )
+        for name, code, unit_type in definitions
+    ]
 
 
 def onboard_organization(
@@ -26,10 +49,11 @@ def onboard_organization(
     branch_code,
     admin_username,
     admin_email,
+    business_type=Organization.BusinessType.RETAIL,
     actor=None,
     request=None,
 ) -> Organization:
-    """Create an organization and owner; send the owner a secure setup link."""
+    """Create an organization, its first branch/units and owner atomically."""
     if Organization.objects.filter(slug=slug).exists():
         raise ValidationError({"slug": "An organization with this slug already exists."})
     if User.objects.filter(username=admin_username).exists():
@@ -40,7 +64,11 @@ def onboard_organization(
     with transaction.atomic():
         try:
             organization = Organization.objects.create(
-                name=name, slug=slug, currency=currency, timezone=timezone
+                name=name,
+                slug=slug,
+                currency=currency,
+                timezone=timezone,
+                business_type=business_type,
             )
         except IntegrityError:
             raise ValidationError(
@@ -50,7 +78,8 @@ def onboard_organization(
         branch = Branch.objects.create(
             organization=organization, name=branch_name, code=branch_code
         )
-        # The owner chooses a private password through a one-time email link.
+        BusinessUnit.objects.bulk_create(_default_business_units(organization, branch))
+
         user = User.objects.create_user(
             username=admin_username,
             password=None,
@@ -74,7 +103,9 @@ def onboard_organization(
             after={
                 "name": organization.name,
                 "slug": organization.slug,
+                "business_type": organization.business_type,
                 "first_branch": str(branch.pk),
+                "business_units": [unit.code for unit in organization.business_units.all()],
                 "first_admin": admin_username,
             },
         )
