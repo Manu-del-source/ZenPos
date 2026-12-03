@@ -69,9 +69,13 @@ def apply_stock_movement(
 
     if business_unit is not None:
         if business_unit.organization_id != organization.pk:
-            raise ValidationError({"business_unit": "The department belongs to another organization."})
+            raise ValidationError(
+                {"business_unit": "The department belongs to another organization."}
+            )
         if branch is None or business_unit.branch_id != branch.pk:
-            raise ValidationError({"business_unit": "The department must belong to the selected branch."})
+            raise ValidationError(
+                {"business_unit": "The department must belong to the selected branch."}
+            )
 
     if branch is not None:
         # Seed the first branch balance from the catalogue column so stock
