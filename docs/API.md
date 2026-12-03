@@ -117,7 +117,7 @@ append-only invariants and the tenant/branch scoping columns.
 ## Restaurant orders (phase 15)
 
 `POST restaurant-orders/` creates a dine-in or takeaway order using the shared
-catalogue. The payload includes `branch`, an active restaurant/cafe
+catalogue. The payload includes a retry-safe `client_reference`, `branch`, an active restaurant/cafe
 `business_unit`, `order_type`, and `items` (`product`, `quantity`, optional
 `notes`). Dine-in requires `table_reference`; takeaway rejects it. Prices and
 tax are snapshotted from the product catalogue by the server. The endpoint
