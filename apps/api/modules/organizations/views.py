@@ -7,8 +7,12 @@ from rest_framework.response import Response
 
 from modules.core.audit import record_audit, snapshot
 
-from .models import Organization
-from .serializers import OrganizationSerializer, PlatformOrganizationOnboardSerializer
+from .models import BusinessUnit, Organization
+from .serializers import (
+    BusinessUnitSerializer,
+    OrganizationSerializer,
+    PlatformOrganizationOnboardSerializer,
+)
 from .services import onboard_organization
 
 
@@ -18,28 +22,15 @@ class OrganizationViewSet(
     mixins.UpdateModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Read and update your own organization.
-
-    Creating and closing tenants is intentionally not exposed here: it is a
-    platform-operator action on the ``/api/v2/platform/organizations/``
-    surface (see ``PlatformOrganizationViewSet``), and ``is_active`` is not
-    tenant-writable, so a shop cannot suspend — or re-open — itself.
-
-    Reading is open to any authenticated user, because the client needs the
-    currency and timezone to render money and dates correctly. Changing the
-    organization requires ``settings.manage``.
-    """
+    """Read and update your own organization."""
 
     serializer_class = OrganizationSerializer
-
     required_permissions_by_action = {
         "update": ("settings.manage",),
         "partial_update": ("settings.manage",),
     }
 
     def perform_update(self, serializer):
-        # An organization profile change (name, currency, timezone) affects how
-        # every branch renders money and dates, so it is audited.
         with transaction.atomic():
             before = snapshot(serializer.instance)
             serializer.save()
@@ -57,21 +48,52 @@ class OrganizationViewSet(
         user = self.request.user
         if getattr(user, "is_superuser", False):
             return Organization.objects.all()
-
         organization_id = getattr(user, "organization_id", None)
         if organization_id is None:
             return Organization.objects.none()
-
         return Organization.objects.filter(pk=organization_id)
 
 
-class IsPlatformStaff(BasePermission):
-    """Platform endpoints answer to superusers only.
+class BusinessUnitViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Manage department workspaces without duplicating branch stock."""
 
-    The tenant role vocabulary decides what a user may do *inside* a tenant;
-    this decides who may act on tenants themselves. There is deliberately no
-    API path that grants superuser, so this cannot be self-granted.
-    """
+    serializer_class = BusinessUnitSerializer
+    required_permissions_by_action = {
+        "create": ("settings.manage",),
+        "update": ("settings.manage",),
+        "partial_update": ("settings.manage",),
+    }
+
+    def get_queryset(self):
+        user = self.request.user
+        queryset = BusinessUnit.objects.select_related("organization", "branch")
+        branch_id = self.request.query_params.get("branch")
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
+        if getattr(user, "is_superuser", False):
+            return queryset
+        organization_id = getattr(user, "organization_id", None)
+        if organization_id is None:
+            return queryset.none()
+        return queryset.filter(organization_id=organization_id)
+
+    def perform_create(self, serializer):
+        organization = (
+            serializer.validated_data["branch"].organization
+            if self.request.user.is_superuser
+            else self.request.user.organization
+        )
+        serializer.save(organization=organization)
+
+
+class IsPlatformStaff(BasePermission):
+    """Platform endpoints answer to superusers only."""
 
     message = "Platform staff only."
 
@@ -80,13 +102,7 @@ class IsPlatformStaff(BasePermission):
 
 
 class PlatformOrganizationViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
-    """Opening and closing tenants: a platform-operator action (ADR-0022).
-
-    Onboarding creates the organization, its first branch and its first
-    administrator as one audited fact. Suspend and activate flip the tenant
-    switch that ``HasPermission`` and the token views enforce at login,
-    refresh and every API call.
-    """
+    """Opening and closing tenants: a platform-operator action (ADR-0022)."""
 
     permission_classes = (IsPlatformStaff,)
     queryset = Organization.objects.all()
@@ -106,8 +122,6 @@ class PlatformOrganizationViewSet(mixins.CreateModelMixin, viewsets.GenericViewS
     def _flip(self, request, is_active, audit_action):
         organization = self.get_object()
         if organization.is_active == is_active:
-            # Flipping a switch that is already in the wanted position would
-            # only add an audit row for nothing.
             state = "active" if is_active else "suspended"
             raise ValidationError({"detail": f"Organization is already {state}."})
 

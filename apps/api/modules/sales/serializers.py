@@ -11,10 +11,18 @@ from modules.core.audit import record_audit
 from modules.core.serializers import OrganizationScopedSerializerMixin
 from modules.inventory.models import InventoryMovement, StockAdjustment
 from modules.inventory.services import apply_stock_movement, available_for_sale
+from modules.organizations.models import BusinessUnit
 from modules.payments.serializers import PaymentSerializer
 from modules.payments.services import complete_cash_payment
 
-from .models import Sale, SaleItem, SaleReturn, SaleReturnLine
+from .models import (
+    RestaurantOrder,
+    RestaurantOrderItem,
+    Sale,
+    SaleItem,
+    SaleReturn,
+    SaleReturnLine,
+)
 
 # Money is handled to the cent everywhere. ROUND_HALF_UP is what a cashier's
 # till and every Kenyan tax invoice expect; Python's default (banker's
@@ -110,6 +118,10 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
     cashier_name = serializers.ReadOnlyField(source="cashier.username")
     customer_name = serializers.ReadOnlyField(source="customer.name")
     branch_name = serializers.ReadOnlyField(source="branch.name")
+    business_unit = serializers.PrimaryKeyRelatedField(
+        queryset=BusinessUnit.objects.all(), required=False, allow_null=True
+    )
+    business_unit_name = serializers.ReadOnlyField(source="business_unit.name")
     voided_by_name = serializers.ReadOnlyField(source="voided_by.username")
     client_reference = serializers.CharField(
         max_length=64,
@@ -139,6 +151,8 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             "organization",
             "branch",
             "branch_name",
+            "business_unit",
+            "business_unit_name",
             "till",
             "cash_session",
             "customer",
@@ -333,6 +347,15 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
     @transaction.atomic
     def create(self, validated_data):
         items_data = validated_data.pop("items")
+        reference = validated_data.pop("client_reference", "")
+        cashier = validated_data["cashier"]
+        if reference:
+            existing = Sale.objects.filter(
+                organization_id=cashier.organization_id, client_reference=reference
+            ).first()
+            if existing is not None:
+                self._replayed = True
+                return existing
         cash_received = validated_data.pop("cash_received", None)
 
         lines = [
@@ -355,9 +378,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         validated_data.pop("sale_number", None)
         sale_number = f"SALE-{timezone_now_stamp()}-{uuid.uuid4().hex[:8].upper()}"
 
-        cashier = validated_data["cashier"]
         branch = self._resolve_branch(cashier)
-        reference = validated_data.pop("client_reference", "")
 
         # A named register is the authority on where the sale happened and
         # which shift owns its cash. The session is resolved server-side — the
@@ -368,23 +389,44 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             branch = till.branch
             cash_session = self._open_session_for_till(till)
 
-        # Idempotency, decided by the client's reference rather than by
-        # anything the client claims about the sale: a POS retry after a
-        # dropped connection must not become a second sale with a second stock
-        # movement. The unique constraint below is the authority; this lookup
-        # only avoids the exception on the common path.
-        if reference:
-            existing = Sale.objects.filter(
-                organization_id=cashier.organization_id, client_reference=reference
-            ).first()
-            if existing is not None:
-                self._replayed = True
-                return existing
+        business_unit = validated_data.pop("business_unit", None)
+        if business_unit is None and branch is not None:
+            available_units = list(
+                BusinessUnit.objects.filter(
+                    organization_id=cashier.organization_id,
+                    branch=branch,
+                    is_active=True,
+                ).order_by("id")
+            )
+            if len(available_units) == 1:
+                business_unit = available_units[0]
+            elif len(available_units) > 1:
+                raise serializers.ValidationError(
+                    {
+                        "business_unit": (
+                            "Select the department for this sale. This branch has "
+                            "multiple active business units."
+                        )
+                    }
+                )
+        if business_unit is not None:
+            if (
+                business_unit.organization_id != cashier.organization_id
+                or branch is None
+                or business_unit.branch_id != branch.pk
+                or not business_unit.is_active
+            ):
+                raise serializers.ValidationError(
+                    {"business_unit": "Select an active department at the sale's branch."}
+                )
 
+        # The unique constraint remains the authority if two identical
+        # requests race after the early replay lookup.
         payload = {
             **validated_data,
             "organization_id": cashier.organization_id,
             "branch": branch,
+            "business_unit": business_unit,
             "till": till,
             "cash_session": cash_session,
         }
@@ -484,6 +526,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
                     movement_type=InventoryMovement.MovementType.SALE,
                     organization=sale.organization,
                     branch=branch,
+                    business_unit=sale.business_unit,
                     reference_type="sale",
                     reference_id=sale.pk,
                     actor=sale.cashier,
@@ -675,3 +718,151 @@ class SaleReturnSerializer(OrganizationScopedSerializerMixin, serializers.ModelS
         )
         return sale_return
 
+
+
+
+class RestaurantOrderItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    line_total = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RestaurantOrderItem
+        fields = (
+            "id", "product", "product_name", "quantity", "notes",
+            "unit_price", "subtotal", "tax_amount", "tax_rate_name",
+            "tax_rate_percent", "line_total",
+        )
+        read_only_fields = (
+            "id", "product_name", "unit_price", "subtotal", "tax_amount",
+            "tax_rate_name", "tax_rate_percent", "line_total",
+        )
+
+    def get_line_total(self, obj):
+        return obj.subtotal + obj.tax_amount
+
+
+class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.ModelSerializer):
+    organization_bound_fields = ("branch", "business_unit")
+    branch = serializers.PrimaryKeyRelatedField(queryset=Branch.objects.all())
+    business_unit = serializers.PrimaryKeyRelatedField(queryset=BusinessUnit.objects.all())
+    client_reference = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, default=""
+    )
+    items = RestaurantOrderItemSerializer(many=True)
+
+    class Meta:
+        model = RestaurantOrder
+        fields = (
+            "id", "order_number", "client_reference", "organization", "branch", "business_unit",
+            "order_type", "table_reference", "status", "subtotal_amount",
+            "tax_amount", "total_amount", "items", "created_by", "created_at",
+            "sent_at", "ready_at", "served_at", "cancelled_at", "cancel_reason",
+        )
+        read_only_fields = (
+            "id", "order_number", "organization", "status", "subtotal_amount",
+            "tax_amount", "total_amount", "created_by", "created_at", "sent_at",
+            "ready_at", "served_at", "cancelled_at", "cancel_reason",
+        )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        user = self.request_user
+        branch = attrs.get("branch")
+        unit = attrs.get("business_unit")
+        order_type = attrs.get("order_type")
+        table_reference = (attrs.get("table_reference") or "").strip()
+        items = attrs.get("items") or []
+
+        if not items:
+            raise serializers.ValidationError({"items": "Add at least one order item."})
+        if branch.organization_id != getattr(user, "organization_id", None):
+            raise serializers.ValidationError({"branch": "Choose a branch in your organization."})
+        if unit.organization_id != branch.organization_id or unit.branch_id != branch.pk:
+            raise serializers.ValidationError(
+                {"business_unit": "Choose a business unit belonging to the selected branch."}
+            )
+        if not unit.is_active or unit.unit_type not in {
+            BusinessUnit.UnitType.RESTAURANT, BusinessUnit.UnitType.CAFE
+        }:
+            raise serializers.ValidationError(
+                {"business_unit": "Choose an active restaurant or cafe business unit."}
+            )
+        if order_type == "DINE_IN" and not table_reference:
+            raise serializers.ValidationError(
+                {"table_reference": "A table reference is required for dine-in orders."}
+            )
+        if order_type == "TAKEAWAY" and table_reference:
+            raise serializers.ValidationError(
+                {"table_reference": "Takeaway orders must not specify a table."}
+            )
+
+        for line in items:
+            product = line["product"]
+            if product.organization_id != branch.organization_id or not product.is_active:
+                raise serializers.ValidationError(
+                    {"items": "Every item must be an active product in your organization."}
+                )
+            if line["quantity"] < 1:
+                raise serializers.ValidationError(
+                    {"items": "Order quantities must be greater than zero."}
+                )
+        attrs["table_reference"] = table_reference
+        return attrs
+
+    @property
+    def replayed(self):
+        return getattr(self, "_replayed", False)
+
+    @transaction.atomic
+    def create(self, validated_data):
+        items_data = validated_data.pop("items")
+        reference = validated_data.pop("client_reference", "")
+        user = self.request_user
+        if reference:
+            existing = RestaurantOrder.objects.filter(
+                organization=user.organization, client_reference=reference
+            ).first()
+            if existing is not None:
+                self._replayed = True
+                return existing
+
+        priced_lines = [
+            compute_line_money(line["product"], line["quantity"])
+            for line in items_data
+        ]
+        subtotal = sum((line["subtotal"] for line in priced_lines), Decimal("0.00"))
+        tax_total = sum((line["tax_amount"] for line in priced_lines), Decimal("0.00"))
+        try:
+            with transaction.atomic():
+                order = RestaurantOrder.objects.create(
+                    **validated_data,
+                    organization=user.organization,
+                    created_by=user,
+                    client_reference=reference,
+                    subtotal_amount=subtotal,
+                    tax_amount=tax_total,
+                    total_amount=subtotal + tax_total,
+                )
+        except IntegrityError:
+            if not reference:
+                raise
+            existing = RestaurantOrder.objects.filter(
+                organization=user.organization, client_reference=reference
+            ).first()
+            if existing is None:
+                raise
+            self._replayed = True
+            return existing
+        for item_data, priced in zip(items_data, priced_lines, strict=True):
+            RestaurantOrderItem.objects.create(
+                order=order,
+                product=item_data["product"],
+                quantity=item_data["quantity"],
+                notes=item_data.get("notes", ""),
+                unit_price=priced["unit_price"],
+                subtotal=priced["subtotal"],
+                tax_amount=priced["tax_amount"],
+                tax_rate_name=priced["tax_rate_name"],
+                tax_rate_percent=priced["tax_rate_percent"],
+            )
+        return order

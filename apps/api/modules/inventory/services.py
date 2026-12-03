@@ -44,6 +44,7 @@ def apply_stock_movement(
     movement_type,
     organization=None,
     branch=None,
+    business_unit=None,
     reference_type: str = "",
     reference_id: str = "",
     actor=None,
@@ -65,6 +66,16 @@ def apply_stock_movement(
 
     product = Product.objects.select_for_update().get(pk=product.pk)
     organization = organization or product.organization
+
+    if business_unit is not None:
+        if business_unit.organization_id != organization.pk:
+            raise ValidationError(
+                {"business_unit": "The department belongs to another organization."}
+            )
+        if branch is None or business_unit.branch_id != branch.pk:
+            raise ValidationError(
+                {"business_unit": "The department must belong to the selected branch."}
+            )
 
     if branch is not None:
         # Seed the first branch balance from the catalogue column so stock
@@ -105,6 +116,7 @@ def apply_stock_movement(
     movement = InventoryMovement.objects.create(
         organization=organization,
         branch=branch,
+        business_unit=business_unit,
         product=product,
         quantity=quantity,
         movement_type=movement_type,

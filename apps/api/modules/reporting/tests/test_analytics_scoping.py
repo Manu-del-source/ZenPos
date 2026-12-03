@@ -1,5 +1,6 @@
 import pytest
 
+from modules.organizations.models import BusinessUnit
 from modules.sales.models import Sale
 
 ANALYTICS_URL = "/api/v2/analytics/"
@@ -78,6 +79,47 @@ class TestAnalyticsScoping:
         )
 
         response = manager_client.get(f"{ANALYTICS_URL}daily_sales_trend/")
+
+        assert response.status_code == 200, response.data
+        assert len(response.data) == 1
+        assert float(response.data[0]["revenue"]) == 250.0
+
+
+    def test_sales_trend_can_be_filtered_to_one_business_unit(
+        self, manager_client, manager, branch, organization
+    ):
+        retail = branch.business_units.get(code="retail")
+        restaurant = BusinessUnit.objects.create(
+            organization=organization,
+            branch=branch,
+            name="Restaurant",
+            code="restaurant",
+            unit_type=BusinessUnit.UnitType.RESTAURANT,
+        )
+        Sale.objects.create(
+            sale_number="RETAIL-UNIT-1",
+            cashier=manager,
+            organization=organization,
+            branch=branch,
+            business_unit=retail,
+            total_amount="100.00",
+            tax_amount="0.00",
+            payment_method=Sale.PaymentMethod.CASH,
+        )
+        Sale.objects.create(
+            sale_number="RESTAURANT-UNIT-1",
+            cashier=manager,
+            organization=organization,
+            branch=branch,
+            business_unit=restaurant,
+            total_amount="250.00",
+            tax_amount="0.00",
+            payment_method=Sale.PaymentMethod.CASH,
+        )
+
+        response = manager_client.get(
+            f"{ANALYTICS_URL}daily_sales_trend/?business_unit={restaurant.pk}"
+        )
 
         assert response.status_code == 200, response.data
         assert len(response.data) == 1

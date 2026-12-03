@@ -45,7 +45,10 @@ can drift.
 **Workspace** (`organizations`, `branches`)
 `organizations/` (read own org; superusers see all; profile edit with
 `settings.manage`), `branches/`, `tills/`, `cash-sessions/`
-(open/close with a counted opening and closing float — Phase 1)
+(open/close with a counted opening and closing float — Phase 1),
+`business-units/` (branch-level departments, tenant-scoped; create/update
+with `settings.manage`). Organizations choose `RETAIL`, `RESTAURANT` or
+`HYBRID` during platform onboarding.
 
 **Catalogue** (`catalog`)
 `products/` (`?search=` matches name/SKU/barcode; delete archives),
@@ -53,7 +56,7 @@ can drift.
 `price-history/`
 
 **Inventory** (`inventory`)
-`adjustments/`, `inventory-movements/` (append-only ledger),
+`adjustments/`, `inventory-movements/` (append-only ledger; accepts `?business_unit=`),
 `stock-counts/` (POST `{branch, counts: [{product, counted_quantity}],
 notes}` posts the correcting movements; create/list/retrieve only),
 `transfers/` (branch-tobranch movement, two-sided)
@@ -63,7 +66,7 @@ notes}` posts the correcting movements; create/list/retrieve only),
 `goods-receipts/`
 
 **Sales** (`sales`, `payments`)
-`sales/` (+ `receipt/`, `returns/`, `void/`), `sales/reports/`,
+`sales/` (+ `receipt/`, `returns/`, `void/`; accepts `?business_unit=`), `sales/reports/`,
 `returns/` (+ `authorize/`, `cancel/`, `complete/`, `reject/`),
 `payments/` (read-only ledger; writes happen in the payment flow)
 
@@ -84,7 +87,7 @@ ADR-0024).
 
 **Reporting** (`reporting`)
 `analytics/` — `daily-sales-trend/`, `stock-value/`, `low-stock/`,
-`inventory-status/`, `purchasing/`, `inventory-movements/`,
+`inventory-status/`, `purchasing/`, `inventory-movements/` (department filter via `?business_unit=`),
 `transfers/`, `returns/`, `loyalty/`, `branch-performance/`;
 `finance/` — `profit-and-loss/`, `cash-position/`,
 `product-margins/`. All read-only, `reports.view`-gated and scoped to
@@ -110,3 +113,21 @@ switch is enforced at login, token refresh and every API call
 
 [`database/schema.md`](database/schema.md) documents the tables, the
 append-only invariants and the tenant/branch scoping columns.
+
+## Restaurant orders (phase 15)
+
+`POST restaurant-orders/` creates a dine-in or takeaway order using the shared
+catalogue. The payload includes a retry-safe `client_reference`, `branch`, an active restaurant/cafe
+`business_unit`, `order_type`, and `items` (`product`, `quantity`, optional
+`notes`). Dine-in requires `table_reference`; takeaway rejects it. Prices and
+tax are snapshotted from the product catalogue by the server. The endpoint
+never deducts stock or records a payment.
+
+`GET restaurant-orders/` supports `?status=` and `?business_unit=` filters;
+retrieve uses the order UUID. Lifecycle actions are `POST
+restaurant-orders/{id}/send/`, `/ready/`, `/serve/`, and `/cancel/`.
+Transitions are validated and audited. Orders are tenant- and branch-scoped;
+creation and lifecycle actions require `sales.create`, reads require
+`sales.view`. Kitchen display tickets, table management, modifiers, recipe
+consumption and payment/checkout are not part of this phase.
+

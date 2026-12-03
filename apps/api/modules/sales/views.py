@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 
 from django.db import transaction
@@ -14,7 +15,7 @@ from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
 
-from .models import Sale, SaleItem, SaleReturn
+from .models import RestaurantOrder, Sale, SaleItem, SaleReturn
 from .receipts import (
     COLUMNS_58MM,
     COLUMNS_80MM,
@@ -22,7 +23,7 @@ from .receipts import (
     build_receipt_context,
     render_thermal_receipt,
 )
-from .serializers import SaleReturnSerializer, SaleSerializer
+from .serializers import RestaurantOrderSerializer, SaleReturnSerializer, SaleSerializer
 from .services import complete_return, void_sale
 
 
@@ -48,7 +49,7 @@ class SaleViewSet(
     """
 
     queryset = Sale.objects.select_related(
-        "cashier", "customer", "branch", "voided_by"
+        "cashier", "customer", "branch", "business_unit", "voided_by"
     ).prefetch_related("items", "payments")
     serializer_class = SaleSerializer
     organization_field = "organization"
@@ -69,6 +70,10 @@ class SaleViewSet(
         status_param = params.get("status")
         if status_param:
             queryset = queryset.filter(status=status_param.upper())
+
+        business_unit = params.get("business_unit")
+        if business_unit:
+            queryset = queryset.filter(business_unit_id=business_unit)
 
         payment_method = params.get("payment_method")
         if payment_method:
@@ -117,12 +122,30 @@ class SaleViewSet(
     def create(self, request, *args, **kwargs):
         """Create a sale, or return the one this request already created.
 
-        A POS that retried after a dropped connection gets the original sale
-        back with ``200`` rather than a duplicate; ``201`` means a new sale was
-        really recorded.
+        Resolve a retry before serializer validation: a replay must not be
+        rejected by changed catalogue or stock state, and must never create a
+        second payment or inventory movement.
         """
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+
+        # Validate tenant-bound fields (especially products) before resolving
+        # the replay. This rejects cross-tenant payloads while still avoiding
+        # stock/catalogue-state checks performed during serializer.create().
+        reference = str(serializer.validated_data.get("client_reference", "") or "").strip()
+        if reference:
+            existing = Sale.objects.filter(
+                organization_id=request.user.organization_id,
+                client_reference=reference,
+            ).first()
+            if existing is not None:
+                # Idempotency is tenant-wide, but the replay response must
+                # still respect the caller's branch-level visibility.
+                if existing.branch_id is not None:
+                    self.assert_branch_access(existing.branch_id)
+                self.assert_branch_permissions(existing.branch_id)
+                return Response(self.get_serializer(existing).data, status=200)
+
         self.perform_create(serializer)
         headers = self.get_success_headers(serializer.data)
         status_code = 200 if serializer.replayed else 201
@@ -398,3 +421,127 @@ class SaleReturnViewSet(
             )
         return Response(self.get_serializer(ret).data)
 
+
+
+
+class RestaurantOrderViewSet(
+    BranchScopedMixin,
+    mixins.CreateModelMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    queryset = RestaurantOrder.objects.select_related(
+        "organization", "branch", "business_unit", "created_by"
+    ).prefetch_related("items__product")
+    serializer_class = RestaurantOrderSerializer
+    organization_field = "organization"
+    branch_field = "branch"
+    required_permissions = ("sales.view",)
+    required_permissions_by_action = {
+        "create": ("sales.create",),
+        "send": ("sales.create",),
+        "ready": ("sales.create",),
+        "serve": ("sales.create",),
+        "cancel": ("sales.create",),
+    }
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        status_value = self.request.query_params.get("status")
+        unit_id = self.request.query_params.get("business_unit")
+        if status_value:
+            queryset = queryset.filter(status=status_value.upper())
+        if unit_id:
+            queryset = queryset.filter(business_unit_id=unit_id)
+        return queryset
+
+    def create(self, request, *args, **kwargs):
+        reference = str(request.data.get("client_reference", "") or "").strip()
+        if reference:
+            existing = self.get_queryset().filter(client_reference=reference).first()
+            if existing is not None:
+                return Response(self.get_serializer(existing).data, status=200)
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        return Response(
+            serializer.data,
+            status=200 if serializer.replayed else 201,
+            headers=self.get_success_headers(serializer.data),
+        )
+
+    def perform_create(self, serializer):
+        branch = serializer.validated_data["branch"]
+        self.assert_branch_access(branch.pk)
+        self.assert_branch_permissions(branch.pk)
+        order_number = f"R-{uuid.uuid4().hex[:10].upper()}"
+        serializer.save(order_number=order_number)
+        if serializer.replayed:
+            return
+        order = serializer.instance
+        record_audit(
+            action="restaurant_order.created",
+            entity_type="restaurant_order",
+            entity_id=order.pk,
+            actor=self.request.user,
+            request=self.request,
+            branch=order.branch,
+            after={
+                "order_number": order.order_number,
+                "order_type": order.order_type,
+                "business_unit": str(order.business_unit_id),
+                "total_amount": str(order.total_amount),
+                "line_count": order.items.count(),
+            },
+        )
+
+    def _transition(self, request, target_status, timestamp_field=None):
+        visible = self.get_object()
+        with transaction.atomic():
+            order = RestaurantOrder.objects.select_for_update().get(pk=visible.pk)
+            if not order.can_transition_to(target_status):
+                return Response(
+                    {"detail": f"Cannot move an order from {order.status} to {target_status}."},
+                    status=HTTP_BAD_REQUEST,
+                )
+            before = order.status
+            order.status = target_status
+            fields = ["status", "updated_at"]
+            if timestamp_field:
+                setattr(order, timestamp_field, timezone.now())
+                fields.append(timestamp_field)
+            if target_status == RestaurantOrder.Status.CANCELLED:
+                reason = str(request.data.get("reason", "") or "").strip()
+                order.cancel_reason = reason[:255]
+                order.cancelled_at = timezone.now()
+                fields.extend(["cancel_reason", "cancelled_at"])
+            order.save(update_fields=fields)
+            record_audit(
+                action=f"restaurant_order.{target_status.lower()}",
+                entity_type="restaurant_order",
+                entity_id=order.pk,
+                actor=request.user,
+                request=request,
+                branch=order.branch,
+                before={"status": before},
+                after={"status": order.status, "order_number": order.order_number},
+            )
+        return Response(self.get_serializer(order).data)
+
+    @action(detail=True, methods=["post"])
+    def send(self, request, pk=None):
+        return self._transition(request, RestaurantOrder.Status.SENT, "sent_at")
+
+    @action(detail=True, methods=["post"])
+    def ready(self, request, pk=None):
+        return self._transition(request, RestaurantOrder.Status.READY, "ready_at")
+
+    @action(detail=True, methods=["post"])
+    def serve(self, request, pk=None):
+        return self._transition(request, RestaurantOrder.Status.SERVED, "served_at")
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        return self._transition(request, RestaurantOrder.Status.CANCELLED)
