@@ -15,7 +15,7 @@ from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
 
-from .models import Sale, SaleItem, SaleReturn
+from .models import RestaurantOrder, Sale, SaleItem, SaleReturn
 from .receipts import (
     COLUMNS_58MM,
     COLUMNS_80MM,
@@ -413,8 +413,6 @@ class RestaurantOrderViewSet(
     mixins.RetrieveModelMixin,
     viewsets.GenericViewSet,
 ):
-    from .models import RestaurantOrder
-
     queryset = RestaurantOrder.objects.select_related(
         "organization", "branch", "business_unit", "created_by"
     ).prefetch_related("items__product")
@@ -464,9 +462,6 @@ class RestaurantOrderViewSet(
         )
 
     def _transition(self, request, target_status, timestamp_field=None):
-        from django.utils import timezone
-        from .models import RestaurantOrder
-
         visible = self.get_object()
         with transaction.atomic():
             order = RestaurantOrder.objects.select_for_update().get(pk=visible.pk)
@@ -501,7 +496,6 @@ class RestaurantOrderViewSet(
 
     @action(detail=True, methods=["post"])
     def send(self, request, pk=None):
-        from .models import RestaurantOrder
         return self._transition(request, RestaurantOrder.Status.SENT, "sent_at")
 
     @action(detail=True, methods=["post"])
