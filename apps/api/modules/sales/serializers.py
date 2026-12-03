@@ -375,6 +375,17 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             branch = till.branch
             cash_session = self._open_session_for_till(till)
 
+        # Resolve retries before enforcing new department-selection rules. A
+        # replay must return the original sale even if the branch configuration
+        # has changed since the first request.
+        if reference:
+            existing = Sale.objects.filter(
+                organization_id=cashier.organization_id, client_reference=reference
+            ).first()
+            if existing is not None:
+                self._replayed = True
+                return existing
+
         business_unit = validated_data.pop("business_unit", None)
         if business_unit is None and branch is not None:
             available_units = list(
@@ -411,14 +422,6 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         # dropped connection must not become a second sale with a second stock
         # movement. The unique constraint below is the authority; this lookup
         # only avoids the exception on the common path.
-        if reference:
-            existing = Sale.objects.filter(
-                organization_id=cashier.organization_id, client_reference=reference
-            ).first()
-            if existing is not None:
-                self._replayed = True
-                return existing
-
         payload = {
             **validated_data,
             "organization_id": cashier.organization_id,
