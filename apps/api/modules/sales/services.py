@@ -98,6 +98,7 @@ def restore_sale_stock(
             movement_type=InventoryMovement.MovementType.RETURN,
             organization=sale.organization,
             branch=sale.branch,
+            business_unit=sale.business_unit,
             reference_type="sale",
             reference_id=f"{sale.pk}:restore",
             actor=actor,
