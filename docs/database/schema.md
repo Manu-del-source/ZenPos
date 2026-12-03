@@ -37,8 +37,10 @@ the status table before assuming an entity is real.
 ### Tenancy and organisation
 
 ```
-organizations        id, name, currency (default KES), timezone, tax settings
+organizations        id, name, currency (default KES), timezone, business_type,
+                     tax settings
 branches             id, organization_id, name, code (unique per org), address, is_active
+business_units       id, organization_id, branch_id, name, code, unit_type, is_active
 ```
 
 ### Identity and access
@@ -260,3 +262,20 @@ the deployment claims nothing has been transmitted (ADR-0019).
 
 `mpesa_transactions`, `notifications` and `ecommerce_orders` are designed
 during their phases rather than up front.
+
+
+## Business modes and units (phase 13)
+
+Built on `feat/business-units-restaurant-platform`: organizations now carry a
+`business_type` of `RETAIL`, `RESTAURANT` or `HYBRID`. Existing tenants
+migrate to `RETAIL`. A `business_units` row identifies a department within
+one branch; hybrid onboarding creates Supermarket and Restaurant units, while
+single-mode onboarding creates its matching default unit. Business units are
+not separate inventory silos: the catalogue and branch stock balance remain
+shared. The restaurant recipe workflow will attribute ingredient consumption
+to a unit while writing against the same branch/product stock balance.
+
+The API route is `/api/v2/business-units/`, tenant-scoped and
+`settings.manage`-gated for writes. Restaurant orders, kitchen tickets,
+recipes, tables and department-attributed sales/stock movements remain future
+phases; this schema addition does not claim those workflows are implemented.
