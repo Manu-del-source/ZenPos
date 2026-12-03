@@ -2,17 +2,19 @@ from django.urls import path
 
 from config.routing import ModuleRouter
 
-from .views import OrganizationViewSet, PlatformOrganizationViewSet
+from .views import (
+    BusinessUnitViewSet,
+    OrganizationViewSet,
+    PlatformOrganizationViewSet,
+)
 
 router = ModuleRouter()
 router.register("organizations", OrganizationViewSet, basename="organization")
+router.register("business-units", BusinessUnitViewSet, basename="business-unit")
 
 urlpatterns = [
     *router.urls,
-    # Platform-operator surface: opening and closing tenants. These live
-    # outside the tenant-facing ``organizations`` routes on purpose — the
-    # tenant viewset never learns how to create or suspend, and the platform
-    # routes never learn how to render a tenant's profile.
+    # Platform-operator surface: opening and closing tenants.
     path(
         "platform/organizations/",
         PlatformOrganizationViewSet.as_view({"post": "create"}),
