@@ -369,6 +369,7 @@ class RestaurantOrder(BaseModel):
         on_delete=models.PROTECT,
     )
     order_number = models.CharField(max_length=40)
+    client_reference = models.CharField(max_length=64, blank=True, default="")
     order_type = models.CharField(max_length=12, choices=OrderType.choices)
     table_reference = models.CharField(max_length=40, blank=True, default="")
     status = models.CharField(
@@ -393,6 +394,11 @@ class RestaurantOrder(BaseModel):
             models.UniqueConstraint(
                 fields=["organization", "order_number"],
                 name="uniq_rest_order_org_number",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "client_reference"],
+                condition=~models.Q(client_reference=""),
+                name="uniq_rest_order_org_client_ref",
             ),
         ]
         indexes = [
