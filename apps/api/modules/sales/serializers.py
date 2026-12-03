@@ -417,11 +417,8 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
                     {"business_unit": "Select an active department at the sale's branch."}
                 )
 
-        # Idempotency, decided by the client's reference rather than by
-        # anything the client claims about the sale: a POS retry after a
-        # dropped connection must not become a second sale with a second stock
-        # movement. The unique constraint below is the authority; this lookup
-        # only avoids the exception on the common path.
+        # The unique constraint remains the authority if two identical
+        # requests race after the early replay lookup.
         payload = {
             **validated_data,
             "organization_id": cashier.organization_id,
