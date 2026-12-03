@@ -66,15 +66,18 @@ class TestBusinessUnitAccess:
         response = admin_client.get(BUSINESS_UNITS_URL)
 
         assert response.status_code == 200, response.data
-        assert response.data["count"] == organization.business_units.count()
-        assert all(
-            row["organization"] == str(organization.id)
-            for row in response.data["results"]
-        )
-        assert not any(
-            row["organization"] == str(other_organization.id)
-            for row in response.data["results"]
-        )
+        own_unit_ids = {
+            str(unit_id)
+            for unit_id in organization.business_units.values_list("id", flat=True)
+        }
+        foreign_unit_ids = {
+            str(unit_id)
+            for unit_id in other_organization.business_units.values_list("id", flat=True)
+        }
+        returned_unit_ids = {str(row["id"]) for row in response.data["results"]}
+        assert response.data["count"] == len(own_unit_ids)
+        assert returned_unit_ids == own_unit_ids
+        assert returned_unit_ids.isdisjoint(foreign_unit_ids)
 
     def test_retail_business_cannot_create_a_restaurant_unit(
         self, admin_client, organization, branch
