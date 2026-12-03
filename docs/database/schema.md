@@ -15,7 +15,7 @@ the status table before assuming an entity is real.
 | `users`, `roles`, `permissions`, `role_permissions`, `user_roles`, `user_branch_access` | built |
 | `categories`, `brands`, `units`, `tax_rates`, `products`, `product_barcodes`, `price_history` | built |
 | `customers` | organization-scoped (phase 4), soft-deleted and on the loyalty ledger (phase 8); the UUID key is deferred to the multi-tenant phase |
-| `sales`, `sale_items` | **still the pre-rebuild single-branch tables** — no `branch_id`, no `till_id`, no `payments`. Phase 6 replaces them. Phase 5 added the server-captured money columns: `sale_items.unit_cost` and the per-line tax snapshot (`tax_amount`, `tax_rate_name`, `tax_rate_percent`) |
+| `sales`, `sale_items`, `payments`, returns and inventory-linked sale events | built with tenant/branch attribution, server-computed money, payment ledger, idempotent checkout, returns/voids and business-unit attribution |
 | `stock_adjustments` | interim: stock still lives in a `products.stock_level` column and movement history is an adjustment, not a ledger. Phase 7 replaces it |
 | everything else below | planned, not built |
 
@@ -153,6 +153,14 @@ be reported historically once the product's cost changes.
 
 `payments` is a separate table rather than a column on `sales`, which is what
 makes split payment, partial payment and per-method reconciliation possible.
+
+Restaurant order tables are also built in the sales module: `restaurant_orders`
+(store, department, dine-in/takeaway type, table reference, status and priced
+totals) and `restaurant_order_items` (shared catalogue product, quantity,
+notes and server-captured price/tax snapshot). Orders follow
+`OPEN -> SENT -> READY -> SERVED`, with cancellation before service. They do
+not deduct inventory or create payment rows; conversion into a paid sale is a
+separate checkout phase so stock is moved exactly once.
 
 ### Tills and cash
 
