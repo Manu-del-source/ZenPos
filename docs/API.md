@@ -56,7 +56,7 @@ with `settings.manage`). Organizations choose `RETAIL`, `RESTAURANT` or
 `price-history/`
 
 **Inventory** (`inventory`)
-`adjustments/`, `inventory-movements/` (append-only ledger),
+`adjustments/`, `inventory-movements/` (append-only ledger; accepts `?business_unit=`),
 `stock-counts/` (POST `{branch, counts: [{product, counted_quantity}],
 notes}` posts the correcting movements; create/list/retrieve only),
 `transfers/` (branch-tobranch movement, two-sided)
@@ -66,7 +66,7 @@ notes}` posts the correcting movements; create/list/retrieve only),
 `goods-receipts/`
 
 **Sales** (`sales`, `payments`)
-`sales/` (+ `receipt/`, `returns/`, `void/`), `sales/reports/`,
+`sales/` (+ `receipt/`, `returns/`, `void/`; accepts `?business_unit=`), `sales/reports/`,
 `returns/` (+ `authorize/`, `cancel/`, `complete/`, `reject/`),
 `payments/` (read-only ledger; writes happen in the payment flow)
 
@@ -87,7 +87,7 @@ ADR-0024).
 
 **Reporting** (`reporting`)
 `analytics/` — `daily-sales-trend/`, `stock-value/`, `low-stock/`,
-`inventory-status/`, `purchasing/`, `inventory-movements/`,
+`inventory-status/`, `purchasing/`, `inventory-movements/` (department filter via `?business_unit=`),
 `transfers/`, `returns/`, `loyalty/`, `branch-performance/`;
 `finance/` — `profit-and-loss/`, `cash-position/`,
 `product-margins/`. All read-only, `reports.view`-gated and scoped to
