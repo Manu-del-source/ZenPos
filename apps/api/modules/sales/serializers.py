@@ -344,9 +344,22 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         """True when this request returned an existing sale instead of a new one."""
         return getattr(self, "_replayed", False)
 
+    @property
+    def replayed(self):
+        return getattr(self, "_replayed", False)
+
     @transaction.atomic
     def create(self, validated_data):
         items_data = validated_data.pop("items")
+        reference = validated_data.pop("client_reference", "")
+        user = self.request_user
+        if reference:
+            existing = RestaurantOrder.objects.filter(
+                organization=user.organization, client_reference=reference
+            ).first()
+            if existing is not None:
+                self._replayed = True
+                return existing
         cash_received = validated_data.pop("cash_received", None)
 
         lines = [
@@ -749,12 +762,13 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
     organization_bound_fields = ("branch", "business_unit")
     branch = serializers.PrimaryKeyRelatedField(queryset=Branch.objects.all())
     business_unit = serializers.PrimaryKeyRelatedField(queryset=BusinessUnit.objects.all())
+    client_reference = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
     items = RestaurantOrderItemSerializer(many=True)
 
     class Meta:
         model = RestaurantOrder
         fields = (
-            "id", "order_number", "organization", "branch", "business_unit",
+            "id", "order_number", "client_reference", "organization", "branch", "business_unit",
             "order_type", "table_reference", "status", "subtotal_amount",
             "tax_amount", "total_amount", "items", "created_by", "created_at",
             "sent_at", "ready_at", "served_at", "cancelled_at", "cancel_reason",
@@ -819,15 +833,27 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         ]
         subtotal = sum((line["subtotal"] for line in priced_lines), Decimal("0.00"))
         tax_total = sum((line["tax_amount"] for line in priced_lines), Decimal("0.00"))
-        user = self.request_user
-        order = self.Meta.model.objects.create(
-            **validated_data,
-            organization=user.organization,
-            created_by=user,
-            subtotal_amount=subtotal,
-            tax_amount=tax_total,
-            total_amount=subtotal + tax_total,
-        )
+        try:
+            with transaction.atomic():
+                order = RestaurantOrder.objects.create(
+                    **validated_data,
+                    organization=user.organization,
+                    created_by=user,
+                    client_reference=reference,
+                    subtotal_amount=subtotal,
+                    tax_amount=tax_total,
+                    total_amount=subtotal + tax_total,
+                )
+        except IntegrityError:
+            if not reference:
+                raise
+            existing = RestaurantOrder.objects.filter(
+                organization=user.organization, client_reference=reference
+            ).first()
+            if existing is None:
+                raise
+            self._replayed = True
+            return existing
         for item_data, priced in zip(items_data, priced_lines, strict=True):
             RestaurantOrderItem.objects.create(
                 order=order,
