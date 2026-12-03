@@ -1,8 +1,6 @@
 from django.utils.text import slugify
 from rest_framework import serializers
 
-from modules.branches.models import Branch
-
 from .models import BusinessUnit, Organization
 
 
@@ -53,23 +51,27 @@ class BusinessUnitSerializer(serializers.ModelSerializer):
             )
         unit_type = attrs.get("unit_type", getattr(self.instance, "unit_type", None))
         allowed = {
-                Organization.BusinessType.RETAIL: {
-                    BusinessUnit.UnitType.RETAIL,
-                    BusinessUnit.UnitType.BAKERY,
-                    BusinessUnit.UnitType.BUTCHERY,
-                    BusinessUnit.UnitType.OTHER,
-                },
-                Organization.BusinessType.RESTAURANT: {
-                    BusinessUnit.UnitType.RESTAURANT,
-                    BusinessUnit.UnitType.CAFE,
-                    BusinessUnit.UnitType.DELIVERY,
-                    BusinessUnit.UnitType.OTHER,
-                },
-                Organization.BusinessType.HYBRID: set(BusinessUnit.UnitType.values),
-            }
+            Organization.BusinessType.RETAIL: {
+                BusinessUnit.UnitType.RETAIL,
+                BusinessUnit.UnitType.BAKERY,
+                BusinessUnit.UnitType.BUTCHERY,
+                BusinessUnit.UnitType.OTHER,
+            },
+            Organization.BusinessType.RESTAURANT: {
+                BusinessUnit.UnitType.RESTAURANT,
+                BusinessUnit.UnitType.CAFE,
+                BusinessUnit.UnitType.DELIVERY,
+                BusinessUnit.UnitType.OTHER,
+            },
+            Organization.BusinessType.HYBRID: set(BusinessUnit.UnitType.values),
+        }
         if unit_type not in allowed.get(organization.business_type, set()):
             raise serializers.ValidationError(
-                {"unit_type": "This business unit is not enabled for the organization's business type."}
+                {
+                    "unit_type": (
+                        "This business unit is not enabled for the organization's business type."
+                    )
+                }
             )
         return attrs
 
