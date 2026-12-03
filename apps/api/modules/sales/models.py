@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.db import models
 
+from modules.core.models import BaseModel
+
 
 class Sale(models.Model):
     """A completed sale.
@@ -327,7 +329,7 @@ class SaleReturnLine(models.Model):
 
 
 
-class RestaurantOrder(models.Model):
+class RestaurantOrder(BaseModel):
     """A waiter-entered restaurant order before payment is taken.
 
     Orders use the shared product catalogue but are operationally attributed to
