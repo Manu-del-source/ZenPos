@@ -122,10 +122,24 @@ class SaleViewSet(
     def create(self, request, *args, **kwargs):
         """Create a sale, or return the one this request already created.
 
-        A POS that retried after a dropped connection gets the original sale
-        back with ``200`` rather than a duplicate; ``201`` means a new sale was
-        really recorded.
+        Resolve a retry before serializer validation: a replay must not be
+        rejected by changed catalogue or stock state, and must never create a
+        second payment or inventory movement.
         """
+        reference = str(request.data.get("client_reference", "") or "").strip()
+        if reference:
+            existing = Sale.objects.filter(
+                organization_id=request.user.organization_id,
+                client_reference=reference,
+            ).first()
+            if existing is not None:
+                # Idempotency is tenant-wide, but the replay response must
+                # still respect the caller's branch-level visibility.
+                if existing.branch_id is not None:
+                    self.assert_branch_access(existing.branch_id)
+                self.assert_branch_permissions(existing.branch_id)
+                return Response(self.get_serializer(existing).data, status=200)
+
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         self.perform_create(serializer)
