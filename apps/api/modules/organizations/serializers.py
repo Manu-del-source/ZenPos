@@ -1,7 +1,9 @@
 from django.utils.text import slugify
 from rest_framework import serializers
 
-from .models import Organization
+from modules.branches.models import Branch
+
+from .models import BusinessUnit, Organization
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
@@ -13,11 +15,60 @@ class OrganizationSerializer(serializers.ModelSerializer):
             "slug",
             "currency",
             "timezone",
+            "business_type",
             "is_active",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("id", "slug", "is_active", "created_at", "updated_at")
+        read_only_fields = (
+            "id", "slug", "business_type", "is_active", "created_at", "updated_at"
+        )
+
+
+class BusinessUnitSerializer(serializers.ModelSerializer):
+    branch_name = serializers.CharField(source="branch.name", read_only=True)
+    organization = serializers.PrimaryKeyRelatedField(read_only=True)
+
+    class Meta:
+        model = BusinessUnit
+        fields = (
+            "id", "organization", "branch", "branch_name", "name", "code",
+            "unit_type", "is_active", "created_at", "updated_at",
+        )
+        read_only_fields = ("id", "organization", "created_at", "updated_at")
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        branch = attrs.get("branch", getattr(self.instance, "branch", None))
+        organization = getattr(user, "organization", None)
+        if not getattr(user, "is_superuser", False):
+            if organization is None or branch is None or branch.organization_id != organization.pk:
+                raise serializers.ValidationError(
+                    {"branch": "Choose a branch belonging to your organization."}
+                )
+            unit_type = attrs.get("unit_type", getattr(self.instance, "unit_type", None))
+            allowed = {
+                Organization.BusinessType.RETAIL: {
+                    BusinessUnit.UnitType.RETAIL,
+                    BusinessUnit.UnitType.BAKERY,
+                    BusinessUnit.UnitType.BUTCHERY,
+                    BusinessUnit.UnitType.OTHER,
+                },
+                Organization.BusinessType.RESTAURANT: {
+                    BusinessUnit.UnitType.RESTAURANT,
+                    BusinessUnit.UnitType.CAFE,
+                    BusinessUnit.UnitType.DELIVERY,
+                    BusinessUnit.UnitType.OTHER,
+                },
+                Organization.BusinessType.HYBRID: set(BusinessUnit.UnitType.values),
+            }
+            if unit_type not in allowed.get(organization.business_type, set()):
+                raise serializers.ValidationError(
+                    {"unit_type": "This business unit is not enabled for the organization's business type."}
+                )
+        return attrs
 
 
 class PlatformOrganizationOnboardSerializer(serializers.Serializer):
@@ -27,6 +78,10 @@ class PlatformOrganizationOnboardSerializer(serializers.Serializer):
     slug = serializers.SlugField(max_length=80, required=False, allow_blank=True)
     currency = serializers.RegexField(r"^[A-Z]{3}$", default="KES")
     timezone = serializers.CharField(max_length=64, default="Africa/Nairobi")
+    business_type = serializers.ChoiceField(
+        choices=Organization.BusinessType.choices,
+        default=Organization.BusinessType.RETAIL,
+    )
     branch_name = serializers.CharField(max_length=255)
     branch_code = serializers.CharField(max_length=32)
     admin_username = serializers.CharField(max_length=150)
