@@ -71,7 +71,11 @@ class AnalyticsViewSet(viewsets.ViewSet):
 
         branch_ids = list(user.branch_access.values_list("branch_id", flat=True))
         if branch_ids:
-            return queryset.filter(branch_id__in=branch_ids)
+            queryset = queryset.filter(branch_id__in=branch_ids)
+
+        business_unit = self.request.query_params.get("business_unit")
+        if business_unit:
+            queryset = queryset.filter(business_unit_id=business_unit)
         return queryset
 
     @property
@@ -170,6 +174,9 @@ class AnalyticsViewSet(viewsets.ViewSet):
                 "organization_id",
             )
         )
+        business_unit = request.query_params.get("business_unit")
+        if business_unit:
+            rows = rows.filter(business_unit_id=business_unit)
         movement_type = request.query_params.get("movement_type")
         if movement_type:
             rows = rows.filter(movement_type=movement_type.upper())
@@ -195,6 +202,9 @@ class AnalyticsViewSet(viewsets.ViewSet):
         rows = self._date_filtered(
             self._scoped(SaleReturn.objects.filter(status="COMPLETED"), "organization_id")
         )
+        business_unit = request.query_params.get("business_unit")
+        if business_unit:
+            rows = rows.filter(sale__business_unit_id=business_unit)
         by_reason = list(
             rows.values("reason")
             .annotate(count=Count("id"), amount=Sum("refund_amount"))
