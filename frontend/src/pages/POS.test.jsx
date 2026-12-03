@@ -44,6 +44,38 @@ describe('cashier workflow', () => {
     expect(api.get.mock.calls.some(([url]) => url === '/products/')).toBe(false);
     expect(scanInput().props.value).toBe('');
   });
+  it('selects a department on hybrid branches and sends it with the sale', async () => {
+    act(() => view.unmount());
+    api.get.mockImplementation(async (url) => ({
+      data: url === '/auth/me/'
+        ? { username: 'cashier', branch_ids: ['branch-1'], default_branch: 'branch-1' }
+        : url === '/branches/'
+          ? { results: [{ id: 'branch-1', name: 'Main branch' }] }
+          : url === '/business-units/'
+            ? { results: [
+              { id: 'retail-1', name: 'Supermarket', is_active: true },
+              { id: 'restaurant-1', name: 'Restaurant', is_active: true },
+            ] }
+            : url === '/products/search/' ? product : { results: [] },
+    }));
+    await act(async () => { view = create(<POS />); });
+    const department = view.root.findByProps({ id: 'pos-business-unit' });
+    expect(department.props.value).toBe('');
+    act(() => department.props.onChange({ target: { value: 'restaurant-1' } }));
+
+    await scan('123456');
+    act(() => scanInput().props.onKeyDown({ key: 'Enter', preventDefault() {} }));
+    act(() => button('Cash').props.onClick());
+    act(() => view.root.findByProps({ id: 'cash-received' }).props.onChange({ target: { value: '150' } }));
+    api.post.mockResolvedValueOnce({ data: { id: 'restaurant-sale', sale_number: 'SALE-REST', total_amount: '100.00' } });
+    await act(async () => button('Complete cash sale').props.onClick());
+
+    expect(api.post).toHaveBeenCalledWith('/sales/', expect.objectContaining({
+      business_unit: 'restaurant-1',
+      branch: 'branch-1',
+    }));
+  });
+
   it('shows an unknown barcode without substituting a name or SKU', async () => {
     api.get.mockRejectedValueOnce({ response: { status: 404 } });
     await scan('unknown');
