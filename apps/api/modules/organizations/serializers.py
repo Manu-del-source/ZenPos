@@ -42,6 +42,7 @@ class BusinessUnitSerializer(serializers.ModelSerializer):
         branch = attrs.get("branch", getattr(self.instance, "branch", None))
         organization = (
             getattr(self.instance, "organization", None)
+            or (branch.organization if branch is not None else None)
             if getattr(user, "is_superuser", False)
             else getattr(user, "organization", None)
         )
