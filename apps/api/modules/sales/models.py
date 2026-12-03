@@ -325,3 +325,117 @@ class SaleReturnLine(models.Model):
     def __str__(self):
         return f"{self.sale_return_id}: {self.product_id} x {self.quantity}"
 
+
+
+class RestaurantOrder(models.Model):
+    """A waiter-entered restaurant order before payment is taken.
+
+    Orders use the shared product catalogue but are operationally attributed to
+    a restaurant business unit. Stock is not consumed here: inventory moves
+    only when the order is converted into a paid sale in the checkout phase.
+    """
+
+    class OrderType(models.TextChoices):
+        DINE_IN = "DINE_IN", "Dine in"
+        TAKEAWAY = "TAKEAWAY", "Takeaway"
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Open"
+        SENT = "SENT", "Sent to kitchen"
+        READY = "READY", "Ready"
+        SERVED = "SERVED", "Served"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    ALLOWED_TRANSITIONS = {
+        Status.OPEN: {Status.SENT, Status.CANCELLED},
+        Status.SENT: {Status.READY, Status.CANCELLED},
+        Status.READY: {Status.SERVED, Status.CANCELLED},
+        Status.SERVED: set(),
+        Status.CANCELLED: set(),
+    }
+
+    organization = models.ForeignKey(
+        "organizations.Organization", related_name="restaurant_orders",
+        on_delete=models.PROTECT,
+    )
+    branch = models.ForeignKey(
+        "branches.Branch", related_name="restaurant_orders",
+        on_delete=models.PROTECT,
+    )
+    business_unit = models.ForeignKey(
+        "organizations.BusinessUnit", related_name="restaurant_orders",
+        on_delete=models.PROTECT,
+    )
+    order_number = models.CharField(max_length=40)
+    order_type = models.CharField(max_length=12, choices=OrderType.choices)
+    table_reference = models.CharField(max_length=40, blank=True, default="")
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.OPEN, db_index=True
+    )
+    subtotal_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, related_name="restaurant_orders_created",
+        on_delete=models.PROTECT,
+    )
+    sent_at = models.DateTimeField(null=True, blank=True)
+    ready_at = models.DateTimeField(null=True, blank=True)
+    served_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "order_number"],
+                name="uniq_rest_order_org_number",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["branch", "status", "created_at"],
+                name="idx_rest_order_branch_status",
+            ),
+            models.Index(
+                fields=["business_unit", "created_at"],
+                name="idx_rest_order_unit_created",
+            ),
+        ]
+
+    def can_transition_to(self, new_status):
+        return new_status in self.ALLOWED_TRANSITIONS[self.status]
+
+    def __str__(self):
+        return self.order_number
+
+
+class RestaurantOrderItem(models.Model):
+    """A priced snapshot of one shared catalogue product on an order."""
+
+    order = models.ForeignKey(
+        RestaurantOrder, related_name="items", on_delete=models.CASCADE
+    )
+    product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)
+    quantity = models.PositiveIntegerField()
+    notes = models.CharField(max_length=255, blank=True, default="")
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2)
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    tax_rate_name = models.CharField(max_length=64, blank=True, default="")
+    tax_rate_percent = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_rest_order_item_qty_positive",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.order.order_number}: {self.product_id} x {self.quantity}"
