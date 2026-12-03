@@ -13,30 +13,7 @@ from modules.accounts.models import Role, User, UserRole
 from modules.branches.models import Branch
 from modules.core.audit import record_audit
 
-from .models import BusinessUnit, Organization
-
-
-def _default_business_units(organization, branch):
-    if organization.business_type == Organization.BusinessType.RESTAURANT:
-        definitions = [("Restaurant", "RESTAURANT", "RESTAURANT")]
-    elif organization.business_type == Organization.BusinessType.HYBRID:
-        definitions = [
-            ("Supermarket", "RETAIL", "RETAIL"),
-            ("Restaurant", "RESTAURANT", "RESTAURANT"),
-        ]
-    else:
-        definitions = [("Retail", "RETAIL", "RETAIL")]
-
-    return [
-        BusinessUnit(
-            organization=organization,
-            branch=branch,
-            name=name,
-            code=code.lower(),
-            unit_type=unit_type,
-        )
-        for name, code, unit_type in definitions
-    ]
+from .models import Organization
 
 
 def onboard_organization(
@@ -78,7 +55,6 @@ def onboard_organization(
         branch = Branch.objects.create(
             organization=organization, name=branch_name, code=branch_code
         )
-        BusinessUnit.objects.bulk_create(_default_business_units(organization, branch))
 
         user = User.objects.create_user(
             username=admin_username,
@@ -105,7 +81,6 @@ def onboard_organization(
                 "slug": organization.slug,
                 "business_type": organization.business_type,
                 "first_branch": str(branch.pk),
-                "business_units": [unit.code for unit in organization.business_units.all()],
                 "first_admin": admin_username,
             },
         )
