@@ -229,6 +229,20 @@ def void_sale(*, sale, actor, reason: str = "", request=None) -> Sale:
                 )
             }
         )
+    if payments.filter(method=Payment.Method.MPESA, status=Payment.Status.COMPLETED).exists():
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError({
+            "payment": "A settled M-Pesa payment requires a verified reversal before voiding."
+        })
+
+    from .models import SaleReturn
+
+    if SaleReturn.objects.filter(sale=sale, status=SaleReturn.Status.COMPLETED).exists():
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError({"detail": "A sale with completed returns cannot be voided."})
+
     # Cash refunds leave the drawer, so remember how much before the rows are
     # marked REFUNDED — the session's ledger records it below, if that shift
     # is still open.
@@ -401,10 +415,22 @@ def complete_return(*, sale_return, actor, request=None):
         )
 
     sale = Sale.objects.select_for_update().get(pk=sale_return.sale_id)
-    if sale.status != Sale.Status.COMPLETED:
+    from .settlement import fully_paid_sales
+
+    if not fully_paid_sales(Sale.objects.filter(pk=sale.pk)).exists():
         from rest_framework.exceptions import ValidationError
 
-        raise ValidationError({"detail": "Cannot return a sale that is not completed."})
+        raise ValidationError({"detail": "Cannot refund a sale that is not fully paid."})
+
+    if (
+        sale_return.refund_amount
+        and sale_return.refund_method == SaleReturn.RefundMethod.MPESA
+    ):
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError({
+            "refund_method": "M-Pesa refunds require a verified provider reversal."
+        })
 
     lines = list(sale_return.lines.select_related("product", "sale_item"))
     if not lines:

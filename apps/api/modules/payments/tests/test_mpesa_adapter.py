@@ -126,7 +126,11 @@ def test_initiate_success_rounds_to_whole_shillings():
     # The password must never be stored in the payloads.
     assert initiation.request_payload["Password"] == "***redacted***"
     assert initiation.request_payload["Amount"] == 123
-    assert initiation.request_payload["CallBackURL"].endswith("/s3cret/")
+    assert initiation.request_payload["CallBackURL"] == "***redacted***"
+    assert initiation.request_payload["PartyA"] == "***redacted***"
+    assert initiation.request_payload["PhoneNumber"] == "***redacted***"
+    assert "254722000000" not in str(initiation.request_payload)
+    assert "s3cret" not in str(initiation.request_payload)
 
 
 def test_initiate_refusal_raises_with_payloads():
@@ -142,7 +146,9 @@ def test_initiate_refusal_raises_with_payloads():
 
     with pytest.raises(PaymentGatewayError) as excinfo:
         provider.initiate(payment=FakePayment(), phone="0722000000")
-    assert "invalid phone" in str(excinfo.value)
+    assert "refused" in str(excinfo.value)
+    assert "errorMessage" not in excinfo.value.response_payload
+    assert "254722000000" not in str(excinfo.value.request_payload)
     assert excinfo.value.request_payload
     assert excinfo.value.response_payload
 

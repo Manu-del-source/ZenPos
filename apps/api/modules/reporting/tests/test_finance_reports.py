@@ -57,6 +57,7 @@ def _make_sale(
     payment_method=Sale.PaymentMethod.CASH,
     status=Sale.Status.COMPLETED,
     backdate_days=None,
+    paid=True,
 ):
     """A completed sale with one costed line, built directly in the ledger.
 
@@ -81,6 +82,11 @@ def _make_sale(
         unit_cost=Decimal(unit_cost),
         subtotal=Decimal(unit_price) * quantity,
     )
+    if paid and status == Sale.Status.COMPLETED:
+        Payment.objects.create(
+            sale=sale, method=payment_method, amount=sale.total_amount,
+            status=Payment.Status.COMPLETED,
+        )
     if backdate_days:
         new_time = timezone.now() - timedelta(days=backdate_days)
         Sale.objects.filter(pk=sale.pk).update(created_at=new_time)
@@ -187,6 +193,64 @@ class TestProfitAndLoss:
         assert response.data["expenses"] == "1300.00"
         assert response.data["net_profit"] == "-1260.00"
 
+    def test_only_fully_settled_sales_count_across_all_revenue_reports(
+        self, manager_client, organization, branch, cashier, product,
+    ):
+        def sale(number, method):
+            return _make_sale(
+                number=number, cashier=cashier, organization=organization,
+                branch=branch, product=product, quantity=2, unit_price="100.00",
+                unit_cost="80.00", payment_method=method, paid=False,
+            )
+
+        sale("UNPAID-NO-PAYMENT", Sale.PaymentMethod.MPESA)
+        pending = sale("UNPAID-PENDING", Sale.PaymentMethod.MPESA)
+        failed = sale("UNPAID-FAILED", Sale.PaymentMethod.MPESA)
+        partial = sale("UNPAID-PARTIAL", Sale.PaymentMethod.SPLIT)
+        settled = sale("PAID-SPLIT", Sale.PaymentMethod.SPLIT)
+        for target, method, amount, status in (
+            (pending, Payment.Method.MPESA, "200.00", Payment.Status.PENDING),
+            (failed, Payment.Method.MPESA, "200.00", Payment.Status.FAILED),
+            (partial, Payment.Method.CASH, "50.00", Payment.Status.COMPLETED),
+            (settled, Payment.Method.CASH, "50.00", Payment.Status.COMPLETED),
+            (settled, Payment.Method.MPESA, "150.00", Payment.Status.COMPLETED),
+        ):
+            Payment.objects.create(sale=target, method=method, amount=amount, status=status)
+
+        for target, expected in (
+            (pending, "PENDING"), (failed, "FAILED"), (partial, "PARTIAL"), (settled, "PAID"),
+        ):
+            detail = manager_client.get(f"{SALES_URL}{target.pk}/")
+            assert detail.status_code == 200, detail.data
+            assert detail.data["payment_status"] == expected
+
+        profit = manager_client.get(f"{FINANCE_URL}profit-and-loss/")
+        assert profit.status_code == 200, profit.data
+        assert profit.data["gross_sales"] == "200.00"
+        assert profit.data["cogs"] == "160.00"
+
+        margins = manager_client.get(f"{FINANCE_URL}product-margins/")
+        assert margins.status_code == 200, margins.data
+        assert len(margins.data) == 1
+        assert margins.data[0]["units_sold"] == 2
+        assert margins.data[0]["revenue"] == "200.00"
+
+        sales = manager_client.get(f"{SALES_URL}reports/?range=monthly")
+        assert sales.status_code == 200, sales.data
+        assert sales.data["total_sales"] == 1
+        assert Decimal(str(sales.data["total_revenue"])) == Decimal("200.00")
+
+        trend = manager_client.get("/api/v2/analytics/daily_sales_trend/")
+        assert trend.status_code == 200, trend.data
+        assert sum(row["count"] for row in trend.data) == 1
+        assert sum(Decimal(str(row["revenue"])) for row in trend.data) == Decimal("200.00")
+
+        performance = manager_client.get("/api/v2/analytics/branch_performance/")
+        assert performance.status_code == 200, performance.data
+        assert len(performance.data) == 1
+        assert performance.data[0]["sales_count"] == 1
+        assert Decimal(str(performance.data[0]["revenue"])) == Decimal("200.00")
+
     def test_period_filters_every_line(
         self, manager_client, organization, branch, cashier, product, manager
     ):
@@ -290,7 +354,7 @@ class TestCashPosition:
         _make_sale(
             number="CP-NOTILL-1", cashier=cashier, organization=cashier.organization,
             branch=till.branch, product=product, quantity=1, unit_price="100.00",
-            unit_cost="80.00",
+            unit_cost="80.00", paid=False,
         )
         Payment.objects.create(
             sale=Sale.objects.get(sale_number="CP-NOTILL-1"),
@@ -301,7 +365,7 @@ class TestCashPosition:
         mpesa_sale = _make_sale(
             number="CP-MPESA-1", cashier=cashier, organization=cashier.organization,
             branch=till.branch, product=product, quantity=1, unit_price="100.00",
-            unit_cost="80.00", payment_method=Sale.PaymentMethod.MPESA,
+            unit_cost="80.00", payment_method=Sale.PaymentMethod.MPESA, paid=False,
         )
         Payment.objects.create(
             sale=mpesa_sale, method=Payment.Method.MPESA, amount=Decimal("100.00"),
@@ -337,7 +401,7 @@ class TestCashPosition:
         stray_sale = _make_sale(
             number="CP-STRAY-1", cashier=cashier, organization=organization,
             branch=other_branch, product=product, quantity=1, unit_price="999.00",
-            unit_cost="80.00",
+            unit_cost="80.00", paid=False,
         )
         Payment.objects.create(
             sale=stray_sale, method=Payment.Method.CASH, amount=Decimal("999.00"),
