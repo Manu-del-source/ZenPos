@@ -232,9 +232,9 @@ def void_sale(*, sale, actor, reason: str = "", request=None) -> Sale:
     if payments.filter(method=Payment.Method.MPESA, status=Payment.Status.COMPLETED).exists():
         from rest_framework.exceptions import ValidationError
 
-        raise ValidationError({
-            "payment": "A settled M-Pesa payment requires a verified reversal before voiding."
-        })
+        raise ValidationError(
+            {"payment": "A settled M-Pesa payment requires a verified reversal before voiding."}
+        )
 
     from .models import SaleReturn
 
@@ -422,15 +422,12 @@ def complete_return(*, sale_return, actor, request=None):
 
         raise ValidationError({"detail": "Cannot refund a sale that is not fully paid."})
 
-    if (
-        sale_return.refund_amount
-        and sale_return.refund_method == SaleReturn.RefundMethod.MPESA
-    ):
+    if sale_return.refund_amount and sale_return.refund_method == SaleReturn.RefundMethod.MPESA:
         from rest_framework.exceptions import ValidationError
 
-        raise ValidationError({
-            "refund_method": "M-Pesa refunds require a verified provider reversal."
-        })
+        raise ValidationError(
+            {"refund_method": "M-Pesa refunds require a verified provider reversal."}
+        )
 
     lines = list(sale_return.lines.select_related("product", "sale_item"))
     if not lines:
@@ -453,6 +450,12 @@ def complete_return(*, sale_return, actor, request=None):
             )
         item.quantity_returned += line.quantity
         item.save(update_fields=["quantity_returned"])
+
+        # A financial refund of a prepared dish does not make the raw
+        # ingredients or an unsellable cooked meal available again. The
+        # preparation ledger is independent of the sale reservation.
+        if item.prepared_meal:
+            continue
 
         # Damaged returns still leave the till; they do not go back to sellable
         # stock. We record the movement with a zero shelf delta by skipping

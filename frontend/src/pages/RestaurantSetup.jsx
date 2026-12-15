@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw, Utensils } from 'lucide-react';
 import toast from 'react-hot-toast';
+import RecipeEditor from '../components/restaurant/RecipeEditor';
 import api, { apiError } from '../services/api';
 import {
   money, OrderPager, rowsOf, useRestaurantFeed, useRestaurantWorkspace, WorkspacePicker,
@@ -98,6 +99,7 @@ function Menu({ unit, onBusy }) {
   const [product, setProduct] = useState('');
   const [section, setSection] = useState('Menu');
   const [editing, setEditing] = useState(null);
+  const [recipeEntry, setRecipeEntry] = useState(null);
   const [enabled, setEnabled] = useState(true);
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
@@ -141,6 +143,8 @@ function Menu({ unit, onBusy }) {
     } catch (error) { toast.error(apiError(error, 'Could not save menu item.')); refresh(); }
     finally { lock.current = false; setSaving(false); onBusy(false); }
   }
+  if (recipeEntry) return <RecipeEditor key={recipeEntry.id} entry={recipeEntry} onBusy={onBusy}
+    onClose={() => setRecipeEntry(null)} onSaved={() => { setRecipeEntry(null); refresh(); }} />;
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)]">
     <form className="panel space-y-4 p-5" onSubmit={save}>
       <h2 className="text-lg font-bold">{editing ? 'Edit menu item' : 'Add menu item'}</h2>
@@ -184,11 +188,17 @@ function Menu({ unit, onBusy }) {
       {feed.loading && <p className="text-sm text-slate-500">Loading menu…</p>}
       {!feed.loading && !feed.rows.length && <p className="text-sm text-slate-500">No products assigned. Add food and drinks from the catalogue.</p>}
       {feed.rows.map((row) => <article key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
-        <div><strong>{row.product_name}</strong><p className="text-xs text-slate-500">{row.section} · {money(row.price)}</p></div>
+        <div><strong>{row.product_name}</strong><p className="text-xs text-slate-500">{row.section} · {money(row.price)}</p>
+          {row.product_tracks_stock === false && <p className="text-xs text-slate-500">
+            {row.ingredients?.length ? `${row.ingredients.length} ingredients` : 'No recipe configured'}
+          </p>}
+        </div>
         <div className="flex items-center gap-2">
           {row.is_active && row.product_available ? <Status color="bg-emerald-100 text-emerald-800">Available</Status> :
             <Status color="bg-slate-100 text-slate-600">Unavailable</Status>}
           <button type="button" className="btn-secondary" disabled={saving || Boolean(feed.error)} onClick={() => edit(row)}>Edit item</button>
+          {(row.product_tracks_stock === false || Boolean(row.ingredients?.length)) &&
+            <button type="button" className="btn-secondary" disabled={saving || Boolean(feed.error)} onClick={() => setRecipeEntry(row)}>Edit recipe</button>}
         </div>
       </article>)}
       {(feed.count > 24 || page > 1) && <OrderPager count={feed.count} page={page} onChange={setPage} />}
@@ -202,7 +212,7 @@ export default function RestaurantSetup({ user }) {
   const [busy, setBusy] = useState(false);
   return <div className="page-shell space-y-5 p-4 sm:p-6">
     <header className="flex items-center gap-3"><Utensils size={28} />
-      <div><h1 className="page-title">Restaurant setup</h1><p className="page-subtitle">Manage tables and the menu for each department.</p></div>
+      <div><h1 className="page-title">Restaurant setup</h1><p className="page-subtitle">Manage tables, the menu and recipes for each department.</p></div>
     </header>
     <WorkspacePicker workspace={workspace} locked={busy} />
     {workspace.unit && <>

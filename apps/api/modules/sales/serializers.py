@@ -21,12 +21,14 @@ from .models import (
     RestaurantMenuEntry,
     RestaurantOrder,
     RestaurantOrderItem,
+    RestaurantRecipeIngredient,
     RestaurantTable,
     Sale,
     SaleItem,
     SaleReturn,
     SaleReturnLine,
 )
+from .recipes import recipe_unit_cost
 from .restaurant import occupied_orders, restaurant_departments
 
 # Money is handled to the cent everywhere. ROUND_HALF_UP is what a cashier's
@@ -96,6 +98,7 @@ class SaleItemSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             "tax_rate_name",
             "tax_rate_percent",
             "quantity_returned",
+            "prepared_meal",
         )
         read_only_fields = (
             "unit_price",
@@ -105,6 +108,7 @@ class SaleItemSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             "tax_rate_name",
             "tax_rate_percent",
             "quantity_returned",
+            "prepared_meal",
         )
 
     def get_line_total(self, obj) -> Decimal:
@@ -442,6 +446,18 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
                     {"business_unit": "Select an active department at the sale's branch."}
                 )
 
+        if (
+            business_unit is not None
+            and "restaurant_order" not in self.context
+            and RestaurantRecipeIngredient.objects.filter(
+                menu_entry__business_unit=business_unit,
+                menu_entry__product_id__in=[item["product"].pk for item in items_data],
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                {"items": "Send recipe dishes through restaurant orders before billing."}
+            )
+
         # The unique constraint remains the authority if two identical
         # requests race after the early replay lookup.
         payload = {
@@ -521,9 +537,11 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             product = Product.objects.select_for_update().get(pk=item_data["product"].pk)
             quantity = item_data["quantity"]
 
-            # Non-stocked products (services, fees, etc.) never participate in
-            # inventory validation or stock movements.
-            if product.track_inventory:
+            # Recipe meals consumed their ingredients when the kitchen ticket
+            # was sent. The trusted line snapshot, not the current catalogue
+            # flag or a client hint, prevents a second stock deduction.
+            tracks_stock = product.track_inventory and not line.get("prepared_meal", False)
+            if tracks_stock:
                 available = available_for_sale(product, branch)
                 if available < quantity:
                     raise serializers.ValidationError(
@@ -532,7 +550,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
 
             SaleItem.objects.create(sale=sale, **item_data, **line)
 
-            if product.track_inventory:
+            if tracks_stock:
                 # For M-Pesa this is a reservation: the stock is held while the
                 # customer completes the STK prompt and is released automatically
                 # if the provider reports failure. Cash sales are immediately
@@ -725,7 +743,7 @@ class SaleReturnSerializer(OrganizationScopedSerializerMixin, serializers.ModelS
                     "quantity": qty,
                     "unit_price": unit_price,
                     "line_amount": line_amount,
-                    "restock": line.get("restock", True),
+                    "restock": not item.prepared_meal and line.get("restock", True),
                 }
             )
 
@@ -795,7 +813,12 @@ class RestaurantCheckoutSaleSerializer(SaleSerializer):
             priced.append(
                 {
                     "unit_price": line.unit_price,
-                    "unit_cost": _money(item["product"].cost_price),
+                    "unit_cost": (
+                        recipe_unit_cost(line.recipe_snapshot)
+                        if line.recipe_snapshot
+                        else _money(item["product"].cost_price)
+                    ),
+                    "prepared_meal": bool(line.recipe_snapshot),
                     "quantity": line.quantity,
                     "subtotal": line.subtotal,
                     "tax_amount": line.tax_amount,

@@ -4,13 +4,14 @@ import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
 
 const TYPES = [
-  'OPENING_BALANCE', 'PURCHASE_RECEIPT', 'SALE', 'RETURN',
+  'OPENING_BALANCE', 'PURCHASE_RECEIPT', 'SALE', 'RESTAURANT_USE', 'RETURN',
   'TRANSFER_OUT', 'TRANSFER_IN', 'ADJUSTMENT', 'DAMAGE', 'STOCK_COUNT', 'OTHER',
 ];
 
 const TYPE_STYLES = {
   PURCHASE_RECEIPT: 'text-emerald-400',
   SALE: 'text-sky-400',
+  RESTAURANT_USE: 'text-orange-400',
   RETURN: 'text-violet-400',
   TRANSFER_OUT: 'text-amber-400',
   TRANSFER_IN: 'text-amber-300',

@@ -102,6 +102,7 @@ class InventoryMovement(BaseModel):
         OPENING_BALANCE = "OPENING_BALANCE", "Opening balance"
         PURCHASE_RECEIPT = "PURCHASE_RECEIPT", "Purchase receipt"
         SALE = "SALE", "Sale"
+        RESTAURANT_USE = "RESTAURANT_USE", "Restaurant preparation"
         RETURN = "RETURN", "Return"
         TRANSFER_OUT = "TRANSFER_OUT", "Transfer out"
         TRANSFER_IN = "TRANSFER_IN", "Transfer in"

@@ -238,6 +238,7 @@ function OrderQueue({ unit, user, revision, refresh }) {
           {order.status === 'SERVED' && <RestaurantBilling order={order} user={user} refresh={refresh}
             disabled={Boolean(busyId) || Boolean(feed.error) || feed.loading} />}
           {cancelling === order.id && <div className="space-y-2 rounded-lg bg-slate-100 p-3">
+            {order.status !== 'OPEN' && <p className="text-xs text-slate-600">Recipe ingredients committed to the kitchen will not be returned to stock automatically.</p>}
             <label className="block text-xs font-bold">Cancellation reason
               <input className="input mt-1 w-full" value={reason} maxLength={255} onChange={(event) => setReason(event.target.value)} />
             </label>
@@ -276,4 +277,3 @@ export default function RestaurantOrders({ user }) {
     </div>
   );
 }
-

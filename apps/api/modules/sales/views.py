@@ -28,6 +28,7 @@ from .receipts import (
     build_receipt_context,
     render_thermal_receipt,
 )
+from .recipes import consume_recipe_ingredients
 from .restaurant import restaurant_departments
 from .serializers import (
     KitchenOrderSerializer,
@@ -599,6 +600,8 @@ class RestaurantOrderViewSet(
                     {"detail": f"Cannot move an order from {order.status} to {target_status}."},
                     status=HTTP_BAD_REQUEST,
                 )
+            if target_status == RestaurantOrder.Status.SENT:
+                consume_recipe_ingredients(order, request=request)
             before = order.status
             order.status = target_status
             fields = ["status", "updated_at"]
