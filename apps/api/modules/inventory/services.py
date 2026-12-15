@@ -13,6 +13,7 @@ cannot both sell the last unit.
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -95,22 +96,31 @@ def apply_stock_movement(
         after = before + quantity
         if after < 0 and not allow_negative:
             raise ValidationError(
-                f"Insufficient stock for {product.name} at {branch.name}. "
-                f"Available: {before}."
+                f"Insufficient stock for {product.name} at {branch.name}. Available: {before}."
             )
+        # Preserve any legacy, unallocated catalogue balance, but do not
+        # repeatedly truncate fractional movements. The ledger is authoritative;
+        # only the integer portion of the aggregate delta reaches stock_level.
+        legacy_delta = int(quantity)
+        if quantity != quantity.to_integral_value():
+            total = BranchStock.objects.filter(product=product).aggregate(total=Sum("quantity"))[
+                "total"
+            ]
+            legacy_delta = int(total + quantity) - int(total)
         stock.quantity = after
         stock.save(update_fields=["quantity", "updated_at"])
     else:
         before = Decimal(product.stock_level)
         after = before + quantity
         if after < 0 and not allow_negative:
-            raise ValidationError(
-                f"Insufficient stock for {product.name}. Available: {before}."
-            )
+            raise ValidationError(f"Insufficient stock for {product.name}. Available: {before}.")
 
-    # Catalogue column stays in step for the POS and for reports that still
-    # read it. Truncation toward zero matches the integer column.
-    product.stock_level = int(Decimal(product.stock_level) + quantity)
+    # Catalogue column is a compatibility integer. Branch balances retain
+    # exact decimal quantities, including ingredients and weighed stock.
+    if branch is not None:
+        product.stock_level += legacy_delta
+    else:
+        product.stock_level = int(Decimal(product.stock_level) + quantity)
     product.save(update_fields=["stock_level", "updated_at"])
 
     movement = InventoryMovement.objects.create(

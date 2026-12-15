@@ -1,6 +1,7 @@
 """Department-scoped table and menu management."""
 
 import uuid
+from decimal import Decimal
 
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef
@@ -12,7 +13,13 @@ from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
 from modules.organizations.models import BusinessUnit
 
-from .models import RestaurantMenuEntry, RestaurantOrder, RestaurantTable
+from .models import (
+    RestaurantMenuEntry,
+    RestaurantOrder,
+    RestaurantRecipeIngredient,
+    RestaurantTable,
+)
+from .recipes import replace_recipe
 from .restaurant import occupied_orders, restaurant_departments
 
 
@@ -52,6 +59,18 @@ class RestaurantTableSerializer(DepartmentSerializer):
         return occupied_orders(table.orders.all()).exists()
 
 
+class RecipeIngredientSerializer(serializers.ModelSerializer):
+    ingredient = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
+    ingredient_name = serializers.CharField(source="ingredient.name", read_only=True)
+    unit_abbreviation = serializers.CharField(source="unit.abbreviation", read_only=True)
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal("0.001"))
+
+    class Meta:
+        model = RestaurantRecipeIngredient
+        fields = ("ingredient", "ingredient_name", "unit_abbreviation", "quantity")
+        validators = []
+
+
 class RestaurantMenuEntrySerializer(DepartmentSerializer):
     product = serializers.PrimaryKeyRelatedField(queryset=Product.all_objects.all())
     product_name = serializers.CharField(source="product.name", read_only=True)
@@ -60,6 +79,10 @@ class RestaurantMenuEntrySerializer(DepartmentSerializer):
         source="product.price", max_digits=14, decimal_places=2, read_only=True
     )
     product_available = serializers.SerializerMethodField()
+    product_tracks_stock = serializers.BooleanField(
+        source="product.track_inventory", read_only=True
+    )
+    ingredients = RecipeIngredientSerializer(many=True, required=False, max_length=50)
 
     class Meta:
         model = RestaurantMenuEntry
@@ -73,6 +96,8 @@ class RestaurantMenuEntrySerializer(DepartmentSerializer):
             "section",
             "is_active",
             "product_available",
+            "product_tracks_stock",
+            "ingredients",
         )
         validators = []
 
@@ -91,6 +116,20 @@ class RestaurantMenuEntrySerializer(DepartmentSerializer):
         if active and (not product.is_active or product.deleted_at is not None):
             raise serializers.ValidationError({"product": "Choose an active, unarchived product."})
         return attrs
+
+    def create(self, validated_data):
+        ingredients = validated_data.pop("ingredients", None)
+        entry = super().create(validated_data)
+        if ingredients is not None:
+            replace_recipe(entry, ingredients, request=self.context["request"])
+        return entry
+
+    def update(self, instance, validated_data):
+        ingredients = validated_data.pop("ingredients", None)
+        entry = super().update(instance, validated_data)
+        if ingredients is not None:
+            replace_recipe(entry, ingredients, request=self.context["request"])
+        return entry
 
 
 class DepartmentSetupViewSet(
@@ -195,5 +234,7 @@ class RestaurantTableViewSet(DepartmentSetupViewSet):
 
 
 class RestaurantMenuEntryViewSet(DepartmentSetupViewSet):
-    queryset = RestaurantMenuEntry.objects.select_related("business_unit", "product")
+    queryset = RestaurantMenuEntry.objects.select_related(
+        "business_unit", "product"
+    ).prefetch_related("ingredients__ingredient", "ingredients__unit")
     serializer_class = RestaurantMenuEntrySerializer

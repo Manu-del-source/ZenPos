@@ -403,7 +403,7 @@ export default function Orders({ user: userProp }) {
                           original: item.quantity,
                           already: item.quantity_returned || 0,
                           quantity: 0,
-                          restock: true,
+                          prepared_meal: Boolean(item.prepared_meal),
                           unit_price: item.unit_price,
                         })),
                       })}
@@ -455,7 +455,9 @@ export default function Orders({ user: userProp }) {
                 <tbody>
                   {returning.lines.map((line, i) => (
                     <tr key={line.sale_item} className="border-t border-slate-800">
-                      <td className="py-2 text-white">{line.product_name}</td>
+                      <td className="py-2 text-white">{line.product_name}
+                        {line.prepared_meal && <p className="text-xs text-slate-400">Refund only · no restock</p>}
+                      </td>
                       <td className="py-2 text-right text-slate-400">{line.original}</td>
                       <td className="py-2 text-right text-slate-400">{line.already}</td>
                       <td className="py-2 text-right text-slate-300">{line.original - line.already}</td>
@@ -502,7 +504,7 @@ export default function Orders({ user: userProp }) {
                     const lines = returning.lines.filter((l) => Number(l.quantity) > 0).map((l) => ({
                       sale_item: l.sale_item,
                       quantity: l.quantity,
-                      restock: returning.reason !== 'DAMAGED',
+                      restock: !l.prepared_meal && returning.reason !== 'DAMAGED',
                     }));
                     if (!lines.length) return toast.error('Enter a quantity to return.');
                     setReturnBusy(true);

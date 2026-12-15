@@ -170,6 +170,8 @@ class SaleItem(models.Model):
         null=True,
         blank=True,
     )
+    # A cooked dish already consumed its ingredients before billing.
+    prepared_meal = models.BooleanField(default=False)
     quantity_returned = models.IntegerField(
         default=0,
         help_text="Cumulative quantity posted through completed returns.",
@@ -376,12 +378,40 @@ class RestaurantMenuEntry(BaseModel):
         return f"{self.business_unit_id}: {self.product_id}"
 
 
+class RestaurantRecipeIngredient(BaseModel):
+    """Quantity of an inventory product needed for one serving of a menu item."""
+
+    menu_entry = models.ForeignKey(
+        RestaurantMenuEntry, related_name="ingredients", on_delete=models.CASCADE
+    )
+    ingredient = models.ForeignKey(
+        "catalog.Product", related_name="restaurant_recipe_uses", on_delete=models.PROTECT
+    )
+    # Persist the stock unit used to define the recipe; changing the product's
+    # unit requires reconfiguring the recipe rather than silently converting it.
+    unit = models.ForeignKey("catalog.Unit", on_delete=models.PROTECT)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+
+    class Meta:
+        ordering = ["ingredient__name", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["menu_entry", "ingredient"], name="uniq_rest_recipe_ingredient"
+            ),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name="chk_recipe_qty"),
+        ]
+
+    def __str__(self):
+        return f"{self.menu_entry_id}: {self.ingredient_id} x {self.quantity}"
+
+
 class RestaurantOrder(BaseModel):
     """A waiter-entered restaurant order before payment is taken.
 
     Orders use the shared product catalogue but are operationally attributed to
-    a restaurant business unit. Stock is not consumed here: inventory moves
-    when checkout creates a sale (M-Pesa reserves stock until settlement).
+    a restaurant business unit. Recipe ingredients are committed when sent to
+    the kitchen; ordinary stocked products still move when checkout creates
+    a sale (M-Pesa reserves those products until settlement).
     """
 
     class OrderType(models.TextChoices):
@@ -487,6 +517,9 @@ class RestaurantOrderItem(models.Model):
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)
     quantity = models.PositiveIntegerField()
     notes = models.CharField(max_length=255, blank=True, default="")
+    # Server-only snapshot at kitchen dispatch. Existing and non-recipe
+    # orders have an empty list. Each quantity is per serving, in stock units.
+    recipe_snapshot = models.JSONField(default=list, blank=True)
     unit_price = models.DecimalField(max_digits=14, decimal_places=2)
     subtotal = models.DecimalField(max_digits=14, decimal_places=2)
     tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
