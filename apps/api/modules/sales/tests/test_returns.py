@@ -86,6 +86,39 @@ class TestReturns:
         product.refresh_from_db()
         assert product.stock_level == stock_after_sale + 1
 
+    @pytest.mark.parametrize(
+        ("payment_method", "refund_method"),
+        [("MPESA", "CASH"), ("CASH", "MPESA")],
+    )
+    def test_unpaid_sale_or_unverified_mpesa_refund_does_not_complete(
+        self, authenticated_client, supervisor_client, product, payment_method, refund_method,
+    ):
+        created = authenticated_client.post(
+            SALES_URL,
+            {"payment_method": payment_method, "items": [{"product": product.id, "quantity": 1}]},
+            format="json",
+        )
+        assert created.status_code == 201, created.data
+        sale = created.data
+        product.refresh_from_db()
+        stock = product.stock_level
+        requested = authenticated_client.post(
+            f"{SALES_URL}{sale['id']}/returns/",
+            {
+                "reason": "OTHER", "refund_method": refund_method,
+                "lines": [{"sale_item": sale["items"][0]["id"], "quantity": 1}],
+            },
+            format="json",
+        )
+        assert requested.status_code == 200, requested.data
+        completed = supervisor_client.post(f"{RETURNS_URL}{requested.data['id']}/complete/")
+        assert completed.status_code == 400, completed.data
+        assert not Payment.objects.filter(
+            sale_id=sale["id"], status=Payment.Status.REFUNDED
+        ).exists()
+        product.refresh_from_db()
+        assert product.stock_level == stock
+
     def test_second_return_cannot_exceed_remaining(
         self, authenticated_client, supervisor_client, product
     ):

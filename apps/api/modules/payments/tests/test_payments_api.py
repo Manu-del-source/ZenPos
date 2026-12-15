@@ -72,8 +72,11 @@ def stub_provider():
             checkout_request_id="ws_CO_OK",
             merchant_request_id="mr-1",
             provider_amount=Decimal("100"),
-            request_payload={"Amount": 100},
-            response_payload={"CheckoutRequestID": "ws_CO_OK"},
+            request_payload={
+                "Amount": 100, "PhoneNumber": "254722000000", "PartyA": "254722000000",
+                "CallBackURL": "https://example.test/callbacks/secret/",
+            },
+            response_payload={"CheckoutRequestID": "ws_CO_OK", "MSISDN": "254722000000"},
         )
         getter.return_value = provider
         yield provider
@@ -102,6 +105,9 @@ class TestPaymentInitiation:
         attempt = PaymentAttempt.objects.get()
         assert attempt.checkout_request_id == "ws_CO_OK"
         assert attempt.status == Payment.Status.PENDING
+        assert "254722000000" not in str(attempt.request_payload)
+        assert "254722000000" not in str(attempt.response_payload)
+        assert "https://" not in str(attempt.request_payload)
 
     def test_a_second_push_while_pending_is_rejected(
         self, authenticated_client, product, cashier, stub_provider
@@ -271,6 +277,7 @@ class TestMpesaCallback:
                 "Item": [
                     {"Key": "Amount", "Value": 100.0},
                     {"Key": "MpesaReceiptNumber", "Value": receipt},
+                    {"Name": "PhoneNumber", "Value": 254722000000},
                 ]
             }
         return body
@@ -315,6 +322,9 @@ class TestMpesaCallback:
         assert payment.status == Payment.Status.COMPLETED
         assert payment.provider_reference == "QK71HLN2X9"
         assert WebhookEvent.objects.count() == 1
+        event = WebhookEvent.objects.get()
+        assert "254722000000" not in str(event.payload)
+        assert event.payload["provider_reference"] == "QK71HLN2X9"
 
     def test_a_redelivered_callback_is_a_no_op_that_answers_200(
         self, product, cashier, stub_provider

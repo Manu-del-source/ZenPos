@@ -1,6 +1,7 @@
 import pytest
 
 from modules.organizations.models import BusinessUnit
+from modules.payments.models import Payment
 from modules.sales.models import Sale
 
 ANALYTICS_URL = "/api/v2/analytics/"
@@ -54,12 +55,16 @@ class TestAnalyticsScoping:
     def test_the_sales_trend_excludes_another_organizations_sales(
         self, manager_client, rival_user
     ):
-        Sale.objects.create(
+        sale = Sale.objects.create(
             sale_number="RIVAL-1",
             cashier=rival_user,
             total_amount="999.00",
             tax_amount="0.00",
             payment_method=Sale.PaymentMethod.CASH,
+        )
+        Payment.objects.create(
+            sale=sale, method=Payment.Method.CASH, amount=sale.total_amount,
+            status=Payment.Status.COMPLETED,
         )
 
         response = manager_client.get(f"{ANALYTICS_URL}daily_sales_trend/")
@@ -70,12 +75,16 @@ class TestAnalyticsScoping:
     def test_the_sales_trend_includes_the_caller_organizations_sales(
         self, manager_client, manager
     ):
-        Sale.objects.create(
+        sale = Sale.objects.create(
             sale_number="MINE-1",
             cashier=manager,
             total_amount="250.00",
             tax_amount="0.00",
             payment_method=Sale.PaymentMethod.CASH,
+        )
+        Payment.objects.create(
+            sale=sale, method=Payment.Method.CASH, amount=sale.total_amount,
+            status=Payment.Status.COMPLETED,
         )
 
         response = manager_client.get(f"{ANALYTICS_URL}daily_sales_trend/")
@@ -96,7 +105,7 @@ class TestAnalyticsScoping:
             code="restaurant",
             unit_type=BusinessUnit.UnitType.RESTAURANT,
         )
-        Sale.objects.create(
+        sale = Sale.objects.create(
             sale_number="RETAIL-UNIT-1",
             cashier=manager,
             organization=organization,
@@ -106,7 +115,11 @@ class TestAnalyticsScoping:
             tax_amount="0.00",
             payment_method=Sale.PaymentMethod.CASH,
         )
-        Sale.objects.create(
+        Payment.objects.create(
+            sale=sale, method=Payment.Method.CASH, amount=sale.total_amount,
+            status=Payment.Status.COMPLETED,
+        )
+        sale = Sale.objects.create(
             sale_number="RESTAURANT-UNIT-1",
             cashier=manager,
             organization=organization,
@@ -115,6 +128,10 @@ class TestAnalyticsScoping:
             total_amount="250.00",
             tax_amount="0.00",
             payment_method=Sale.PaymentMethod.CASH,
+        )
+        Payment.objects.create(
+            sale=sale, method=Payment.Method.CASH, amount=sale.total_amount,
+            status=Payment.Status.COMPLETED,
         )
 
         response = manager_client.get(

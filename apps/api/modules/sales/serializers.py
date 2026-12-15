@@ -12,6 +12,7 @@ from modules.core.serializers import OrganizationScopedSerializerMixin
 from modules.inventory.models import InventoryMovement, StockAdjustment
 from modules.inventory.services import apply_stock_movement, available_for_sale
 from modules.organizations.models import BusinessUnit, Organization
+from modules.payments.models import Payment
 from modules.payments.serializers import PaymentSerializer
 from modules.payments.services import complete_cash_payment
 
@@ -115,6 +116,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
     )
     items = SaleItemSerializer(many=True)
     payments = PaymentSerializer(many=True, read_only=True)
+    payment_status = serializers.SerializerMethodField()
     cashier_name = serializers.ReadOnlyField(source="cashier.username")
     customer_name = serializers.ReadOnlyField(source="customer.name")
     branch_name = serializers.ReadOnlyField(source="branch.name")
@@ -161,6 +163,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             "tax_amount",
             "discount_amount",
             "payment_method",
+            "payment_status",
             "status",
             "voided_at",
             "voided_by",
@@ -183,6 +186,23 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             "voided_by",
             "void_reason",
         )
+
+    def get_payment_status(self, sale):
+        """Display financial settlement separately from the sale lifecycle."""
+        if sale.status == Sale.Status.VOIDED:
+            return "VOIDED"
+        payments = list(sale.payments.all())
+        completed = [payment for payment in payments if payment.status == Payment.Status.COMPLETED]
+        paid = sum((payment.amount for payment in completed), Decimal("0.00"))
+        if completed and paid >= sale.total_amount:
+            return "PAID"
+        if any(payment.status == Payment.Status.PENDING for payment in payments):
+            return "PENDING"
+        if paid > 0:
+            return "PARTIAL"
+        if any(payment.status == Payment.Status.FAILED for payment in payments):
+            return "FAILED"
+        return "UNPAID"
 
     def validate_payment_method(self, value):
         if value not in {
@@ -934,3 +954,4 @@ class KitchenOrderSerializer(serializers.ModelSerializer):
             "table_reference", "status", "created_at", "sent_at", "ready_at", "items",
         )
         read_only_fields = fields
+

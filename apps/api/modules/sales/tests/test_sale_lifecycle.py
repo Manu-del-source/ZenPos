@@ -312,6 +312,31 @@ class TestVoidingASale:
         product.refresh_from_db()
         assert product.stock_level == 50
 
+    def test_void_does_not_fake_a_settled_mpesa_refund(
+        self, authenticated_client, supervisor_client, product
+    ):
+        created = authenticated_client.post(
+            SALES_URL, sale_payload(product, payment_method="MPESA"), format="json"
+        )
+        assert created.status_code == 201, created.data
+        sale = Sale.objects.get(pk=created.data["id"])
+        payment = Payment.objects.create(
+            sale=sale, amount=sale.total_amount, method=Payment.Method.MPESA,
+            status=Payment.Status.COMPLETED, provider_reference="TESTRECEIPT",
+        )
+        product.refresh_from_db()
+        stock = product.stock_level
+        response = supervisor_client.post(
+            f"{SALES_URL}{sale.pk}/void/", {"reason": "Customer return"}, format="json"
+        )
+        assert response.status_code == 400, response.data
+        sale.refresh_from_db()
+        payment.refresh_from_db()
+        product.refresh_from_db()
+        assert sale.status == Sale.Status.COMPLETED
+        assert payment.status == Payment.Status.COMPLETED
+        assert product.stock_level == stock
+
     def test_a_voided_sale_is_not_revenue(
         self, authenticated_client, supervisor_client, admin_client, product
     ):

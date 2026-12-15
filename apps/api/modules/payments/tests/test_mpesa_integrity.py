@@ -141,8 +141,9 @@ class TestDarajaPhone:
         assert payload["PartyA"] == "254722000000"
         assert payload["PhoneNumber"] == "254722000000"
         assert payload["Amount"] == 100
-        # What the attempt row records is exactly what was sent.
-        assert initiation.request_payload["PartyA"] == "254722000000"
+        # The real request goes to Daraja, but the attempt cannot store the number.
+        assert initiation.request_payload["PartyA"] == "***redacted***"
+        assert initiation.request_payload["PhoneNumber"] == "***redacted***"
 
 
 class TestAttemptOutcomeSync:

@@ -28,6 +28,7 @@ from .base import (
     ProviderCallback,
     StkInitiation,
 )
+from .privacy import safe_provider_payload
 
 SANDBOX_BASE_URL = "https://sandbox.safaricom.co.ke"
 PRODUCTION_BASE_URL = "https://api.safaricom.co.ke"
@@ -36,24 +37,14 @@ PRODUCTION_BASE_URL = "https://api.safaricom.co.ke"
 #: attempt row so reconciliation can explain the one-shilling difference.
 SHILLING = Decimal("1")
 
-# Values Safaricom sends back that are derived from our own credentials; they
-# are redacted from stored payloads rather than duplicated into the database.
-REDACTED_KEYS = frozenset({"Password", "access_token"})
-REDACTED = "***redacted***"
-
-
-def _redact(payload: dict) -> dict:
-    return {key: (REDACTED if key in REDACTED_KEYS else value) for key, value in payload.items()}
-
-
 def daraja_phone(phone: str) -> str:
     """A subscriber number in the 254 form the Daraja sample sends.
 
     The till validates ``0(1|7)xxxxxxxx`` at the API boundary, but the
     STK Push reference (and Safaricom's own sample payload) address the
     customer as ``2547...``. Normalising here, at the provider boundary,
-    keeps every layer between the till and Safaricom free of number
-    rewrites — the attempt payload records exactly what was sent.
+    keeps the phone number transient. Persisted attempts contain only safe
+    diagnostic fields.
     """
     digits = phone.strip()
     if digits.startswith("0"):
@@ -130,13 +121,12 @@ class MpesaProvider(PaymentProvider):
                 timeout=self.timeout_seconds,
             )
         except requests.RequestException as exc:
-            raise PaymentGatewayError(f"M-Pesa token request failed: {exc}") from exc
+            raise PaymentGatewayError("M-Pesa token request failed.") from exc
         if response.status_code != 200:
             raise PaymentGatewayError(
                 f"M-Pesa token request returned {response.status_code}.",
                 response_payload={
                     "status_code": response.status_code,
-                    "body": response.text[:2000],
                 },
             )
         try:
@@ -158,9 +148,9 @@ class MpesaProvider(PaymentProvider):
             )
         except requests.RequestException as exc:
             raise PaymentGatewayError(
-                f"M-Pesa request to {path} failed: {exc}",
+                f"M-Pesa request to {path} failed.",
                 uncertain=True,
-                request_payload=_redact(payload),
+                request_payload=safe_provider_payload(payload),
             ) from exc
         try:
             body = response.json()
@@ -168,18 +158,17 @@ class MpesaProvider(PaymentProvider):
             raise PaymentGatewayError(
                 f"M-Pesa returned non-JSON from {path} (HTTP {response.status_code}).",
                 uncertain=True,
-                request_payload=_redact(payload),
+                request_payload=safe_provider_payload(payload),
                 response_payload={
                     "status_code": response.status_code,
-                    "body": response.text[:2000],
                 },
             ) from None
         if response.status_code != 200:
             raise PaymentGatewayError(
                 f"M-Pesa request to {path} returned {response.status_code}.",
                 uncertain=response.status_code >= 500,
-                request_payload=_redact(payload),
-                response_payload=body,
+                request_payload=safe_provider_payload(payload),
+                response_payload=safe_provider_payload(body),
             )
         if not isinstance(body, dict):
             raise PaymentGatewayError("Invalid M-Pesa response shape.", uncertain=True)
@@ -224,20 +213,19 @@ class MpesaProvider(PaymentProvider):
         if not checkout_request_id:
             # Safaricom also reports failures as HTTP 200 with an errorCode;
             # treat anything without a request id as a refusal.
-            refusal = body.get("errorMessage", "no CheckoutRequestID returned.")
             raise PaymentGatewayError(
-                f"M-Pesa STK push was refused: {refusal}",
+                "M-Pesa STK push was refused or the provider did not return a request ID.",
                 uncertain=not bool(body.get("errorCode")),
-                request_payload=_redact(payload),
-                response_payload=body,
+                request_payload=safe_provider_payload(payload),
+                response_payload=safe_provider_payload(body),
             )
 
         return StkInitiation(
             checkout_request_id=checkout_request_id,
             merchant_request_id=body.get("MerchantRequestID", ""),
             provider_amount=provider_amount,
-            request_payload=_redact(payload),
-            response_payload=body,
+            request_payload=safe_provider_payload(payload),
+            response_payload=safe_provider_payload(body),
         )
 
     def query(self, checkout_request_id: str) -> dict:
