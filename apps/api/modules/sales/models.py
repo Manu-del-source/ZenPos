@@ -553,6 +553,13 @@ class RestaurantOrderItem(models.Model):
     tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     tax_rate_name = models.CharField(max_length=64, blank=True, default="")
     tax_rate_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    # Per-line kitchen/service timestamps. The order keeps its own round-level
+    # timestamps; these record when this exact line was prepared, served or
+    # cancelled so partial acknowledgement is auditable and measurable.
+    ready_at = models.DateTimeField(null=True, blank=True)
+    served_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         ordering = ["id"]

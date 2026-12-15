@@ -29,3 +29,27 @@ describe('restaurant workspace access', () => {
     expect(orderActions('SERVED', profile(['restaurant.orders.cancel']))).toEqual([]);
   });
 });
+
+describe('restaurant line actions', () => {
+  it('exposes per-line ready, serve and cancel only to permitted roles', async () => {
+    const { lineActions } = await import('./restaurantAccess');
+    const order = { status: 'SENT', billing: { status: 'UNBILLED' } };
+    const sent = { preparation_status: 'SENT' };
+    const ready = { preparation_status: 'READY' };
+    const served = { preparation_status: 'SERVED' };
+    const cancelled = { preparation_status: 'CANCELLED' };
+    const cook = profile(['restaurant.kitchen.view', 'restaurant.kitchen.ready']);
+    const waiter = profile(['restaurant.orders.view', 'restaurant.orders.serve', 'restaurant.orders.cancel']);
+    const cashier = profile(['sales.create']);
+
+    expect(lineActions(order, sent, cook).map((a) => a.key)).toEqual(['ready']);
+    expect(lineActions(order, ready, cook)).toEqual([]);
+    expect(lineActions(order, ready, waiter).map((a) => a.key)).toEqual(['serve', 'cancel']);
+    expect(lineActions(order, sent, waiter).map((a) => a.key)).toEqual(['cancel']);
+    expect(lineActions(order, served, waiter)).toEqual([]);
+    expect(lineActions(order, cancelled, waiter)).toEqual([]);
+    expect(lineActions(order, sent, cashier)).toEqual([]);
+    const billed = { status: 'SENT', billing: { status: 'PAID' } };
+    expect(lineActions(billed, sent, waiter)).toEqual([]);
+  });
+});

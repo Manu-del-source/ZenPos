@@ -30,7 +30,7 @@ from .models import (
     SaleReturnLine,
 )
 from .recipes import consume_recipe_ingredients, recipe_unit_cost
-from .restaurant import occupied_orders, restaurant_departments
+from .restaurant import active_order_items, occupied_orders, restaurant_departments
 
 # Money is handled to the cent everywhere. ROUND_HALF_UP is what a cashier's
 # till and every Kenyan tax invoice expect; Python's default (banker's
@@ -781,6 +781,10 @@ class RestaurantOrderItemSerializer(serializers.ModelSerializer):
             "tax_rate_name",
             "tax_rate_percent",
             "line_total",
+            "ready_at",
+            "served_at",
+            "cancelled_at",
+            "cancel_reason",
         )
         read_only_fields = (
             "id",
@@ -793,6 +797,10 @@ class RestaurantOrderItemSerializer(serializers.ModelSerializer):
             "tax_rate_name",
             "tax_rate_percent",
             "line_total",
+            "ready_at",
+            "served_at",
+            "cancelled_at",
+            "cancel_reason",
         )
 
     def get_line_total(self, obj):
@@ -808,7 +816,7 @@ class RestaurantCheckoutSaleSerializer(SaleSerializer):
 
     def _price_lines(self, items_data):
         order = self.context["restaurant_order"]
-        lines = list(order.items.select_related("product").order_by("id"))
+        lines = list(active_order_items(order).select_related("product").order_by("id"))
         if len(lines) != len(items_data):
             raise serializers.ValidationError("The order lines do not match the bill.")
         priced = []
@@ -1315,7 +1323,16 @@ class KitchenOrderItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RestaurantOrderItem
-        fields = ("id", "product_name", "quantity", "notes", "addition", "preparation_status")
+        fields = (
+            "id",
+            "product_name",
+            "quantity",
+            "notes",
+            "addition",
+            "preparation_status",
+            "ready_at",
+            "served_at",
+        )
         read_only_fields = fields
 
 

@@ -30,3 +30,19 @@ export const orderActions = (status, user) => {
   }
   return actions;
 };
+
+export const lineActions = (order, item, user) => {
+  if (order.status === 'CANCELLED' || item.preparation_status === 'CANCELLED') return [];
+  const actions = [];
+  if (item.preparation_status === 'SENT' && hasPermission(user, 'restaurant.kitchen.ready')) {
+    actions.push({ key: 'ready', label: 'Ready' });
+  }
+  if (item.preparation_status === 'READY' && hasPermission(user, 'restaurant.orders.serve')) {
+    actions.push({ key: 'serve', label: 'Serve' });
+  }
+  if (['OPEN', 'SENT', 'READY'].includes(item.preparation_status) &&
+      order.billing?.status === 'UNBILLED' && hasPermission(user, 'restaurant.orders.cancel')) {
+    actions.push({ key: 'cancel', label: 'Cancel item' });
+  }
+  return actions;
+};

@@ -20,7 +20,7 @@ from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
 from modules.organizations.models import BusinessUnit, Organization
 
-from .models import RestaurantOrder, Sale, SaleItem, SaleReturn
+from .models import RestaurantOrder, RestaurantTable, Sale, SaleItem, SaleReturn
 from .receipts import (
     COLUMNS_58MM,
     COLUMNS_80MM,
@@ -29,7 +29,13 @@ from .receipts import (
     render_thermal_receipt,
 )
 from .recipes import consume_recipe_ingredients
-from .restaurant import restaurant_departments
+from .restaurant import (
+    active_order_items,
+    derived_order_status,
+    order_item_totals,
+    restaurant_departments,
+    table_is_occupied,
+)
 from .serializers import (
     KitchenOrderSerializer,
     RestaurantCheckoutSaleSerializer,
@@ -464,10 +470,14 @@ class RestaurantOrderViewSet(
         "menu": ("restaurant.orders.create",),
         "kitchen": ("restaurant.kitchen.view",),
         "ready": ("restaurant.kitchen.view", "restaurant.kitchen.ready"),
+        "ready_item": ("restaurant.kitchen.view", "restaurant.kitchen.ready"),
+        "serve_item": ("restaurant.orders.view", "restaurant.orders.serve"),
+        "cancel_item": ("restaurant.orders.view", "restaurant.orders.cancel"),
+        "transfer": ("restaurant.orders.view", "restaurant.orders.create"),
     }
 
     def get_serializer_class(self):
-        if self.action in {"kitchen", "ready"}:
+        if self.action in {"kitchen", "ready", "ready_item"}:
             return KitchenOrderSerializer
         if self.action == "menu":
             return RestaurantMenuItemSerializer
@@ -617,12 +627,20 @@ class RestaurantOrderViewSet(
                 )
             # A second round never re-prepares or re-serves older lines.
             statuses = RestaurantOrder.Status
+            now = timezone.now()
             if target_status == statuses.CANCELLED:
                 if order.items.filter(preparation_status=statuses.SERVED).exists():
                     raise ValidationError(
                         {"detail": "Previously served items cannot be cancelled with this order."}
                     )
-                order.items.update(preparation_status=statuses.CANCELLED)
+                reason = str(request.data.get("reason", "") or "").strip()
+                order.items.filter(
+                    preparation_status__in=(statuses.OPEN, statuses.SENT, statuses.READY)
+                ).update(
+                    preparation_status=statuses.CANCELLED,
+                    cancelled_at=now,
+                    cancel_reason=reason[:255],
+                )
             else:
                 previous_line_state = {
                     statuses.SENT: statuses.OPEN,
@@ -634,17 +652,24 @@ class RestaurantOrderViewSet(
                     raise ValidationError({"detail": "No items are awaiting this action."})
                 if target_status == statuses.SENT:
                     consume_recipe_ingredients(order, request=request, lines=pending)
-                pending.update(preparation_status=target_status)
+                line_timestamp = {
+                    statuses.READY: "ready_at",
+                    statuses.SERVED: "served_at",
+                }.get(target_status)
+                updates = {"preparation_status": target_status}
+                if line_timestamp:
+                    updates[line_timestamp] = now
+                pending.update(**updates)
             before = order.status
             order.status = target_status
             fields = ["status", "updated_at"]
             if timestamp_field:
-                setattr(order, timestamp_field, timezone.now())
+                setattr(order, timestamp_field, now)
                 fields.append(timestamp_field)
             if target_status == RestaurantOrder.Status.CANCELLED:
                 reason = str(request.data.get("reason", "") or "").strip()
                 order.cancel_reason = reason[:255]
-                order.cancelled_at = timezone.now()
+                order.cancelled_at = now
                 fields.extend(["cancel_reason", "cancelled_at"])
             order.save(update_fields=fields)
             record_audit(
@@ -656,6 +681,276 @@ class RestaurantOrderViewSet(
                 branch=order.branch,
                 before={"status": before},
                 after={"status": order.status, "order_number": order.order_number},
+            )
+        return Response(self.get_serializer(order).data)
+
+    def _lock_visible_order(self):
+        visible = self.get_object()
+        return RestaurantOrder.objects.select_for_update().get(pk=visible.pk)
+
+    def _lock_line(self, order, item_id):
+        from modules.sales.models import RestaurantOrderItem
+
+        try:
+            return order.items.select_for_update().get(pk=int(item_id))
+        except (RestaurantOrderItem.DoesNotExist, TypeError, ValueError):
+            raise Http404("Order item not found.") from None
+
+    def _sync_order_state(self, order, now):
+        """Re-derive the order's status and totals from its active lines."""
+        derived = derived_order_status(order)
+        if derived != order.status:
+            order.status = derived
+            if derived == RestaurantOrder.Status.READY and order.ready_at is None:
+                order.ready_at = now
+            if derived == RestaurantOrder.Status.SERVED and order.served_at is None:
+                order.served_at = now
+        return derived
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"items/(?P<item_id>[^/.]+)/ready",
+        url_name="item-ready",
+    )
+    def ready_item(self, request, pk=None, item_id=None):
+        """Mark one kitchen line ready; the order turns READY when all are."""
+        statuses = RestaurantOrder.Status
+        with transaction.atomic():
+            order = self._lock_visible_order()
+            require_order_revision(order, request.data)
+            if order.sale_id is not None or order.status == statuses.CANCELLED:
+                raise ValidationError({"detail": "This order is billed or cancelled."})
+            item = self._lock_line(order, item_id)
+            if item.preparation_status != statuses.SENT:
+                raise ValidationError(
+                    {"detail": f"Cannot mark a {item.preparation_status} item ready."}
+                )
+            now = timezone.now()
+            item.preparation_status = statuses.READY
+            item.ready_at = now
+            item.save(update_fields=["preparation_status", "ready_at"])
+            before = order.status
+            derived = self._sync_order_state(order, now)
+            order.save(update_fields=["status", "ready_at", "served_at", "updated_at"])
+            record_audit(
+                action="restaurant_order.item_ready",
+                entity_type="restaurant_order",
+                entity_id=order.pk,
+                actor=request.user,
+                request=request,
+                branch=order.branch,
+                before={"status": before},
+                after={
+                    "status": derived,
+                    "order_number": order.order_number,
+                    "item": str(item.pk),
+                    "product": str(item.product_id),
+                    "quantity": item.quantity,
+                },
+            )
+        return Response(KitchenOrderSerializer(order, context={"request": request}).data)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"items/(?P<item_id>[^/.]+)/serve",
+        url_name="item-serve",
+    )
+    def serve_item(self, request, pk=None, item_id=None):
+        """Acknowledge one ready line as delivered to the guest."""
+        statuses = RestaurantOrder.Status
+        with transaction.atomic():
+            order = self._lock_visible_order()
+            require_order_revision(order, request.data)
+            if order.sale_id is not None or order.status == statuses.CANCELLED:
+                raise ValidationError({"detail": "This order is billed or cancelled."})
+            item = self._lock_line(order, item_id)
+            if item.preparation_status != statuses.READY:
+                raise ValidationError(
+                    {"detail": f"Cannot serve a {item.preparation_status} item."}
+                )
+            now = timezone.now()
+            item.preparation_status = statuses.SERVED
+            item.served_at = now
+            item.save(update_fields=["preparation_status", "served_at"])
+            before = order.status
+            derived = self._sync_order_state(order, now)
+            order.save(update_fields=["status", "ready_at", "served_at", "updated_at"])
+            record_audit(
+                action="restaurant_order.item_served",
+                entity_type="restaurant_order",
+                entity_id=order.pk,
+                actor=request.user,
+                request=request,
+                branch=order.branch,
+                before={"status": before},
+                after={
+                    "status": derived,
+                    "order_number": order.order_number,
+                    "item": str(item.pk),
+                    "product": str(item.product_id),
+                    "quantity": item.quantity,
+                },
+            )
+        return Response(self.get_serializer(order).data)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"items/(?P<item_id>[^/.]+)/cancel",
+        url_name="item-cancel",
+    )
+    def cancel_item(self, request, pk=None, item_id=None):
+        """Cancel one line with a mandatory reason, recomputing the bill."""
+        statuses = RestaurantOrder.Status
+        reason = str(request.data.get("reason", "") or "").strip()
+        if not reason:
+            raise ValidationError({"reason": "A cancellation reason is required."})
+        with transaction.atomic():
+            order = self._lock_visible_order()
+            require_order_revision(order, request.data)
+            if order.sale_id is not None:
+                raise ValidationError(
+                    {"detail": "A billed order cannot be changed. Use a return or void instead."}
+                )
+            if order.status == statuses.CANCELLED:
+                raise ValidationError({"detail": "This order is already cancelled."})
+            item = self._lock_line(order, item_id)
+            if item.preparation_status == statuses.CANCELLED:
+                raise ValidationError({"detail": "This item is already cancelled."})
+            if item.preparation_status == statuses.SERVED:
+                raise ValidationError({"detail": "A served item cannot be cancelled."})
+            was_dispatched = item.preparation_status != statuses.OPEN
+            before = {
+                "status": order.status,
+                "total": str(order.total_amount),
+                "revision": order.revision,
+            }
+            now = timezone.now()
+            item.preparation_status = statuses.CANCELLED
+            item.cancelled_at = now
+            item.cancel_reason = reason[:255]
+            item.save(update_fields=["preparation_status", "cancelled_at", "cancel_reason"])
+
+            subtotal, tax, total = order_item_totals(order)
+            order.subtotal_amount = subtotal
+            order.tax_amount = tax
+            order.total_amount = total
+            order.revision += 1
+            derived = self._sync_order_state(order, now)
+            if derived == statuses.CANCELLED:
+                order.cancel_reason = reason[:255]
+                order.cancelled_at = now
+            order.save(
+                update_fields=[
+                    "status",
+                    "revision",
+                    "subtotal_amount",
+                    "tax_amount",
+                    "total_amount",
+                    "cancel_reason",
+                    "cancelled_at",
+                    "ready_at",
+                    "served_at",
+                    "updated_at",
+                ]
+            )
+            record_audit(
+                action="restaurant_order.item_cancelled",
+                entity_type="restaurant_order",
+                entity_id=order.pk,
+                actor=request.user,
+                request=request,
+                branch=order.branch,
+                before=before,
+                after={
+                    "status": order.status,
+                    "order_number": order.order_number,
+                    "revision": order.revision,
+                    "total": str(order.total_amount),
+                    "item": str(item.pk),
+                    "product": str(item.product_id),
+                    "quantity": item.quantity,
+                    "reason": item.cancel_reason,
+                    "was_dispatched": was_dispatched,
+                    "stock_note": (
+                        "Ingredients were already consumed at kitchen dispatch; "
+                        "stock is not restored automatically."
+                        if was_dispatched
+                        else "Line was not dispatched; nothing was consumed."
+                    ),
+                },
+            )
+        return Response(self.get_serializer(order).data)
+
+    @action(detail=True, methods=["post"])
+    def transfer(self, request, pk=None):
+        """Move a dine-in tab to another free table in the same department."""
+        visible = self.get_object()
+        table_id = request.data.get("table")
+        if not table_id:
+            raise ValidationError({"table": "Choose the destination table."})
+        with transaction.atomic():
+            # Same lock the create path holds, so two transfers/create races
+            # on the same department serialize on one row.
+            unit = BusinessUnit.objects.select_for_update().get(
+                pk=visible.business_unit_id
+            )
+            order = RestaurantOrder.objects.select_for_update().get(pk=visible.pk)
+            require_order_revision(order, request.data)
+            if order.sale_id is not None:
+                raise ValidationError(
+                    {"detail": "A billed order cannot be moved. Settle or void the bill first."}
+                )
+            if order.status == RestaurantOrder.Status.CANCELLED:
+                raise ValidationError({"detail": "This order is cancelled."})
+            if order.order_type != RestaurantOrder.OrderType.DINE_IN:
+                raise ValidationError({"table": "Takeaway orders have no table to transfer."})
+            try:
+                target_uuid = uuid.UUID(str(table_id))
+            except (TypeError, ValueError):
+                raise ValidationError(
+                    {"table": "Choose an active table in this department."}
+                ) from None
+            try:
+                target = RestaurantTable.objects.select_for_update().get(pk=target_uuid)
+            except RestaurantTable.DoesNotExist:
+                raise ValidationError(
+                    {"table": "Choose an active table in this department."}
+                ) from None
+            if target.business_unit_id != unit.pk:
+                raise ValidationError({"table": "Choose an active table in this department."})
+            if not target.is_active:
+                raise ValidationError({"table": "Choose an active table in this department."})
+            if target.pk == order.table_id:
+                # Idempotent retry of a completed transfer.
+                return Response(self.get_serializer(order).data)
+            if table_is_occupied(target, exclude_order_id=order.pk):
+                raise ValidationError({"table": "The destination table is occupied."})
+            before = {
+                "table": str(order.table_id) if order.table_id else None,
+                "table_reference": order.table_reference,
+                "revision": order.revision,
+            }
+            order.table = target
+            order.table_reference = target.name
+            order.revision += 1
+            order.save(update_fields=["table", "table_reference", "revision", "updated_at"])
+            record_audit(
+                action="restaurant_order.transferred",
+                entity_type="restaurant_order",
+                entity_id=order.pk,
+                actor=request.user,
+                request=request,
+                branch=order.branch,
+                before=before,
+                after={
+                    "table": str(target.pk),
+                    "table_reference": target.name,
+                    "revision": order.revision,
+                    "order_number": order.order_number,
+                },
             )
         return Response(self.get_serializer(order).data)
 
@@ -674,9 +969,14 @@ class RestaurantOrderViewSet(
                     )
                 return Response(self.get_serializer(order).data)
             require_order_revision(order, request.data)
+            active_lines = list(active_order_items(order).order_by("id"))
             if (
                 order.status != RestaurantOrder.Status.SERVED
-                or order.items.exclude(preparation_status=RestaurantOrder.Status.SERVED).exists()
+                or any(
+                    line.preparation_status != RestaurantOrder.Status.SERVED
+                    for line in active_lines
+                )
+                or not active_lines
             ):
                 raise ValidationError({"detail": "Mark all order items served before checkout."})
             if not order.branch.is_active or not order.business_unit.is_active:
@@ -708,7 +1008,7 @@ class RestaurantOrderViewSet(
                 "total_amount": str(order.total_amount),
                 "items": [
                     {"product": str(line.product_id), "quantity": line.quantity}
-                    for line in order.items.order_by("id")
+                    for line in active_lines
                 ],
             }
             if "cash_received" in data:
