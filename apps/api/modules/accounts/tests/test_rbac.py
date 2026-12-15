@@ -23,6 +23,8 @@ EXPECTED_SYSTEM_ROLES = {
     "INVENTORY_MANAGER",
     "ACCOUNTANT",
     "HR_MANAGER",
+    "WAITER",
+    "KITCHEN_STAFF",
 }
 
 
@@ -475,3 +477,4 @@ class TestMultiBranchObjectPermission:
         assert not permission.has_object_permission(
             request, view, SimpleNamespace(source_branch=branch, destination_branch=other_branch)
         )
+

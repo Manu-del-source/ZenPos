@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Contact, Plus, Search, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
+import { restaurantEnabled, restaurantRole } from '../lib/restaurantAccess';
 
 const STATUS_STYLES = {
   ACTIVE: 'bg-green-500/10 text-green-400 border-green-500/20',
@@ -14,7 +15,7 @@ const emptyForm = {
   first_name: '', last_name: '', phone: '', email: '', branch: '', role: '', status: 'ACTIVE', start_date: '', notes: '',
 };
 
-export default function Staff() {
+export default function Staff({ user }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -169,7 +170,7 @@ export default function Staff() {
               </select>
               <select className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
                 <option value="">Role…</option>
-                {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                {roles.filter((role) => !restaurantRole(role.name) || restaurantEnabled(user)).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
               <input type="date" className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" value={form.start_date || ''} onChange={(e) => setForm({ ...form, start_date: e.target.value })} />
               <select className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
@@ -187,3 +188,4 @@ export default function Staff() {
     </div>
   );
 }
+

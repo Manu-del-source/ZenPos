@@ -2,6 +2,7 @@ import pytest
 
 from modules.accounts.models import Role, User, UserBranchAccess, UserRole
 from modules.accounts.permissions import user_has_permission
+from modules.organizations.models import Organization
 
 USERS_URL = "/api/v2/users/"
 
@@ -595,3 +596,29 @@ class TestManagerRoleScope:
         role = Role.objects.get(name="CASHIER", organization__isnull=True)
 
         assert not role.permissions.filter(code="users.manage").exists()
+
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("role_name", ["WAITER", "KITCHEN_STAFF"])
+def test_restaurant_roles_can_be_assigned_only_for_restaurant_businesses(
+    manager_client, manager, other_cashier, organization, branch, role_name
+):
+    url = f"{USERS_URL}{other_cashier.id}/set-roles/"
+    payload = {"roles": [{"role": role_name, "branch": str(branch.id)}]}
+    denied = manager_client.post(url, payload, format="json")
+    assert denied.status_code == 400, denied.data
+
+    organization.business_type = Organization.BusinessType.HYBRID
+    organization.save(update_fields=["business_type"])
+    manager.refresh_from_db()
+    UserRole.objects.filter(user=manager).delete()
+    UserRole.objects.create(
+        user=manager,
+        role=Role.objects.get(name="HR_MANAGER", organization__isnull=True),
+    )
+    granted = manager_client.post(url, payload, format="json")
+    assert granted.status_code == 200, granted.data
+    assert granted.data["roles"] == [role_name]
+    assert UserRole.objects.get(user=other_cashier, role__name=role_name).branch_id == branch.id
+    assert not user_has_permission(other_cashier, "sales.create")
