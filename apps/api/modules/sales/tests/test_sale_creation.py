@@ -639,7 +639,7 @@ class TestRestaurantOrders:
     def test_non_restaurant_business_unit_is_rejected(
         self, authenticated_client, branch, product
     ):
-        retail = branch.business_units.get(code="retail")
+        retail = branch.business_units.get(unit_type=BusinessUnit.UnitType.RETAIL)
         response = authenticated_client.post(
             ORDERS_URL,
             order_payload(branch, retail, product),
