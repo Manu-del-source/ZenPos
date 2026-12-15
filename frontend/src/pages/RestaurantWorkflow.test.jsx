@@ -13,6 +13,7 @@ vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() 
 
 const branch = { id: 'branch-1', name: 'Nairobi', is_active: true };
 const unit = { id: 'unit-1', branch: branch.id, name: 'Restaurant', unit_type: 'RESTAURANT', is_active: true };
+const table = { id: 'table-1', name: 'T1', capacity: 4, is_active: true, occupied: false };
 const menuItem = { id: 'product-1', name: 'Tea', sku: 'TEA', price: '50.00' };
 const user = { id: 'staff-1', default_branch: branch.id, organization: 'org', business_type: 'HYBRID' };
 const paginated = (rows) => ({ data: { count: rows.length, results: rows } });
@@ -24,6 +25,7 @@ beforeEach(() => {
     if (path === '/branches/') return paginated([branch]);
     if (path === '/business-units/') return paginated([unit]);
     if (path === '/restaurant-orders/menu/') return paginated([menuItem]);
+    if (path === '/restaurant-tables/') return paginated([table]);
     return paginated([]);
   });
 });
@@ -41,14 +43,14 @@ it('waiter retries the exact order reference after an uncertain submission', asy
   await act(async () => { view = create(<RestaurantOrders user={waiter} />); });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   await act(async () => {
-    view.root.findByProps({ 'aria-label': 'Table reference' }).props.onChange({ target: { value: 'T1' } });
+    view.root.findByProps({ 'aria-label': 'Table reference' }).props.onChange({ target: { value: table.id } });
     view.root.findByProps({ 'aria-label': 'Add Tea' }).props.onClick();
   });
   await act(async () => { await view.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
   expect(api.post).toHaveBeenCalledTimes(1);
   const first = api.post.mock.calls[0][1];
   expect(first).toMatchObject({
-    branch: branch.id, business_unit: unit.id, table_reference: 'T1',
+    branch: branch.id, business_unit: unit.id, table: table.id,
     items: [{ product: menuItem.id, quantity: 1, notes: '' }],
   });
   expect(first.client_reference).toBeTruthy();
@@ -151,5 +153,27 @@ it('waiter can see payment status but never checkout or send a payment prompt', 
   await act(async () => { view = create(<RestaurantOrders user={waiter} />); });
   expect(JSON.stringify(view.toJSON())).toContain('Not billed');
   expect(view.root.findAllByType('button').some((button) => button.children.includes('Checkout'))).toBe(false);
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+
+it('waiter cannot choose an occupied table and menu requests specify department', async () => {
+  const waiter = { ...user, permissions: ['restaurant.orders.view', 'restaurant.orders.create'] };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/restaurant-orders/menu/') return paginated([menuItem]);
+    if (path === '/restaurant-tables/') return paginated([{ ...table, occupied: true }]);
+    return paginated([]);
+  });
+  await act(async () => { view = create(<RestaurantOrders user={waiter} />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(api.get).toHaveBeenCalledWith('/restaurant-orders/menu/', expect.objectContaining({
+    params: expect.objectContaining({ business_unit: unit.id, branch: branch.id }),
+  }));
+  expect(view.root.findAllByType('option').find((option) => option.props.value === table.id).props.disabled).toBe(true);
+  await act(async () => { view.root.findByProps({ 'aria-label': 'Add Tea' }).props.onClick(); });
+  const submit = view.root.findAllByType('button').find((button) => button.props.type === 'submit');
+  expect(submit.props.disabled).toBe(true);
   expect(api.post).not.toHaveBeenCalled();
 });

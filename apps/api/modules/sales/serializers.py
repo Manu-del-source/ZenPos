@@ -18,13 +18,16 @@ from modules.payments.serializers import PaymentSerializer
 from modules.payments.services import complete_cash_payment
 
 from .models import (
+    RestaurantMenuEntry,
     RestaurantOrder,
     RestaurantOrderItem,
+    RestaurantTable,
     Sale,
     SaleItem,
     SaleReturn,
     SaleReturnLine,
 )
+from .restaurant import occupied_orders, restaurant_departments
 
 # Money is handled to the cent everywhere. ROUND_HALF_UP is what a cashier's
 # till and every Kenyan tax invoice expect; Python's default (banker's
@@ -112,8 +115,11 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
     organization_bound_fields = ("customer", "till")
 
     cash_received = serializers.DecimalField(
-        max_digits=14, decimal_places=2, min_value=Decimal("0"),
-        required=False, write_only=True,
+        max_digits=14,
+        decimal_places=2,
+        min_value=Decimal("0"),
+        required=False,
+        write_only=True,
     )
     items = SaleItemSerializer(many=True)
     payments = PaymentSerializer(many=True, read_only=True)
@@ -137,7 +143,9 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         queryset=Branch.objects.all(), required=False, allow_null=True
     )
     till = serializers.PrimaryKeyRelatedField(
-        queryset=Till.objects.all(), required=False, allow_null=True,
+        queryset=Till.objects.all(),
+        required=False,
+        allow_null=True,
         help_text="Optional: the register this sale is rung on. The session open at "
         "that till, if any, is stamped by the server.",
     )
@@ -221,9 +229,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             raise serializers.ValidationError("A sale must contain at least one item.")
         for item in value:
             if item["quantity"] < 1:
-                raise serializers.ValidationError(
-                    {"quantity": "Quantity must be at least 1."}
-                )
+                raise serializers.ValidationError({"quantity": "Quantity must be at least 1."})
         return value
 
     def validate_branch(self, branch):
@@ -239,9 +245,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
 
         organization_id = getattr(user, "organization_id", None)
         if branch.organization_id != organization_id:
-            raise serializers.ValidationError(
-                "That branch belongs to a different organization."
-            )
+            raise serializers.ValidationError("That branch belongs to a different organization.")
 
         allowed = set(user.branch_access.values_list("branch_id", flat=True))
         if allowed and branch.pk not in allowed:
@@ -263,9 +267,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
 
         organization_id = getattr(user, "organization_id", None)
         if till.organization_id != organization_id:
-            raise serializers.ValidationError(
-                "That till belongs to a different organization."
-            )
+            raise serializers.ValidationError("That till belongs to a different organization.")
 
         allowed = set(user.branch_access.values_list("branch_id", flat=True))
         if allowed and till.branch_id not in allowed:
@@ -336,9 +338,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
                     # rather than blocking the till.
                     return None
 
-        raise serializers.ValidationError(
-            {"branch": "Select the branch this sale belongs to."}
-        )
+        raise serializers.ValidationError({"branch": "Select the branch this sale belongs to."})
 
     def _check_client_total_hint(self, computed_total: Decimal) -> None:
         client_total = self.initial_data.get("total_amount")
@@ -389,7 +389,8 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
 
         if (
             validated_data.get("payment_method") == Sale.PaymentMethod.CASH
-            and cash_received is not None and cash_received < computed_total
+            and cash_received is not None
+            and cash_received < computed_total
         ):
             raise serializers.ValidationError({"cash_received": "Insufficient cash received."})
         self._check_client_total_hint(computed_total)
@@ -586,6 +587,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
 
 def timezone_now_stamp():
     from django.utils import timezone
+
     return timezone.now().strftime("%Y%m%d%H%M%S")
 
 
@@ -740,8 +742,6 @@ class SaleReturnSerializer(OrganizationScopedSerializerMixin, serializers.ModelS
         return sale_return
 
 
-
-
 class RestaurantOrderItemSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
     line_total = serializers.SerializerMethodField()
@@ -847,6 +847,9 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         max_length=64, required=False, allow_blank=True, default=""
     )
     items = RestaurantOrderItemSerializer(many=True)
+    table = serializers.PrimaryKeyRelatedField(
+        queryset=RestaurantTable.objects.all(), required=False, allow_null=True
+    )
 
     class Meta:
         model = RestaurantOrder
@@ -858,6 +861,7 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
             "branch",
             "business_unit",
             "order_type",
+            "table",
             "table_reference",
             "status",
             "subtotal_amount",
@@ -930,6 +934,7 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         unit = attrs.get("business_unit")
         order_type = attrs.get("order_type")
         table_reference = (attrs.get("table_reference") or "").strip()
+        table = attrs.get("table")
         items = attrs.get("items") or []
 
         if not items:
@@ -956,11 +961,13 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
             raise serializers.ValidationError(
                 {"business_unit": "Choose an active restaurant or cafe business unit."}
             )
-        if order_type == "DINE_IN" and not table_reference:
+        if table is not None and table.business_unit_id != unit.pk:
+            raise serializers.ValidationError({"table": "Choose a table in this department."})
+        if order_type == "DINE_IN" and not (table_reference or table):
             raise serializers.ValidationError(
                 {"table_reference": "A table reference is required for dine-in orders."}
             )
-        if order_type == "TAKEAWAY" and table_reference:
+        if order_type == "TAKEAWAY" and (table_reference or table):
             raise serializers.ValidationError(
                 {"table_reference": "Takeaway orders must not specify a table."}
             )
@@ -989,7 +996,11 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
             order.branch_id != data["branch"].pk
             or order.business_unit_id != data["business_unit"].pk
             or order.order_type != data["order_type"]
-            or order.table_reference != data.get("table_reference", "")
+            or (data.get("table") is not None and order.table_id != data["table"].pk)
+            or (
+                data.get("table") is None
+                and order.table_reference.casefold() != data.get("table_reference", "").casefold()
+            )
         ):
             raise serializers.ValidationError(
                 {"client_reference": "This reference is unavailable for the requested order."}
@@ -1012,12 +1023,49 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         items_data = validated_data.pop("items")
         reference = validated_data.pop("client_reference", "")
         user = self.request_user
+        # The department lock makes table assignment and menu edits serialize.
+        # Recheck the retry *after* acquiring it, before rejecting occupancy.
+        unit = BusinessUnit.objects.select_for_update().get(pk=validated_data["business_unit"].pk)
         if reference:
             existing = RestaurantOrder.objects.filter(
                 organization=user.organization, client_reference=reference
             ).first()
             if existing is not None:
                 return self._replay(existing, validated_data, items_data)
+
+        if not restaurant_departments(BusinessUnit.objects.filter(pk=unit.pk)).exists():
+            raise serializers.ValidationError({"business_unit": "This department is unavailable."})
+
+        if validated_data["order_type"] == RestaurantOrder.OrderType.DINE_IN:
+            table = validated_data.get("table")
+            table_query = RestaurantTable.objects.filter(business_unit=unit, is_active=True)
+            if table is not None:
+                table_query = table_query.filter(pk=table.pk)
+            else:
+                table_query = table_query.filter(name__iexact=validated_data["table_reference"])
+            table = table_query.first()
+            if table is None:
+                raise serializers.ValidationError({"table_reference": "Choose an active table."})
+            if occupied_orders(table.orders.all()).exists():
+                raise serializers.ValidationError({"table_reference": "This table is occupied."})
+            validated_data["table"] = table
+            validated_data["table_reference"] = table.name
+
+        product_ids = {line["product"].pk for line in items_data}
+        enabled = set(
+            RestaurantMenuEntry.objects.filter(
+                business_unit=unit,
+                is_active=True,
+                product_id__in=product_ids,
+                product__organization_id=unit.organization_id,
+                product__is_active=True,
+                product__deleted_at__isnull=True,
+            ).values_list("product_id", flat=True)
+        )
+        if product_ids != enabled:
+            raise serializers.ValidationError(
+                {"items": "Every item must be on this department's active menu."}
+            )
 
         priced_lines = [
             compute_line_money(line["product"], line["quantity"]) for line in items_data
@@ -1062,9 +1110,11 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
 class RestaurantMenuItemSerializer(serializers.ModelSerializer):
     """Only the catalogue fields a waiter needs; no costs, stock or price history."""
 
+    section = serializers.CharField(read_only=True)
+
     class Meta:
         model = Product
-        fields = ("id", "name", "sku", "price")
+        fields = ("id", "name", "sku", "price", "section")
         read_only_fields = fields
 
 

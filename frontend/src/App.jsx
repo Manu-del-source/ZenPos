@@ -28,6 +28,7 @@ import Etims from './pages/Etims';
 import Landing from './pages/Landing';
 import SettingsPage from './pages/Settings';
 import SuperAdmin from './pages/SuperAdmin';
+import RestaurantSetup from './pages/RestaurantSetup';
 import RestaurantOrders from './pages/RestaurantOrders';
 import KitchenDisplay from './pages/KitchenDisplay';
 import { restaurantEnabled } from './lib/restaurantAccess';
@@ -50,6 +51,7 @@ const NAV_ITEMS = [
   { to: '/shift', label: 'My Shift', icon: Wallet, permission: 'cash.open' },
   { to: '/orders', label: 'Sales', icon: ReceiptText, permission: 'sales.view' },
   { to: '/restaurant-orders', label: 'Restaurant orders', icon: Utensils, permission: 'restaurant.orders.view', restaurantOnly: true },
+  { to: '/restaurant-setup', label: 'Restaurant setup', icon: Settings, permission: 'restaurant.setup.manage', restaurantOnly: true },
   { to: '/kitchen', label: 'Kitchen display', icon: ChefHat, permission: 'restaurant.kitchen.view', restaurantOnly: true },
   { to: '/inventory', label: 'Inventory', icon: Package, permission: ['inventory.view', 'products.view'] },
   { to: '/suppliers', label: 'Suppliers', icon: Truck, permission: ['purchases.view', 'purchases.create'] },
@@ -271,6 +273,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
             <Route path="/etims" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.view" excludeRoles={["CASHIER"]}><Etims /></PermissionRoute></ProtectedRoute>} />
             <Route path="/orders" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.view"><Orders /></PermissionRoute></ProtectedRoute>} />
             <Route path="/restaurant-orders" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.orders.view" restaurantOnly><RestaurantOrders user={user} /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/restaurant-setup" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.setup.manage" restaurantOnly><RestaurantSetup user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/kitchen" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.kitchen.view" restaurantOnly><KitchenDisplay user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/dashboard" element={<ProtectedRoute><PermissionRoute user={user} permission={["reports.view", "users.manage"]}><Dashboard /></PermissionRoute></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute><PermissionRoute user={user} permission="settings.manage"><SettingsPage user={user} /></PermissionRoute></ProtectedRoute>} />
@@ -316,4 +319,5 @@ function App() {
 }
 
 export default App;
+
 

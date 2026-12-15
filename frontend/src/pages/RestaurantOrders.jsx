@@ -13,9 +13,12 @@ const URL = '/restaurant-orders/';
 const reference = () => Array.from(crypto.getRandomValues(new Uint32Array(4)),
   (value) => value.toString(16).padStart(8, '0')).join('');
 
-function OrderComposer({ branch, unit, onCreated, onDirty }) {
+function OrderComposer({ branch, unit, revision, onCreated, onDirty }) {
   const [orderType, setOrderType] = useState('DINE_IN');
   const [table, setTable] = useState('');
+  const [tablePage, setTablePage] = useState(1);
+  const tableFeed = useRestaurantFeed({ endpoint: '/restaurant-tables/', unit, page: tablePage, revision });
+  const freeTable = tableFeed.rows.some((row) => row.id === table && row.is_active && !row.occupied);
   const [items, setItems] = useState([]);
   const [query, setQuery] = useState('');
   const [products, setProducts] = useState([]);
@@ -35,7 +38,7 @@ function OrderComposer({ branch, unit, onCreated, onDirty }) {
     setMenuLoading(true);
     setMenuError('');
     const timer = setTimeout(() => {
-      api.get(`${URL}menu/`, { params: { branch, search: query.trim(), page: productPage, page_size: 24 } })
+      api.get(`${URL}menu/`, { params: { branch, business_unit: unit, search: query.trim(), page: productPage, page_size: 24 } })
         .then(({ data }) => {
           if (!cancelled) {
             setProducts(rowsOf(data));
@@ -46,7 +49,7 @@ function OrderComposer({ branch, unit, onCreated, onDirty }) {
         }).finally(() => { if (!cancelled) setMenuLoading(false); });
     }, 200);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [branch, query, productPage]);
+  }, [branch, unit, query, productPage, revision]);
 
   const add = (product) => setItems((previous) => [
     ...previous, { key: reference(), product: product.id, name: product.name, quantity: 1, notes: '', price: product.price },
@@ -58,14 +61,14 @@ function OrderComposer({ branch, unit, onCreated, onDirty }) {
   async function submit(event) {
     event.preventDefault();
     if (busy.current) return;
-    if (!pending && (!items.length || (orderType === 'DINE_IN' && !table.trim()) ||
+    if (!pending && (!items.length || (orderType === 'DINE_IN' && (!freeTable || tableFeed.error || tableFeed.loading)) ||
       items.some((line) => !Number.isSafeInteger(Number(line.quantity)) || Number(line.quantity) < 1))) {
       setError('Add order items, valid quantities and a table for dine-in orders.');
       return;
     }
     const payload = pending || {
       branch, business_unit: unit, client_reference: reference(), order_type: orderType,
-      table_reference: orderType === 'DINE_IN' ? table.trim() : '',
+      table: orderType === 'DINE_IN' ? table : null,
       items: items.map((line) => ({ product: line.product, quantity: Number(line.quantity), notes: line.notes.trim() })),
     };
     busy.current = true;
@@ -102,10 +105,23 @@ function OrderComposer({ branch, unit, onCreated, onDirty }) {
             <option value="DINE_IN">Dine in</option><option value="TAKEAWAY">Takeaway</option>
           </select>
         </label>
-        {orderType === 'DINE_IN' && <label className="text-xs font-bold text-slate-500">Table reference
-          <input className="input mt-1 w-full" aria-label="Table reference" value={table} maxLength={40} disabled={locked}
-            onChange={(event) => setTable(event.target.value)} placeholder="e.g. Table 4" required />
-        </label>}
+        {orderType === 'DINE_IN' && <div className="space-y-2">
+          <label className="block text-xs font-bold text-slate-500">Table
+            <select aria-label="Table reference" className="input mt-1 w-full" value={table}
+              disabled={locked || tableFeed.loading || Boolean(tableFeed.error)} required
+              onChange={(event) => setTable(event.target.value)}>
+              <option value="">Choose an available table</option>
+              {tableFeed.rows.map((row) => <option key={row.id} value={row.id}
+                disabled={!row.is_active || row.occupied}>{row.name}{row.capacity ? ` · ${row.capacity} seats` : ''}
+                {row.occupied ? ' · Occupied' : !row.is_active ? ' · Inactive' : ' · Available'}</option>)}
+            </select>
+          </label>
+          {tableFeed.error && <p role="alert" className="text-xs text-red-500">{tableFeed.error}</p>}
+          {!tableFeed.loading && !tableFeed.error && !tableFeed.rows.length &&
+            <p className="text-xs text-slate-500">Ask a manager to create tables in Restaurant setup.</p>}
+          {!locked && (tableFeed.count > 24 || tablePage > 1) &&
+            <OrderPager page={tablePage} count={tableFeed.count} onChange={(page) => { setTable(''); setTablePage(page); }} />}
+        </div>}
       </div>
       <label className="block text-xs font-bold text-slate-500">Search menu
         <input className="input mt-1 w-full" value={query} disabled={locked}
@@ -114,12 +130,12 @@ function OrderComposer({ branch, unit, onCreated, onDirty }) {
       {menuError && <p role="alert" className="text-sm text-red-500">{menuError}</p>}
       <div className="max-h-60 divide-y divide-slate-200 overflow-y-auto rounded-xl border border-slate-200">
         {menuLoading ? <p className="p-4 text-sm text-slate-500">Loading menu…</p> :
-          products.length === 0 ? <p className="p-4 text-sm text-slate-500">No matching items.</p> :
+          products.length === 0 ? <p className="p-4 text-sm text-slate-500">No matching menu items. Ask a manager to assign products to this department.</p> :
           products.map((product) => (
             <button type="button" key={product.id} aria-label={`Add ${product.name}`} disabled={locked} onClick={() => add(product)}
               className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-slate-100 disabled:opacity-50">
               <span className="min-w-0"><span className="block truncate font-semibold">{product.name}</span>
-                <span className="text-xs text-slate-500">{product.sku}</span></span>
+                <span className="text-xs text-slate-500">{[product.section, product.sku].filter(Boolean).join(' · ')}</span></span>
               <span className="flex shrink-0 items-center gap-2 text-sm">{money(product.price)}<Plus size={16} /></span>
             </button>
           ))}
@@ -147,7 +163,7 @@ function OrderComposer({ branch, unit, onCreated, onDirty }) {
       </div>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       <p className="text-xs text-slate-500">Menu prices are indicative. The server calculates the order total and tax when saved.</p>
-      <button type="submit" disabled={saving || (!pending && !items.length)} className="btn-primary w-full">
+      <button type="submit" disabled={saving || (!pending && (!items.length || (orderType === 'DINE_IN' && (!freeTable || tableFeed.loading || Boolean(tableFeed.error)))))} className="btn-primary w-full">
         {saving ? 'Saving…' : pending ? 'Retry same order' : 'Create order'}
       </button>
     </form>
@@ -253,10 +269,11 @@ export default function RestaurantOrders({ user }) {
       </header>
       <WorkspacePicker workspace={workspace} locked={dirty} />
       {workspace.unit && <div className={`grid gap-5 ${canCreate ? 'xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : ''}`}>
-        {canCreate && <OrderComposer key={workspace.unit} branch={workspace.branch} unit={workspace.unit}
+        {canCreate && <OrderComposer key={workspace.unit} branch={workspace.branch} unit={workspace.unit} revision={revision}
           onDirty={setDirty} onCreated={(order) => { setNewOrderKey(order.id || order.order_number); toast.success(`Order ${order.order_number} saved. Send it from the order list.`); refresh(); }} />}
         <OrderQueue key={`${workspace.unit}:${newOrderKey}`} unit={workspace.unit} user={user} revision={revision} refresh={refresh} />
       </div>}
     </div>
   );
 }
+

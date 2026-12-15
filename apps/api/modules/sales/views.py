@@ -18,7 +18,7 @@ from modules.branches.models import Branch, CashSession
 from modules.catalog.models import Product
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
-from modules.organizations.models import Organization
+from modules.organizations.models import BusinessUnit, Organization
 
 from .models import RestaurantOrder, Sale, SaleItem, SaleReturn
 from .receipts import (
@@ -28,6 +28,7 @@ from .receipts import (
     build_receipt_context,
     render_thermal_receipt,
 )
+from .restaurant import restaurant_departments
 from .serializers import (
     KitchenOrderSerializer,
     RestaurantCheckoutSaleSerializer,
@@ -436,8 +437,6 @@ class SaleReturnViewSet(
         return Response(self.get_serializer(ret).data)
 
 
-
-
 class RestaurantOrderViewSet(
     BranchScopedMixin,
     mixins.CreateModelMixin,
@@ -495,7 +494,7 @@ class RestaurantOrderViewSet(
 
     @action(detail=False, methods=["get"])
     def menu(self, request):
-        """A deliberately narrow restaurant catalogue for the selected branch."""
+        """Only explicitly enabled products for the selected department."""
         try:
             branch_id = uuid.UUID(request.query_params.get("branch", ""))
         except ValueError as exc:
@@ -513,15 +512,27 @@ class RestaurantOrderViewSet(
         )
         self.assert_branch_access(branch.pk)
         self.assert_branch_permissions(branch.pk)
+        try:
+            unit_id = uuid.UUID(request.query_params.get("business_unit", ""))
+        except ValueError as exc:
+            raise ValidationError({"business_unit": "Choose a valid department."}) from exc
+        unit = get_object_or_404(
+            restaurant_departments(BusinessUnit.objects.all()),
+            pk=unit_id,
+            branch=branch,
+            organization_id=branch.organization_id,
+        )
         products = Product.objects.filter(
             organization_id=branch.organization_id,
             is_active=True,
             deleted_at__isnull=True,
-        )
+            restaurant_menu_entries__business_unit=unit,
+            restaurant_menu_entries__is_active=True,
+        ).annotate(section=F("restaurant_menu_entries__section"))
         search = request.query_params.get("search", "").strip()
         if search:
             products = products.filter(Q(name__icontains=search) | Q(sku__icontains=search))
-        products = products.order_by("name", "id")
+        products = products.order_by("section", "name", "id")
         page = self.paginate_queryset(products)
         if page is not None:
             return self.get_paginated_response(self.get_serializer(page, many=True).data)
