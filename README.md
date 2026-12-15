@@ -51,11 +51,14 @@ python manage.py runserver     # http://127.0.0.1:8000
 
 ```bash
 cd frontend
-npm install
+# Node.js 24 LTS (also used by CI)
+npm ci
 npm run dev                    # http://localhost:5173, proxies /api → :8000
 ```
 
-### Tests
+#For intentional LAN or tailnet development, set `VITE_DEV_HOST=0.0.0.0` and set `VITE_DEV_ALLOWED_HOSTS` to the comma-separated hostnames you actually use. The dev server defaults to loopback and must not be used as a production server.
+
+## Tests
 
 ```bash
 # API (Django + DRF, PostgreSQL)
