@@ -11,7 +11,7 @@ from modules.core.audit import record_audit
 from modules.core.serializers import OrganizationScopedSerializerMixin
 from modules.inventory.models import InventoryMovement, StockAdjustment
 from modules.inventory.services import apply_stock_movement, available_for_sale
-from modules.organizations.models import BusinessUnit
+from modules.organizations.models import BusinessUnit, Organization
 from modules.payments.serializers import PaymentSerializer
 from modules.payments.services import complete_cash_payment
 
@@ -777,6 +777,15 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
             raise serializers.ValidationError({"items": "Add at least one order item."})
         if branch.organization_id != getattr(user, "organization_id", None):
             raise serializers.ValidationError({"branch": "Choose a branch in your organization."})
+        if branch.organization.business_type not in {
+            Organization.BusinessType.RESTAURANT,
+            Organization.BusinessType.HYBRID,
+        }:
+            raise serializers.ValidationError(
+                {"detail": "Restaurant orders are not enabled for this business."}
+            )
+        if not branch.is_active:
+            raise serializers.ValidationError({"branch": "Choose an active branch."})
         if unit.organization_id != branch.organization_id or unit.branch_id != branch.pk:
             raise serializers.ValidationError(
                 {"business_unit": "Choose a business unit belonging to the selected branch."}
@@ -813,6 +822,33 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
     def replayed(self):
         return getattr(self, "_replayed", False)
 
+    def _replay(self, order, data, items):
+        # References are organization-wide unique, but authorization is also
+        # branch-scoped. Never reveal a conflicting order from another scope.
+        if (
+            order.branch_id != data["branch"].pk
+            or order.business_unit_id != data["business_unit"].pk
+            or order.order_type != data["order_type"]
+            or order.table_reference != data.get("table_reference", "")
+        ):
+            raise serializers.ValidationError(
+                {"client_reference": "This reference is unavailable for the requested order."}
+            )
+        expected = sorted(
+            (str(line["product"].pk), line["quantity"], line.get("notes", ""))
+            for line in items
+        )
+        actual = sorted(
+            (str(line.product_id), line.quantity, line.notes)
+            for line in order.items.all()
+        )
+        if expected != actual:
+            raise serializers.ValidationError(
+                {"client_reference": "This reference is unavailable for the requested order."}
+            )
+        self._replayed = True
+        return order
+
     @transaction.atomic
     def create(self, validated_data):
         items_data = validated_data.pop("items")
@@ -823,8 +859,7 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
                 organization=user.organization, client_reference=reference
             ).first()
             if existing is not None:
-                self._replayed = True
-                return existing
+                return self._replay(existing, validated_data, items_data)
 
         priced_lines = [
             compute_line_money(line["product"], line["quantity"])
@@ -851,8 +886,7 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
             ).first()
             if existing is None:
                 raise
-            self._replayed = True
-            return existing
+            return self._replay(existing, validated_data, items_data)
         for item_data, priced in zip(items_data, priced_lines, strict=True):
             RestaurantOrderItem.objects.create(
                 order=order,
@@ -866,3 +900,4 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
                 tax_rate_percent=priced["tax_rate_percent"],
             )
         return order
+
