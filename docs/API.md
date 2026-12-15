@@ -126,8 +126,33 @@ never deducts stock or records a payment.
 `GET restaurant-orders/` supports `?status=` and `?business_unit=` filters;
 retrieve uses the order UUID. Lifecycle actions are `POST
 restaurant-orders/{id}/send/`, `/ready/`, `/serve/`, and `/cancel/`.
-Transitions are validated and audited. Orders are tenant- and branch-scoped;
-creation and lifecycle actions require `sales.create`, reads require
-`sales.view`. Kitchen display tickets, table management, modifiers, recipe
-consumption and payment/checkout are not part of this phase.
+Transitions are validated and audited. Orders are tenant- and branch-scoped
+and only available for Restaurant or Hybrid businesses.
+
+**Restaurant permissions and staff workspaces**
+
+- `restaurant.orders.view`: list/retrieve orders with totals.
+- `restaurant.orders.create`: create and send orders; order creation and send
+  also require view access. `GET restaurant-orders/menu/?branch=<uuid>&search=`
+  returns a paginated active shared catalogue (ID, name, SKU and price only).
+- `restaurant.orders.serve` / `restaurant.orders.cancel`: serve / cancel orders;
+  both require view access in the same branch.
+- `restaurant.kitchen.view`: `GET restaurant-orders/kitchen/?business_unit=<uuid>`
+  returns active sent and ready tickets with names, quantities and preparation
+  notes, without financial totals.
+- `restaurant.kitchen.ready`: mark ready (requires kitchen view in the same branch).
+
+System roles: WAITER (create/send/serve), KITCHEN_STAFF (prepare/ready),
+CASHIER (order read only, normal retail checkout permissions unchanged);
+ADMIN/MANAGER/SUPERVISOR have the restaurant operations permissions.
+Custom roles must explicitly receive the new permissions.
+HR can assign the new system roles to Restaurant/Hybrid tenants. The auth
+profile exposes the tenant business type; sign out/in to refresh stored profiles
+after upgrading. The order and kitchen screens poll the API every 10 seconds.
+
+Table references are still text (not a managed floor plan), menu items come
+from the shared catalogue, and order settlement, recipes, QR orders and
+reservations remain separate development. Creating or serving an order
+does not record a payment or deduct inventory.
+
 

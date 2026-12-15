@@ -922,3 +922,36 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         return order
 
 
+
+
+class RestaurantMenuItemSerializer(serializers.ModelSerializer):
+    """Only the catalogue fields a waiter needs; no costs, stock or price history."""
+
+    class Meta:
+        model = Product
+        fields = ("id", "name", "sku", "price")
+        read_only_fields = fields
+
+
+class KitchenOrderItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="product.name", read_only=True)
+
+    class Meta:
+        model = RestaurantOrderItem
+        fields = ("id", "product_name", "quantity", "notes")
+        read_only_fields = fields
+
+
+class KitchenOrderSerializer(serializers.ModelSerializer):
+    """Preparation tickets never expose order prices, payments or customer data."""
+
+    items = KitchenOrderItemSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = RestaurantOrder
+        fields = (
+            "id", "order_number", "branch", "business_unit", "order_type",
+            "table_reference", "status", "created_at", "sent_at", "ready_at", "items",
+        )
+        read_only_fields = fields
+

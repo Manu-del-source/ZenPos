@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import api, { apiError, clearSession } from '../services/api';
 import { loginAndLoadProfile } from '../services/loginSession';
+import { loginDestination } from '../lib/restaurantAccess';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, ArrowUpRight, Check, CircleDollarSign, Lock, ShieldCheck,
@@ -41,8 +42,7 @@ const Login = () => {
             localStorage.setItem('refreshToken', data.refresh);
             localStorage.setItem('user', JSON.stringify(data.user));
             window.dispatchEvent(new Event('zenpos:auth'));
-            const roles = Array.isArray(data.user?.roles) ? data.user.roles : [];
-            navigate(roles.includes('HR_MANAGER') || roles.includes('MANAGER') ? '/dashboard' : '/pos');
+            navigate(loginDestination(data.user));
           } catch (err) {
             setError(apiError(err, 'Google sign-in failed.'));
           } finally {
@@ -75,8 +75,7 @@ const Login = () => {
       });
 
       window.dispatchEvent(new Event('zenpos:auth'));
-      const roles = Array.isArray(profile?.roles) ? profile.roles : [];
-      navigate(roles.includes('HR_MANAGER') || roles.includes('MANAGER') ? '/dashboard' : '/pos');
+      navigate(loginDestination(profile));
     } catch (err) {
       setError(apiError(err, err?.message || 'Authentication failed'));
     } finally {
@@ -172,3 +171,4 @@ const Login = () => {
 };
 
 export default Login;
+

@@ -2,16 +2,19 @@ import uuid
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import F, Q, Sum
 from django.http import Http404, HttpResponse
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
 
+from modules.branches.models import Branch
+from modules.catalog.models import Product
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
 from modules.organizations.models import Organization
@@ -24,7 +27,13 @@ from .receipts import (
     build_receipt_context,
     render_thermal_receipt,
 )
-from .serializers import RestaurantOrderSerializer, SaleReturnSerializer, SaleSerializer
+from .serializers import (
+    KitchenOrderSerializer,
+    RestaurantMenuItemSerializer,
+    RestaurantOrderSerializer,
+    SaleReturnSerializer,
+    SaleSerializer,
+)
 from .services import complete_return, void_sale
 from .settlement import fully_paid_sales
 
@@ -439,14 +448,23 @@ class RestaurantOrderViewSet(
     serializer_class = RestaurantOrderSerializer
     organization_field = "organization"
     branch_field = "branch"
-    required_permissions = ("sales.view",)
+    required_permissions = ("restaurant.orders.view",)
     required_permissions_by_action = {
-        "create": ("sales.create",),
-        "send": ("sales.create",),
-        "ready": ("sales.create",),
-        "serve": ("sales.create",),
-        "cancel": ("sales.create",),
+        "create": ("restaurant.orders.view", "restaurant.orders.create"),
+        "send": ("restaurant.orders.view", "restaurant.orders.create"),
+        "serve": ("restaurant.orders.view", "restaurant.orders.serve"),
+        "cancel": ("restaurant.orders.view", "restaurant.orders.cancel"),
+        "menu": ("restaurant.orders.create",),
+        "kitchen": ("restaurant.kitchen.view",),
+        "ready": ("restaurant.kitchen.view", "restaurant.kitchen.ready"),
     }
+
+    def get_serializer_class(self):
+        if self.action in {"kitchen", "ready"}:
+            return KitchenOrderSerializer
+        if self.action == "menu":
+            return RestaurantMenuItemSerializer
+        return super().get_serializer_class()
 
     def get_queryset(self):
         queryset = super().get_queryset().filter(
@@ -460,8 +478,51 @@ class RestaurantOrderViewSet(
         if status_value:
             queryset = queryset.filter(status=status_value.upper())
         if unit_id:
+            try:
+                unit_id = uuid.UUID(unit_id)
+            except ValueError as exc:
+                raise ValidationError({"business_unit": "Invalid business unit."}) from exc
             queryset = queryset.filter(business_unit_id=unit_id)
         return queryset
+
+    @action(detail=False, methods=["get"])
+    def menu(self, request):
+        """A deliberately narrow restaurant catalogue for the selected branch."""
+        try:
+            branch_id = uuid.UUID(request.query_params.get("branch", ""))
+        except ValueError as exc:
+            raise ValidationError({"branch": "Choose a valid branch."}) from exc
+
+        branch = get_object_or_404(
+            Branch, pk=branch_id, organization_id=request.user.organization_id,
+            is_active=True, organization__business_type__in=(
+                Organization.BusinessType.RESTAURANT, Organization.BusinessType.HYBRID,
+            ),
+        )
+        self.assert_branch_access(branch.pk)
+        self.assert_branch_permissions(branch.pk)
+        products = Product.objects.filter(
+            organization_id=branch.organization_id, is_active=True, deleted_at__isnull=True,
+        )
+        search = request.query_params.get("search", "").strip()
+        if search:
+            products = products.filter(Q(name__icontains=search) | Q(sku__icontains=search))
+        products = products.order_by("name", "id")
+        page = self.paginate_queryset(products)
+        if page is not None:
+            return self.get_paginated_response(self.get_serializer(page, many=True).data)
+        return Response(self.get_serializer(products, many=True).data)
+
+    @action(detail=False, methods=["get"])
+    def kitchen(self, request):
+        """FIFO active preparation tickets; kitchen staff do not get order totals."""
+        queryset = self.get_queryset().filter(
+            status__in=(RestaurantOrder.Status.SENT, RestaurantOrder.Status.READY),
+        ).order_by(F("ready_at").asc(nulls_first=True), "sent_at", "id")
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            return self.get_paginated_response(self.get_serializer(page, many=True).data)
+        return Response(self.get_serializer(queryset, many=True).data)
 
     def create(self, request, *args, **kwargs):
         # Validate the requested branch and its permissions before resolving
@@ -548,5 +609,6 @@ class RestaurantOrderViewSet(
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         return self._transition(request, RestaurantOrder.Status.CANCELLED)
+
 
 

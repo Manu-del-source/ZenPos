@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { KeyRound, Plus, RefreshCw, ShieldCheck, Users, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
+import { restaurantEnabled, restaurantRole } from '../lib/restaurantAccess';
 
 const unwrap = (data) => (Array.isArray(data) ? data : data?.results || []);
 const EMPTY = {
@@ -52,10 +53,11 @@ export default function AccessManagement() {
     && !(caller.roles || []).includes('ADMIN')
     && !caller.is_superuser;
   const availableRoles = useMemo(() => {
-    const hrAllowed = new Set(['MANAGER', 'CASHIER', 'SUPERVISOR', 'INVENTORY_MANAGER', 'ACCOUNTANT']);
+    const hrAllowed = new Set(['MANAGER', 'CASHIER', 'SUPERVISOR', 'INVENTORY_MANAGER', 'ACCOUNTANT', 'WAITER', 'KITCHEN_STAFF']);
     return roles.filter((role) => !limitedHr || (role.is_system && hrAllowed.has(role.name)))
-      .filter((role) => role.name !== 'SUPER_ADMIN');
-  }, [roles, limitedHr]);
+      .filter((role) => role.name !== 'SUPER_ADMIN')
+      .filter((role) => !restaurantRole(role.name) || restaurantEnabled(caller));
+  }, [roles, limitedHr, caller]);
 
   const availableBranches = useMemo(() => {
     const assignedIds = new Set((caller.branch_ids || []).map(String));
@@ -211,3 +213,4 @@ export default function AccessManagement() {
     </div>
   );
 }
+
