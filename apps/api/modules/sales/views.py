@@ -14,6 +14,7 @@ from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
 
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
+from modules.organizations.models import Organization
 
 from .models import RestaurantOrder, Sale, SaleItem, SaleReturn
 from .receipts import (
@@ -447,7 +448,12 @@ class RestaurantOrderViewSet(
     }
 
     def get_queryset(self):
-        queryset = super().get_queryset()
+        queryset = super().get_queryset().filter(
+            organization__business_type__in=(
+                Organization.BusinessType.RESTAURANT,
+                Organization.BusinessType.HYBRID,
+            )
+        )
         status_value = self.request.query_params.get("status")
         unit_id = self.request.query_params.get("business_unit")
         if status_value:
@@ -457,12 +463,8 @@ class RestaurantOrderViewSet(
         return queryset
 
     def create(self, request, *args, **kwargs):
-        reference = str(request.data.get("client_reference", "") or "").strip()
-        if reference:
-            existing = self.get_queryset().filter(client_reference=reference).first()
-            if existing is not None:
-                return Response(self.get_serializer(existing).data, status=200)
-
+        # Validate the requested branch and its permissions before resolving
+        # an idempotency reference. Replays must not bypass branch checks.
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         self.perform_create(serializer)
@@ -545,3 +547,4 @@ class RestaurantOrderViewSet(
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         return self._transition(request, RestaurantOrder.Status.CANCELLED)
+
