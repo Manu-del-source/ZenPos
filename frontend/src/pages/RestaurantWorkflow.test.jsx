@@ -177,3 +177,63 @@ it('waiter cannot choose an occupied table and menu requests specify department'
   expect(submit.props.disabled).toBe(true);
   expect(api.post).not.toHaveBeenCalled();
 });
+
+it('waiter adds to a served unbilled order and retries the identical round after network failure', async () => {
+  const waiter = { ...user, permissions: ['restaurant.orders.view', 'restaurant.orders.create'] };
+  let order = {
+    id: 'order-1', order_number: 'R-1', branch: branch.id, table_reference: 'T1',
+    status: 'SERVED', revision: 2, total_amount: '100.00',
+    items: [{ id: 1, product_name: 'Tea', quantity: 2, preparation_status: 'SERVED' }],
+    billing: { status: 'UNBILLED' },
+  };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/restaurant-orders/menu/') return paginated([menuItem]);
+    if (path === '/restaurant-tables/') return paginated([{ ...table, occupied: true }]);
+    if (path === '/restaurant-orders/') return paginated([order]);
+    throw new Error(`Unexpected endpoint: ${path}`);
+  });
+  api.post.mockRejectedValueOnce(new Error('Network Error')).mockImplementationOnce(async () => {
+    order = { ...order, status: 'SENT', revision: 3, total_amount: '150.00' };
+    return { data: order, status: 201 };
+  });
+  await act(async () => { view = create(<RestaurantOrders user={waiter} />); });
+  const add = view.root.findAllByType('button').find((button) =>
+    button.children.some((child) => typeof child === 'string' && child.trim() === 'Add items'));
+  await act(async () => { add.props.onClick(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(view.root.findAllByProps({ 'aria-label': 'Table reference' })).toHaveLength(0);
+  await act(async () => { view.root.findByProps({ 'aria-label': 'Add Tea' }).props.onClick(); });
+  await act(async () => { await view.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
+  const first = api.post.mock.calls[0];
+  expect(first[0]).toBe('/restaurant-orders/order-1/add-items/');
+  expect(first[1]).toMatchObject({
+    expected_status: 'SERVED', revision: 2,
+    items: [{ product: menuItem.id, quantity: 1, notes: '' }],
+  });
+  expect(first[1].client_reference).toBeTruthy();
+  expect(view.root.findAllByType('button').find((button) => button.children.includes('Discard & return')).props.disabled).toBe(true);
+  await act(async () => { await view.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
+  expect(api.post.mock.calls[1]).toEqual(first);
+  expect(JSON.stringify(view.toJSON())).toContain('Sent to kitchen');
+});
+
+it('kitchen sends the observed revision when marking an additional round ready', async () => {
+  const cook = { ...user, permissions: ['restaurant.kitchen.view', 'restaurant.kitchen.ready'] };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/restaurant-orders/kitchen/') return paginated([{
+      id: 'ticket-1', order_number: 'R-001', table_reference: 'T1', status: 'SENT', revision: 4,
+      items: [{ id: 1, product_name: 'Tea', quantity: 1, addition: 'new-round', preparation_status: 'SENT' }],
+    }]);
+    throw new Error(`Unexpected endpoint: ${path}`);
+  });
+  api.post.mockResolvedValue({ data: { status: 'READY' } });
+  await act(async () => { view = create(<KitchenDisplay user={cook} />); });
+  expect(JSON.stringify(view.toJSON())).toContain('Additional item');
+  const mark = view.root.findAllByType('button').find((button) => button.children.includes('Mark ready'));
+  await act(async () => { await mark.props.onClick(); });
+  expect(api.post).toHaveBeenCalledWith('/restaurant-orders/ticket-1/ready/', { revision: 4 });
+});

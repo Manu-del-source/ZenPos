@@ -17,3 +17,12 @@
 ## Upgrade
 
 Existing menu entries have no recipe until a manager configures one. Historical and already-dispatched orders are not retroactively consumed; future kitchen dispatches use the recipe then configured. Changing or clearing a recipe does not modify previously dispatched orders. No automatic unit conversion or nested recipes, waste reversal, or live payment-provider testing is included.
+
+
+## Additional rounds on an existing order
+
+Waiters may open **Add items** on an unbilled order. Adding to an open draft does not move stock until its first kitchen dispatch. Adding to an already dispatched, ready or served-but-unbilled order immediately sends the new lines to the kitchen; only those lines consume recipe ingredients. Previously ready or served lines keep their own preparation status, prices and ingredient cost snapshots.
+
+The server checks the observed order revision and state, and uses a unique addition reference to return the same order if a connection drops after saving. A stale kitchen ticket cannot acknowledge a later round. The bill remains one tab for the table and cannot be created until all lines are served; once any bill is created (even before M-Pesa settlement), no new rounds are accepted. If the order has already served items, cancelling the entire tab is prohibited. A waiter must let all pending lines become ready before marking the remaining lines served.
+
+At upgrade, existing line preparation statuses follow their parent order status. Prior ledger entries and recipe snapshots are untouched. Older clients that omit the revision continue working on original, unmodified orders, but must refresh/update to act on any order with added items. Table transfers, split bills, individual-line cancellation and partial service acknowledgement are not part of this change.

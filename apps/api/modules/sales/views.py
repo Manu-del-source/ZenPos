@@ -35,9 +35,11 @@ from .serializers import (
     RestaurantCheckoutSaleSerializer,
     RestaurantCheckoutSerializer,
     RestaurantMenuItemSerializer,
+    RestaurantOrderAdditionSerializer,
     RestaurantOrderSerializer,
     SaleReturnSerializer,
     SaleSerializer,
+    require_order_revision,
 )
 from .services import complete_return, void_sale
 from .settlement import fully_paid_sales
@@ -454,6 +456,7 @@ class RestaurantOrderViewSet(
     required_permissions = ("restaurant.orders.view",)
     required_permissions_by_action = {
         "create": ("restaurant.orders.view", "restaurant.orders.create"),
+        "add_items": ("restaurant.orders.view", "restaurant.orders.create"),
         "send": ("restaurant.orders.view", "restaurant.orders.create"),
         "serve": ("restaurant.orders.view", "restaurant.orders.serve"),
         "cancel": ("restaurant.orders.view", "restaurant.orders.cancel"),
@@ -591,17 +594,47 @@ class RestaurantOrderViewSet(
             },
         )
 
+    @action(detail=True, methods=["post"], url_path="add-items")
+    def add_items(self, request, pk=None):
+        """Append one idempotent round under the same row lock as checkout."""
+        visible = self.get_object()
+        data = RestaurantOrderAdditionSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        with transaction.atomic():
+            order = RestaurantOrder.objects.select_for_update().get(pk=visible.pk)
+            replay = data.append(order, request=request)
+            return Response(self.get_serializer(order).data, status=200 if replay else 201)
+
     def _transition(self, request, target_status, timestamp_field=None):
         visible = self.get_object()
         with transaction.atomic():
             order = RestaurantOrder.objects.select_for_update().get(pk=visible.pk)
+            require_order_revision(order, request.data)
             if not order.can_transition_to(target_status):
                 return Response(
                     {"detail": f"Cannot move an order from {order.status} to {target_status}."},
                     status=HTTP_BAD_REQUEST,
                 )
-            if target_status == RestaurantOrder.Status.SENT:
-                consume_recipe_ingredients(order, request=request)
+            # A second round never re-prepares or re-serves older lines.
+            statuses = RestaurantOrder.Status
+            if target_status == statuses.CANCELLED:
+                if order.items.filter(preparation_status=statuses.SERVED).exists():
+                    raise ValidationError(
+                        {"detail": "Previously served items cannot be cancelled with this order."}
+                    )
+                order.items.update(preparation_status=statuses.CANCELLED)
+            else:
+                previous_line_state = {
+                    statuses.SENT: statuses.OPEN,
+                    statuses.READY: statuses.SENT,
+                    statuses.SERVED: statuses.READY,
+                }[target_status]
+                pending = order.items.filter(preparation_status=previous_line_state)
+                if not pending.exists():
+                    raise ValidationError({"detail": "No items are awaiting this action."})
+                if target_status == statuses.SENT:
+                    consume_recipe_ingredients(order, request=request, lines=pending)
+                pending.update(preparation_status=target_status)
             before = order.status
             order.status = target_status
             fields = ["status", "updated_at"]
@@ -640,8 +673,12 @@ class RestaurantOrderViewSet(
                         {"payment_method": "This order already has a bill. Reload it."}
                     )
                 return Response(self.get_serializer(order).data)
-            if order.status != RestaurantOrder.Status.SERVED:
-                raise ValidationError({"detail": "Mark the order served before checkout."})
+            require_order_revision(order, request.data)
+            if (
+                order.status != RestaurantOrder.Status.SERVED
+                or order.items.exclude(preparation_status=RestaurantOrder.Status.SERVED).exists()
+            ):
+                raise ValidationError({"detail": "Mark all order items served before checkout."})
             if not order.branch.is_active or not order.business_unit.is_active:
                 raise ValidationError(
                     {"detail": "The order's branch and department must be active."}

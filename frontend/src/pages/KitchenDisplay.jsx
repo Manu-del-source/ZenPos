@@ -18,12 +18,13 @@ function KitchenBoard({ unit, user }) {
   const feed = useRestaurantFeed({ endpoint: `${URL}kitchen/`, unit, status: statusFilter, page, revision });
   const refresh = () => setRevision((old) => old + 1);
 
-  async function ready(id) {
+  async function ready(order) {
+    const id = order.id;
     if (working.current || feed.error) return;
     working.current = true;
     setBusy(id);
     try {
-      await api.post(`${URL}${id}/ready/`, {});
+      await api.post(`${URL}${id}/ready/`, order.revision === undefined ? {} : { revision: order.revision });
       toast.success('Order marked ready.');
     } catch (err) {
       toast.error(apiError(err, 'Could not mark ready. Check the queue before retrying.'));
@@ -61,13 +62,14 @@ function KitchenBoard({ unit, user }) {
                 <ul className="divide-y divide-slate-200">{order.items.map((item) => (
                   <li key={item.id} className="py-3">
                     <div className="flex items-baseline gap-3"><strong className="text-2xl">{item.quantity}×</strong>
-                      <span className="text-lg font-semibold">{item.product_name}</span></div>
+                      <span className="text-lg font-semibold">{item.product_name}</span>
+                      {item.addition && <span className="rounded bg-slate-100 px-2 py-1 text-xs font-semibold">Additional item</span>}</div>
                     {item.notes && <p className="mt-1 rounded-md bg-amber-50 p-2 font-semibold text-amber-800">{item.notes}</p>}
                   </li>
                 ))}</ul>
                 {status === 'SENT' && hasPermission(user, 'restaurant.kitchen.ready') &&
                   <button type="button" className="btn-primary w-full" disabled={Boolean(busy) || Boolean(feed.error)}
-                    onClick={() => ready(order.id)}>{busy === order.id ? 'Updating…' : 'Mark ready'}</button>}
+                    onClick={() => ready(order)}>{busy === order.id ? 'Updating…' : 'Mark ready'}</button>}
               </article>
             ))}
             {!feed.loading && !feed.rows.some((order) => order.status === status) && <p className="text-sm text-slate-500">No tickets on this page.</p>}

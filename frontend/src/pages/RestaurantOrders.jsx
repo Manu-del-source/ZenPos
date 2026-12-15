@@ -13,11 +13,11 @@ const URL = '/restaurant-orders/';
 const reference = () => Array.from(crypto.getRandomValues(new Uint32Array(4)),
   (value) => value.toString(16).padStart(8, '0')).join('');
 
-function OrderComposer({ branch, unit, revision, onCreated, onDirty }) {
+function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, onCloseAddition }) {
   const [orderType, setOrderType] = useState('DINE_IN');
   const [table, setTable] = useState('');
   const [tablePage, setTablePage] = useState(1);
-  const tableFeed = useRestaurantFeed({ endpoint: '/restaurant-tables/', unit, page: tablePage, revision });
+  const tableFeed = useRestaurantFeed({ endpoint: '/restaurant-tables/', unit: addition ? '' : unit, page: tablePage, revision });
   const freeTable = tableFeed.rows.some((row) => row.id === table && row.is_active && !row.occupied);
   const [items, setItems] = useState([]);
   const [query, setQuery] = useState('');
@@ -31,6 +31,7 @@ function OrderComposer({ branch, unit, revision, onCreated, onDirty }) {
   const [error, setError] = useState('');
   const busy = useRef(false);
   const locked = Boolean(pending) || saving;
+  const needsTable = !addition && orderType === 'DINE_IN';
 
   useEffect(() => { onDirty(items.length > 0 || Boolean(pending)); }, [items.length, pending, onDirty]);
   useEffect(() => {
@@ -61,14 +62,15 @@ function OrderComposer({ branch, unit, revision, onCreated, onDirty }) {
   async function submit(event) {
     event.preventDefault();
     if (busy.current) return;
-    if (!pending && (!items.length || (orderType === 'DINE_IN' && (!freeTable || tableFeed.error || tableFeed.loading)) ||
+    if (!pending && (!items.length || (needsTable && (!freeTable || tableFeed.error || tableFeed.loading)) ||
       items.some((line) => !Number.isSafeInteger(Number(line.quantity)) || Number(line.quantity) < 1))) {
-      setError('Add order items, valid quantities and a table for dine-in orders.');
+      setError(addition ? 'Add items with valid quantities.' : 'Add order items, valid quantities and a table for dine-in orders.');
       return;
     }
     const payload = pending || {
-      branch, business_unit: unit, client_reference: reference(), order_type: orderType,
-      table: orderType === 'DINE_IN' ? table : null,
+      ...(addition ? { revision: addition.revision ?? 0, expected_status: addition.status } :
+        { branch, business_unit: unit, order_type: orderType, table: orderType === 'DINE_IN' ? table : null }),
+      client_reference: reference(),
       items: items.map((line) => ({ product: line.product, quantity: Number(line.quantity), notes: line.notes.trim() })),
     };
     busy.current = true;
@@ -76,18 +78,18 @@ function OrderComposer({ branch, unit, revision, onCreated, onDirty }) {
     setError('');
     setPending(payload);
     try {
-      const { data } = await api.post(URL, payload);
+      const { data } = await api.post(addition ? `${URL}${addition.id}/add-items/` : URL, payload);
       setPending(null);
       clear();
       onCreated(data);
     } catch (err) {
       // Validation rejected the request; editing is safe. For uncertain network
       // and server failures, freeze the exact payload and retry its reference.
-      if ([400, 403, 404].includes(err?.response?.status)) {
+      if ([400, 403, 404, 409].includes(err?.response?.status)) {
         setPending(null);
         setError(apiError(err, 'Order was rejected.'));
       } else {
-        setError('Order confirmation was not received. Retry this same saved reference; do not create another order for these items.');
+        setError('Confirmation was not received. Retry this exact request; do not create another order or round for these items.');
       }
     } finally { busy.current = false; setSaving(false); }
   }
@@ -95,10 +97,12 @@ function OrderComposer({ branch, unit, revision, onCreated, onDirty }) {
   return (
     <form className="panel space-y-4 p-4 sm:p-5" onSubmit={submit}>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-lg font-bold">New order</h2>
-        <button type="button" className="btn-secondary" disabled={locked || !items.length} onClick={clear}>Clear draft</button>
+        <h2 className="text-lg font-bold">{addition ? `Add items · ${addition.table_reference || addition.order_number}` : 'New order'}</h2>
+        {addition ? <button type="button" className="btn-secondary" disabled={locked} onClick={onCloseAddition}>Discard & return</button> :
+          <button type="button" className="btn-secondary" disabled={locked || !items.length} onClick={clear}>Clear draft</button>}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      {addition && <p className="text-sm text-slate-500">{addition.order_number} · {money(addition.total_amount)} current total. {addition.status === 'OPEN' ? 'New items will be added to the draft.' : 'New items will be sent directly to the kitchen.'}</p>}
+      {!addition && <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-bold text-slate-500">Order type
           <select className="input mt-1 w-full" value={orderType} disabled={locked}
             onChange={(event) => { setOrderType(event.target.value); setTable(''); }}>
@@ -122,7 +126,7 @@ function OrderComposer({ branch, unit, revision, onCreated, onDirty }) {
           {!locked && (tableFeed.count > 24 || tablePage > 1) &&
             <OrderPager page={tablePage} count={tableFeed.count} onChange={(page) => { setTable(''); setTablePage(page); }} />}
         </div>}
-      </div>
+      </div>}
       <label className="block text-xs font-bold text-slate-500">Search menu
         <input className="input mt-1 w-full" value={query} disabled={locked}
           onChange={(event) => { setQuery(event.target.value); setProductPage(1); }} placeholder="Search by name or SKU" />
@@ -163,14 +167,14 @@ function OrderComposer({ branch, unit, revision, onCreated, onDirty }) {
       </div>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       <p className="text-xs text-slate-500">Menu prices are indicative. The server calculates the order total and tax when saved.</p>
-      <button type="submit" disabled={saving || (!pending && (!items.length || (orderType === 'DINE_IN' && (!freeTable || tableFeed.loading || Boolean(tableFeed.error)))))} className="btn-primary w-full">
-        {saving ? 'Saving…' : pending ? 'Retry same order' : 'Create order'}
+      <button type="submit" disabled={saving || (!pending && (!items.length || (needsTable && (!freeTable || tableFeed.loading || Boolean(tableFeed.error)))))} className="btn-primary w-full">
+        {saving ? 'Saving…' : pending ? 'Retry same request' : addition ? (addition.status === 'OPEN' ? 'Add to order' : 'Add & send to kitchen') : 'Create order'}
       </button>
     </form>
   );
 }
 
-function OrderQueue({ unit, user, revision, refresh }) {
+function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked, adding }) {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [busyId, setBusyId] = useState('');
@@ -180,7 +184,7 @@ function OrderQueue({ unit, user, revision, refresh }) {
   const feed = useRestaurantFeed({ endpoint: URL, unit, status, page, revision });
 
   async function transition(order, action) {
-    if (working.current || feed.error) return;
+    if (working.current || feed.error || adding) return;
     if (action === 'cancel' && (cancelling !== order.id || !reason.trim())) {
       setCancelling(order.id);
       setReason('');
@@ -189,7 +193,9 @@ function OrderQueue({ unit, user, revision, refresh }) {
     working.current = true;
     setBusyId(order.id);
     try {
-      await api.post(`${URL}${order.id}/${action}/`, action === 'cancel' ? { reason: reason.trim() } : {});
+      const payload = order.revision === undefined ? {} : { revision: order.revision };
+      if (action === 'cancel') payload.reason = reason.trim();
+      await api.post(`${URL}${order.id}/${action}/`, payload);
       toast.success('Order updated.');
       setCancelling('');
       setReason('');
@@ -225,25 +231,31 @@ function OrderQueue({ unit, user, revision, refresh }) {
           </div>
           <ul className="space-y-1 text-sm">{order.items.map((item) => <li key={item.id}>
             {item.quantity} × {item.product_name}{item.notes && <span className="ml-2 text-slate-500">— {item.notes}</span>}
+            {item.preparation_status && <span className="ml-2 text-xs text-slate-500">{statusText[item.preparation_status] || item.preparation_status}</span>}
           </li>)}</ul>
           <div className="flex flex-wrap gap-2">
-            {orderActions(order.status, user).map((action) => (
+            {hasPermission(user, 'restaurant.orders.create') && order.billing?.status === 'UNBILLED' &&
+              ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
+              <button type="button" className="btn-secondary" disabled={composerLocked || Boolean(busyId) || Boolean(feed.error) || feed.loading}
+                onClick={() => onAddItems(order)}><Plus size={16} /> Add items</button>}
+            {orderActions(order.status, user).filter((action) => action.key !== 'cancel' ||
+              !order.items.some((item) => item.preparation_status === 'SERVED')).map((action) => (
               <button key={action.key} type="button" className={action.key === 'cancel' ? 'btn-secondary text-red-500' : 'btn-primary'}
-                disabled={Boolean(busyId) || Boolean(feed.error) || feed.loading}
+                disabled={adding || Boolean(busyId) || Boolean(feed.error) || feed.loading}
                 onClick={() => transition(order, action.key)}>
                 {busyId === order.id ? 'Updating…' : action.label}
               </button>
             ))}
           </div>
-          {order.status === 'SERVED' && <RestaurantBilling order={order} user={user} refresh={refresh}
-            disabled={Boolean(busyId) || Boolean(feed.error) || feed.loading} />}
+          {order.status === 'SERVED' && <RestaurantBilling key={order.revision ?? 0} order={order} user={user} refresh={refresh}
+            disabled={adding || Boolean(busyId) || Boolean(feed.error) || feed.loading} />}
           {cancelling === order.id && <div className="space-y-2 rounded-lg bg-slate-100 p-3">
             {order.status !== 'OPEN' && <p className="text-xs text-slate-600">Recipe ingredients committed to the kitchen will not be returned to stock automatically.</p>}
             <label className="block text-xs font-bold">Cancellation reason
               <input className="input mt-1 w-full" value={reason} maxLength={255} onChange={(event) => setReason(event.target.value)} />
             </label>
             <div className="flex gap-2">
-              <button type="button" className="btn-secondary" disabled={!reason.trim() || Boolean(busyId) || Boolean(feed.error)}
+              <button type="button" className="btn-secondary" disabled={adding || !reason.trim() || Boolean(busyId) || Boolean(feed.error)}
                 onClick={() => transition(order, 'cancel')}>Confirm cancellation</button>
               <button type="button" className="btn-secondary" onClick={() => setCancelling('')}>Keep order</button>
             </div>
@@ -260,6 +272,7 @@ export default function RestaurantOrders({ user }) {
   const [dirty, setDirty] = useState(false);
   const [revision, setRevision] = useState(0);
   const [newOrderKey, setNewOrderKey] = useState('');
+  const [addition, setAddition] = useState(null);
   const refresh = () => setRevision((old) => old + 1);
   const canCreate = hasPermission(user, 'restaurant.orders.create');
 
@@ -268,11 +281,23 @@ export default function RestaurantOrders({ user }) {
       <header className="flex items-center gap-3"><Utensils size={28} />
         <div><h1 className="page-title">Restaurant orders</h1><p className="page-subtitle">Take, prepare, serve and settle orders.</p></div>
       </header>
-      <WorkspacePicker workspace={workspace} locked={dirty} />
+      <WorkspacePicker workspace={workspace} locked={dirty || Boolean(addition)} />
       {workspace.unit && <div className={`grid gap-5 ${canCreate ? 'xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : ''}`}>
-        {canCreate && <OrderComposer key={workspace.unit} branch={workspace.branch} unit={workspace.unit} revision={revision}
-          onDirty={setDirty} onCreated={(order) => { setNewOrderKey(order.id || order.order_number); toast.success(`Order ${order.order_number} saved. Send it from the order list.`); refresh(); }} />}
-        <OrderQueue key={`${workspace.unit}:${newOrderKey}`} unit={workspace.unit} user={user} revision={revision} refresh={refresh} />
+        {canCreate && <OrderComposer key={`${workspace.unit}:${addition?.id || 'new'}`} branch={workspace.branch} unit={workspace.unit}
+          revision={revision} addition={addition}
+          onCloseAddition={() => { setAddition(null); setDirty(false); refresh(); }}
+          onDirty={setDirty} onCreated={(order) => {
+            if (addition) {
+              toast.success(order.status === 'OPEN' ? 'Items added to the draft.' : 'Items added. Check the kitchen and order status.');
+              setAddition(null); setDirty(false);
+            } else {
+              setNewOrderKey(order.id || order.order_number);
+              toast.success(`Order ${order.order_number} saved. Send it from the order list.`);
+            }
+            refresh();
+          }} />}
+        <OrderQueue key={`${workspace.unit}:${newOrderKey}`} unit={workspace.unit} user={user} revision={revision} refresh={refresh}
+          composerLocked={dirty || Boolean(addition)} adding={Boolean(addition)} onAddItems={setAddition} />
       </div>}
     </div>
   );
