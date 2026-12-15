@@ -24,11 +24,11 @@ enforced on every new endpoint.
 ## Phase 1 — Restaurant workflows
 
 ### 1.1 Table transfers with occupied-table validation
-- [ ] `POST /api/v2/restaurant-orders/{id}/transfer/` moves an unbilled dine-in
+- [x] `POST /api/v2/restaurant-orders/{id}/transfer/` moves an unbilled dine-in
       order to another active table in the same department.
-- [ ] Destination table is row-locked and refused when occupied by another
+- [x] Destination table is row-locked and refused when occupied by another
       open tab; source table is freed atomically.
-- [ ] Audit log records old and new table; permission `restaurant.orders.create`.
+- [x] Audit log records old and new table; permission `restaurant.orders.create`.
 
 ### 1.2 Split bills (items / customers / amount)
 - [ ] Split tender on restaurant checkout (`SPLIT` payment method: multiple
@@ -42,27 +42,27 @@ enforced on every new endpoint.
 - [ ] Permission, revision guard and audit logging on split/unsplit actions.
 
 ### 1.3 Individual item cancellation (permission, reason, audit log)
-- [ ] `POST /api/v2/restaurant-orders/{id}/items/{item_id}/cancel/` with a
+- [x] `POST /api/v2/restaurant-orders/{id}/items/{item_id}/cancel/` with a
       mandatory reason; permission `restaurant.orders.cancel`.
-- [ ] Cancelling a dispatched line keeps recipe consumption (ingredients were
+- [x] Cancelling a dispatched line keeps recipe consumption (ingredients were
       used); cancelling a draft line prevents consumption.
-- [ ] Order totals, revision, status and linked item state are recomputed under
+- [x] Order totals, revision, status and linked item state are recomputed under
       a row lock; audit log records item, reason, before/after totals.
-- [ ] Cancelling the last active item cancels the order.
-- [ ] Completed retail sales are corrected through the authorised return flow
+- [x] Cancelling the last active item cancels the order.
+- [x] Completed retail sales are corrected through the authorised return flow
       (`SaleReturn`: request → authorise → complete) — financial records are
       never edited in place.
 
 ### 1.4 Kitchen order updates and preparation tracking (partial acknowledgement)
-- [ ] Per-line kitchen ready: `POST /api/v2/restaurant-orders/{id}/items/{item_id}/ready/`
+- [x] Per-line kitchen ready: `POST /api/v2/restaurant-orders/{id}/items/{item_id}/ready/`
       (permission `restaurant.kitchen.ready`).
-- [ ] Per-line service: `POST /api/v2/restaurant-orders/{id}/items/{item_id}/serve/`
+- [x] Per-line service: `POST /api/v2/restaurant-orders/{id}/items/{item_id}/serve/`
       (permission `restaurant.orders.serve`).
-- [ ] Kitchen tickets show every active line of the current round with its own
+- [x] Kitchen tickets show every active line of the current round with its own
       preparation status.
-- [ ] Order status is derived from line state (SENT → READY → SERVED) so the
+- [x] Order status is derived from line state (SENT → READY → SERVED) so the
       next workflow step unlocks as soon as the last line reaches it.
-- [ ] Frontend kitchen display exposes per-item ready controls.
+- [x] Frontend kitchen display exposes per-item ready controls.
 
 ### 1.5 Restaurant billing, receipts and payment reconciliation
 - [x] Cash checkout, M-Pesa settlement through verified provider callbacks,
