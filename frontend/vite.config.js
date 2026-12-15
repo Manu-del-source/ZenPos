@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react';
 // and by `manage.py runserver` in development. `VITE_DEV_API_TARGET` overrides
 // the dev target for a remote API; the default matches the documented runbook.
 const devApiTarget = process.env.VITE_DEV_API_TARGET || 'http://127.0.0.1:8000';
+const devAllowedHosts = (process.env.VITE_DEV_ALLOWED_HOSTS || '').split(',').map(host => host.trim()).filter(Boolean);
 
 export default defineConfig({
   plugins: [react()],
@@ -13,11 +14,11 @@ export default defineConfig({
   // injected, which is the whole point of keeping them browser-free.
   test: {
     environment: 'node',
-    include: ['src/**/*.test.{js,jsx}', 'tests/**/*.test.js'],
+    include: ['src/**/*.test.{js,jsx}', 'tests/**/*.test.{js,jsx}'],
   },
   server: {
-    host: '0.0.0.0',
-    allowedHosts: true,
+    host: process.env.VITE_DEV_HOST || '127.0.0.1',
+    allowedHosts: devAllowedHosts,
     proxy: {
       '/api': {
         target: devApiTarget,
@@ -28,3 +29,4 @@ export default defineConfig({
     },
   },
 });
+

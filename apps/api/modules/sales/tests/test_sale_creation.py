@@ -522,6 +522,13 @@ def order_payload(branch, unit, product, **overrides):
 
 @pytest.mark.django_db
 class TestRestaurantOrders:
+    @pytest.fixture(autouse=True)
+    def enable_restaurant_business(self, organization):
+        # Restaurant orders are only available to restaurant/hybrid tenants.
+        # Keep the existing lifecycle tests in a business with both departments.
+        organization.business_type = Organization.BusinessType.HYBRID
+        organization.save(update_fields=["business_type"])
+
     def test_create_order_prices_from_shared_catalogue_without_deducting_stock(
         self, authenticated_client, branch, restaurant_unit, product
     ):
@@ -632,7 +639,7 @@ class TestRestaurantOrders:
     def test_non_restaurant_business_unit_is_rejected(
         self, authenticated_client, branch, product
     ):
-        retail = branch.business_units.get(code="retail")
+        retail = branch.business_units.get(unit_type=BusinessUnit.UnitType.RETAIL)
         response = authenticated_client.post(
             ORDERS_URL,
             order_payload(branch, retail, product),
@@ -653,6 +660,7 @@ class TestRestaurantOrders:
         )
 
         assert response.status_code == 400
+        assert "items" in response.data
         assert RestaurantOrder.objects.count() == 0
 
     def test_order_list_is_tenant_scoped(self, authenticated_client, rival_user):
