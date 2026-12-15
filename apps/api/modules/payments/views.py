@@ -463,6 +463,12 @@ def match_till_transaction(request):
             if branch_ids and sale.branch_id and sale.branch_id not in branch_ids:
                 return Response({"detail": "You do not have access to this sale's branch."}, status=403)  # noqa: E501
 
+            if hasattr(sale, "restaurant_order"):
+                return Response(
+                    {"detail": "Restaurant bills must use their original cash or STK checkout."},
+                    status=400,
+                )
+
             try:
                 incoming = IncomingTillTransaction.objects.select_for_update().select_related("account").get(  # noqa: E501
                     pk=transaction_id, account__organization=organization,
@@ -537,3 +543,4 @@ def match_till_transaction(request):
         "amount": str(payment.amount),
         "outstanding_after": str(outstanding - payment.amount),
     }, status=200)
+

@@ -116,6 +116,12 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
             )
 
         sale = attrs["sale"]
+        # A restaurant bill keeps its selected method. A cash fallback on a
+        # failed M-Pesa sale could bypass the reservation and shift ledger.
+        if hasattr(sale, "restaurant_order") and method != sale.payment_method:
+            raise serializers.ValidationError(
+                {"method": "Use the restaurant bill's original payment method."}
+            )
 
         if attrs.get("amount") is not None and method != Payment.Method.CASH:
             raise serializers.ValidationError(
@@ -131,19 +137,12 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
         # legs count as unpaid — the money is not in yet.
         outstanding = outstanding_for(sale)
         if outstanding <= 0:
-            raise serializers.ValidationError(
-                {"sale": "This sale is already fully paid."}
-            )
+            raise serializers.ValidationError({"sale": "This sale is already fully paid."})
 
         leg_amount = attrs.get("amount") or outstanding
         if leg_amount > outstanding:
             raise serializers.ValidationError(
-                {
-                    "amount": (
-                        f"That amount exceeds the outstanding balance of "
-                        f"{outstanding}."
-                    )
-                }
+                {"amount": (f"That amount exceeds the outstanding balance of {outstanding}.")}
             )
 
         # A split is declared at sale time. A sale that is not a split keeps
@@ -168,9 +167,7 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
             payment.method == Payment.Method.MPESA for payment in live
         ):
             raise serializers.ValidationError(
-                {
-                    "sale": "This sale already has an M-Pesa payment in flight or completed."
-                }
+                {"sale": "This sale already has an M-Pesa payment in flight or completed."}
             )
 
         return attrs

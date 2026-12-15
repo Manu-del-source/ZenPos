@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Plus, RefreshCw, Trash2, Utensils } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
+import RestaurantBilling from '../components/restaurant/RestaurantBilling';
 import { hasPermission, orderActions } from '../lib/restaurantAccess';
 import {
   money, OrderPager, rowsOf, statusText, useRestaurantFeed,
@@ -218,6 +219,8 @@ function OrderQueue({ unit, user, revision, refresh }) {
               </button>
             ))}
           </div>
+          {order.status === 'SERVED' && <RestaurantBilling order={order} user={user} refresh={refresh}
+            disabled={Boolean(busyId) || Boolean(feed.error) || feed.loading} />}
           {cancelling === order.id && <div className="space-y-2 rounded-lg bg-slate-100 p-3">
             <label className="block text-xs font-bold">Cancellation reason
               <input className="input mt-1 w-full" value={reason} maxLength={255} onChange={(event) => setReason(event.target.value)} />
@@ -246,7 +249,7 @@ export default function RestaurantOrders({ user }) {
   return (
     <div className="page-shell space-y-5 p-4 sm:p-6">
       <header className="flex items-center gap-3"><Utensils size={28} />
-        <div><h1 className="page-title">Restaurant orders</h1><p className="page-subtitle">Take, send and serve orders. Checkout settlement is not yet connected.</p></div>
+        <div><h1 className="page-title">Restaurant orders</h1><p className="page-subtitle">Take, prepare, serve and settle orders.</p></div>
       </header>
       <WorkspacePicker workspace={workspace} locked={dirty} />
       {workspace.unit && <div className={`grid gap-5 ${canCreate ? 'xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : ''}`}>

@@ -80,3 +80,76 @@ it('kitchen staff receive preparation tickets and mark them ready without prices
   expect(api.post).toHaveBeenCalledWith('/restaurant-orders/ticket-1/ready/', {});
   expect(view.root.findAllByType('button').some((button) => button.children.includes('Mark ready'))).toBe(false);
 });
+
+it('cashier settles served order from the saved bill and can recover the paid receipt', async () => {
+  const cashier = { ...user, username: 'cashier', permissions: ['restaurant.orders.view', 'sales.create', 'sales.view'] };
+  let billing = { status: 'UNBILLED' };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/tills/') return paginated([{ id: 'till-1', branch: branch.id, name: 'Restaurant till', is_active: true, open_session: { opened_by: 'cashier' } }]);
+    if (path === '/restaurant-orders/') return paginated([{
+      id: 'order-1', order_number: 'R-1', branch: branch.id, status: 'SERVED', table_reference: 'T1',
+      total_amount: '100.00', items: [{ id: 1, product_name: 'Tea', quantity: 2 }], billing,
+    }]);
+    throw new Error('Unexpected request');
+  });
+  api.post.mockImplementation(async () => {
+    billing = { status: 'PAID', sale_id: 'sale-1', sale_number: 'SALE-1' };
+    return { data: { billing }, status: 201 };
+  });
+  await act(async () => { view = create(<RestaurantOrders user={cashier} />); });
+  const checkout = view.root.findAllByType('button').find((button) => button.children.includes('Checkout'));
+  await act(async () => { checkout.props.onClick(); });
+  const field = view.root.findByProps({ 'aria-label': 'Restaurant cash received' });
+  await act(async () => { field.props.onChange({ target: { value: '150.00' } }); });
+  await act(async () => { await view.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
+  expect(api.post).toHaveBeenCalledWith('/restaurant-orders/order-1/checkout/', {
+    cash_received: '150.00', payment_method: 'CASH', till: 'till-1',
+  });
+  expect(JSON.stringify(view.toJSON())).toContain('Paid');
+  expect(view.root.findAllByType('button').some((button) => button.children.includes('View receipt'))).toBe(true);
+});
+
+it('cashier sends STK only for an existing unpaid bill and cannot repeat while pending', async () => {
+  const cashier = { ...user, username: 'cashier', permissions: ['restaurant.orders.view', 'sales.create', 'sales.view'] };
+  let billing = { status: 'UNPAID', sale_id: 'sale-1', payment_method: 'MPESA' };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/restaurant-orders/') return paginated([{
+      id: 'order-1', order_number: 'R-1', branch: branch.id, status: 'SERVED', total_amount: '100.00', items: [], billing,
+    }]);
+    if (path === '/payments/pay-1/') return { data: { status: 'PENDING' } };
+    throw new Error('Unexpected request');
+  });
+  api.post.mockImplementation(async () => {
+    billing = { ...billing, status: 'PENDING', pending_payment_id: 'pay-1' };
+    return { data: { id: 'pay-1', status: 'PENDING' } };
+  });
+  await act(async () => { view = create(<RestaurantOrders user={cashier} />); });
+  await act(async () => { view.root.findByProps({ 'aria-label': 'Restaurant M-Pesa phone' }).props.onChange({ target: { value: '0722000000' } }); });
+  await act(async () => { await view.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
+  expect(api.post).toHaveBeenCalledWith('/payments/', { sale: 'sale-1', method: 'MPESA', phone: '0722000000' });
+  expect(JSON.stringify(view.toJSON())).not.toContain('0722000000');
+  expect(view.root.findAllByType('form')).toHaveLength(0);
+  const check = view.root.findAllByType('button').find((button) => button.children.includes('Check M-Pesa status'));
+  expect(check).toBeTruthy();
+  await act(async () => { await check.props.onClick(); });
+  expect(api.get).toHaveBeenCalledWith('/payments/pay-1/');
+  expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+it('waiter can see payment status but never checkout or send a payment prompt', async () => {
+  const waiter = { ...user, permissions: ['restaurant.orders.view', 'restaurant.orders.serve'] };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    return paginated([{ id: 'order-1', order_number: 'R-1', branch: branch.id, status: 'SERVED',
+      total_amount: '100.00', items: [], billing: { status: 'UNBILLED' } }]);
+  });
+  await act(async () => { view = create(<RestaurantOrders user={waiter} />); });
+  expect(JSON.stringify(view.toJSON())).toContain('Not billed');
+  expect(view.root.findAllByType('button').some((button) => button.children.includes('Checkout'))).toBe(false);
+  expect(api.post).not.toHaveBeenCalled();
+});

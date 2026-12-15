@@ -4,6 +4,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
+from modules.accounts.permissions import user_has_permission_at_branch
 from modules.branches.models import Branch, CashMovement, CashSession, Till
 from modules.branches.services import record_cash_movement
 from modules.catalog.models import Product
@@ -364,6 +365,9 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         """True when this request returned an existing sale instead of a new one."""
         return getattr(self, "_replayed", False)
 
+    def _price_lines(self, items_data):
+        return [compute_line_money(item["product"], item["quantity"]) for item in items_data]
+
     @transaction.atomic
     def create(self, validated_data):
         items_data = validated_data.pop("items")
@@ -378,10 +382,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
                 return existing
         cash_received = validated_data.pop("cash_received", None)
 
-        lines = [
-            compute_line_money(item["product"], item["quantity"])
-            for item in items_data
-        ]
+        lines = self._price_lines(items_data)
         subtotal = sum(line["subtotal"] for line in lines)
         tax_total = sum(line["tax_amount"] for line in lines)
         computed_total = subtotal + tax_total
@@ -748,21 +749,98 @@ class RestaurantOrderItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = RestaurantOrderItem
         fields = (
-            "id", "product", "product_name", "quantity", "notes",
-            "unit_price", "subtotal", "tax_amount", "tax_rate_name",
-            "tax_rate_percent", "line_total",
+            "id",
+            "product",
+            "product_name",
+            "quantity",
+            "notes",
+            "unit_price",
+            "subtotal",
+            "tax_amount",
+            "tax_rate_name",
+            "tax_rate_percent",
+            "line_total",
         )
         read_only_fields = (
-            "id", "product_name", "unit_price", "subtotal", "tax_amount",
-            "tax_rate_name", "tax_rate_percent", "line_total",
+            "id",
+            "product_name",
+            "unit_price",
+            "subtotal",
+            "tax_amount",
+            "tax_rate_name",
+            "tax_rate_percent",
+            "line_total",
         )
 
     def get_line_total(self, obj):
         return obj.subtotal + obj.tax_amount
 
 
+class RestaurantCheckoutSaleSerializer(SaleSerializer):
+    """Only used internally with the server-held restaurant order snapshot.
+
+    The sale creation path still owns inventory, cash ledger, audit and tax
+    accounting. The order's quoted price and tax do not change at checkout.
+    """
+
+    def _price_lines(self, items_data):
+        order = self.context["restaurant_order"]
+        lines = list(order.items.select_related("product").order_by("id"))
+        if len(lines) != len(items_data):
+            raise serializers.ValidationError("The order lines do not match the bill.")
+        priced = []
+        for line, item in zip(lines, items_data, strict=True):
+            if line.product_id != item["product"].pk or line.quantity != item["quantity"]:
+                raise serializers.ValidationError("The order lines do not match the bill.")
+            priced.append(
+                {
+                    "unit_price": line.unit_price,
+                    "unit_cost": _money(item["product"].cost_price),
+                    "quantity": line.quantity,
+                    "subtotal": line.subtotal,
+                    "tax_amount": line.tax_amount,
+                    "tax_rate_name": line.tax_rate_name,
+                    "tax_rate_percent": line.tax_rate_percent,
+                }
+            )
+        return priced
+
+
+class RestaurantCheckoutSerializer(serializers.Serializer):
+    payment_method = serializers.ChoiceField(
+        choices=(Sale.PaymentMethod.CASH, Sale.PaymentMethod.MPESA)
+    )
+    cash_received = serializers.DecimalField(
+        max_digits=14, decimal_places=2, min_value=Decimal("0"), required=False
+    )
+    till = serializers.PrimaryKeyRelatedField(queryset=Till.objects.all())
+
+    def validate(self, attrs):
+        order = self.context["restaurant_order"]
+        till = attrs["till"]
+        if (
+            till.organization_id != order.organization_id
+            or till.branch_id != order.branch_id
+            or not till.is_active
+        ):
+            raise serializers.ValidationError({"till": "Choose an active till at this branch."})
+        if attrs["payment_method"] == Sale.PaymentMethod.CASH:
+            if attrs.get("cash_received", Decimal("-1")) < order.total_amount:
+                raise serializers.ValidationError(
+                    {"cash_received": "Enter sufficient cash received."}
+                )
+        elif "cash_received" in attrs:
+            raise serializers.ValidationError({"cash_received": "Do not enter cash for M-Pesa."})
+        elif order.total_amount != order.total_amount.to_integral_value():
+            raise serializers.ValidationError(
+                {"payment_method": "M-Pesa requires a whole-shilling total. Use cash."}
+            )
+        return attrs
+
+
 class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.ModelSerializer):
     organization_bound_fields = ("branch", "business_unit")
+    billing = serializers.SerializerMethodField()
     branch = serializers.PrimaryKeyRelatedField(queryset=Branch.objects.all())
     business_unit = serializers.PrimaryKeyRelatedField(queryset=BusinessUnit.objects.all())
     client_reference = serializers.CharField(
@@ -773,16 +851,77 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
     class Meta:
         model = RestaurantOrder
         fields = (
-            "id", "order_number", "client_reference", "organization", "branch", "business_unit",
-            "order_type", "table_reference", "status", "subtotal_amount",
-            "tax_amount", "total_amount", "items", "created_by", "created_at",
-            "sent_at", "ready_at", "served_at", "cancelled_at", "cancel_reason",
+            "id",
+            "order_number",
+            "client_reference",
+            "organization",
+            "branch",
+            "business_unit",
+            "order_type",
+            "table_reference",
+            "status",
+            "subtotal_amount",
+            "tax_amount",
+            "total_amount",
+            "items",
+            "created_by",
+            "created_at",
+            "sent_at",
+            "ready_at",
+            "served_at",
+            "cancelled_at",
+            "cancel_reason",
+            "billing",
         )
         read_only_fields = (
-            "id", "order_number", "organization", "status", "subtotal_amount",
-            "tax_amount", "total_amount", "created_by", "created_at", "sent_at",
-            "ready_at", "served_at", "cancelled_at", "cancel_reason",
+            "id",
+            "order_number",
+            "organization",
+            "status",
+            "subtotal_amount",
+            "tax_amount",
+            "total_amount",
+            "created_by",
+            "created_at",
+            "sent_at",
+            "ready_at",
+            "served_at",
+            "cancelled_at",
+            "cancel_reason",
+            "billing",
         )
+
+    def get_billing(self, order):
+        if order.sale_id is None:
+            return {"status": "UNBILLED"}
+        sale = order.sale
+        payments = list(sale.payments.all())
+        paid = sum(
+            (p.amount for p in payments if p.status == Payment.Status.COMPLETED),
+            Decimal("0.00"),
+        )
+        pending = next((p for p in payments if p.status == Payment.Status.PENDING), None)
+        if sale.status == Sale.Status.VOIDED:
+            status = "VOIDED"
+        elif paid >= sale.total_amount:
+            status = "PAID"
+        elif pending:
+            status = "PENDING"
+        elif paid:
+            status = "PARTIAL"
+        elif any(p.status == Payment.Status.FAILED for p in payments):
+            status = "FAILED"
+        else:
+            status = "UNPAID"
+        result = {"status": status}
+        if user_has_permission_at_branch(self.request_user, "sales.view", order.branch_id):
+            result.update(
+                sale_id=str(sale.pk),
+                sale_number=sale.sale_number,
+                payment_method=sale.payment_method,
+                pending_payment_id=str(pending.pk) if pending else None,
+            )
+        return result
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -811,7 +950,8 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
                 {"business_unit": "Choose a business unit belonging to the selected branch."}
             )
         if not unit.is_active or unit.unit_type not in {
-            BusinessUnit.UnitType.RESTAURANT, BusinessUnit.UnitType.CAFE
+            BusinessUnit.UnitType.RESTAURANT,
+            BusinessUnit.UnitType.CAFE,
         }:
             raise serializers.ValidationError(
                 {"business_unit": "Choose an active restaurant or cafe business unit."}
@@ -855,12 +995,10 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
                 {"client_reference": "This reference is unavailable for the requested order."}
             )
         expected = sorted(
-            (str(line["product"].pk), line["quantity"], line.get("notes", ""))
-            for line in items
+            (str(line["product"].pk), line["quantity"], line.get("notes", "")) for line in items
         )
         actual = sorted(
-            (str(line.product_id), line.quantity, line.notes)
-            for line in order.items.all()
+            (str(line.product_id), line.quantity, line.notes) for line in order.items.all()
         )
         if expected != actual:
             raise serializers.ValidationError(
@@ -882,8 +1020,7 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
                 return self._replay(existing, validated_data, items_data)
 
         priced_lines = [
-            compute_line_money(line["product"], line["quantity"])
-            for line in items_data
+            compute_line_money(line["product"], line["quantity"]) for line in items_data
         ]
         subtotal = sum((line["subtotal"] for line in priced_lines), Decimal("0.00"))
         tax_total = sum((line["tax_amount"] for line in priced_lines), Decimal("0.00"))
@@ -922,8 +1059,6 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         return order
 
 
-
-
 class RestaurantMenuItemSerializer(serializers.ModelSerializer):
     """Only the catalogue fields a waiter needs; no costs, stock or price history."""
 
@@ -950,8 +1085,16 @@ class KitchenOrderSerializer(serializers.ModelSerializer):
     class Meta:
         model = RestaurantOrder
         fields = (
-            "id", "order_number", "branch", "business_unit", "order_type",
-            "table_reference", "status", "created_at", "sent_at", "ready_at", "items",
+            "id",
+            "order_number",
+            "branch",
+            "business_unit",
+            "order_type",
+            "table_reference",
+            "status",
+            "created_at",
+            "sent_at",
+            "ready_at",
+            "items",
         )
         read_only_fields = fields
-

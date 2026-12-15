@@ -334,7 +334,7 @@ class RestaurantOrder(BaseModel):
 
     Orders use the shared product catalogue but are operationally attributed to
     a restaurant business unit. Stock is not consumed here: inventory moves
-    only when the order is converted into a paid sale in the checkout phase.
+    when checkout creates a sale (M-Pesa reserves stock until settlement).
     """
 
     class OrderType(models.TextChoices):
@@ -357,15 +357,25 @@ class RestaurantOrder(BaseModel):
     }
 
     organization = models.ForeignKey(
-        "organizations.Organization", related_name="restaurant_orders",
+        "organizations.Organization",
+        related_name="restaurant_orders",
         on_delete=models.PROTECT,
     )
     branch = models.ForeignKey(
-        "branches.Branch", related_name="restaurant_orders",
+        "branches.Branch",
+        related_name="restaurant_orders",
         on_delete=models.PROTECT,
     )
     business_unit = models.ForeignKey(
-        "organizations.BusinessUnit", related_name="restaurant_orders",
+        "organizations.BusinessUnit",
+        related_name="restaurant_orders",
+        on_delete=models.PROTECT,
+    )
+    sale = models.OneToOneField(
+        Sale,
+        related_name="restaurant_order",
+        null=True,
+        blank=True,
         on_delete=models.PROTECT,
     )
     order_number = models.CharField(max_length=40)
@@ -379,7 +389,8 @@ class RestaurantOrder(BaseModel):
     tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, related_name="restaurant_orders_created",
+        settings.AUTH_USER_MODEL,
+        related_name="restaurant_orders_created",
         on_delete=models.PROTECT,
     )
     sent_at = models.DateTimeField(null=True, blank=True)
@@ -422,9 +433,7 @@ class RestaurantOrder(BaseModel):
 class RestaurantOrderItem(models.Model):
     """A priced snapshot of one shared catalogue product on an order."""
 
-    order = models.ForeignKey(
-        RestaurantOrder, related_name="items", on_delete=models.CASCADE
-    )
+    order = models.ForeignKey(RestaurantOrder, related_name="items", on_delete=models.CASCADE)
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)
     quantity = models.PositiveIntegerField()
     notes = models.CharField(max_length=255, blank=True, default="")
@@ -432,9 +441,7 @@ class RestaurantOrderItem(models.Model):
     subtotal = models.DecimalField(max_digits=14, decimal_places=2)
     tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     tax_rate_name = models.CharField(max_length=64, blank=True, default="")
-    tax_rate_percent = models.DecimalField(
-        max_digits=5, decimal_places=2, null=True, blank=True
-    )
+    tax_rate_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
 
     class Meta:
         ordering = ["id"]
