@@ -528,7 +528,7 @@ def test_table_occupancy_cancellation_and_checkout(
     data = payload(unit, product) | {"table": str(table.pk), "table_reference": ""}
     first = manager_client.post(URL, data, format="json")
     assert first.status_code == 201, first.data
-    assert first.data["table"] == str(table.pk)
+    assert first.json()["table"] == str(table.pk)
     assert first.data["table_reference"] == "T1"
     retry = manager_client.post(URL, data, format="json")
     assert retry.status_code == 200, retry.data
