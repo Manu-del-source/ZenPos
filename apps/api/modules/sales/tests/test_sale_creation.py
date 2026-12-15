@@ -5,7 +5,13 @@ import pytest
 from modules.catalog.models import TaxRate
 from modules.inventory.models import BranchStock, InventoryMovement, StockAdjustment
 from modules.organizations.models import BusinessUnit, Organization
-from modules.sales.models import RestaurantOrder, Sale, SaleItem
+from modules.sales.models import (
+    RestaurantMenuEntry,
+    RestaurantOrder,
+    RestaurantTable,
+    Sale,
+    SaleItem,
+)
 
 SALES_URL = "/api/v2/sales/"
 
@@ -498,14 +504,17 @@ ORDERS_URL = "/api/v2/restaurant-orders/"
 
 
 @pytest.fixture
-def restaurant_unit(organization, branch):
-    return BusinessUnit.objects.create(
+def restaurant_unit(organization, branch, product):
+    unit = BusinessUnit.objects.create(
         organization=organization,
         branch=branch,
         name="Restaurant",
         code="restaurant-orders-test",
         unit_type=BusinessUnit.UnitType.RESTAURANT,
     )
+    RestaurantTable.objects.create(business_unit=unit, name="Table 4", capacity=4)
+    RestaurantMenuEntry.objects.create(business_unit=unit, product=product)
+    return unit
 
 
 def order_payload(branch, unit, product, **overrides):
@@ -667,4 +676,5 @@ class TestRestaurantOrders:
         response = manager_client.get(ORDERS_URL)
         assert response.status_code == 200
         assert response.data["count"] == 0
+
 

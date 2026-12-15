@@ -2,7 +2,7 @@ import pytest
 
 from modules.accounts.models import Role, UserBranchAccess, UserRole
 from modules.organizations.models import BusinessUnit, Organization
-from modules.sales.models import RestaurantOrder
+from modules.sales.models import RestaurantMenuEntry, RestaurantOrder, RestaurantTable
 
 pytestmark = pytest.mark.django_db
 
@@ -10,10 +10,10 @@ URL = "/api/v2/restaurant-orders/"
 
 
 @pytest.fixture
-def restaurant_units(organization, branch, other_branch):
+def restaurant_units(organization, branch, other_branch, product):
     organization.business_type = Organization.BusinessType.HYBRID
     organization.save(update_fields=["business_type"])
-    return [
+    units = [
         BusinessUnit.objects.create(
             organization=organization,
             branch=site,
@@ -23,6 +23,10 @@ def restaurant_units(organization, branch, other_branch):
         )
         for site in (branch, other_branch)
     ]
+    for unit in units:
+        RestaurantTable.objects.create(business_unit=unit, name="T1", capacity=4)
+        RestaurantMenuEntry.objects.create(business_unit=unit, product=product, section="Drinks")
+    return units
 
 
 def payload(unit, product, reference="test-ref", quantity=1):
@@ -117,7 +121,9 @@ def test_waiter_kitchen_cashier_have_separate_authority(
     profile = api_client.get("/api/v2/auth/me/")
     assert profile.data["business_type"] == organization.business_type
     assert "sales.create" not in profile.data["permissions"]
-    menu = api_client.get(f"{URL}menu/", {"branch": str(own.branch_id)})
+    menu = api_client.get(
+        f"{URL}menu/", {"branch": str(own.branch_id), "business_unit": str(own.pk)}
+    )
     assert menu.status_code == 200, menu.data
     assert menu.data["results"][0]["id"] == str(product.pk)
     assert "cost_price" not in menu.data["results"][0]
@@ -132,7 +138,12 @@ def test_waiter_kitchen_cashier_have_separate_authority(
 
     api_client.force_authenticate(user=cook)
     assert api_client.get(URL).status_code == 403
-    assert api_client.get(f"{URL}menu/", {"branch": str(own.branch_id)}).status_code == 403
+    assert (
+        api_client.get(
+            f"{URL}menu/", {"branch": str(own.branch_id), "business_unit": str(own.pk)}
+        ).status_code
+        == 403
+    )
     assert api_client.get(f"{URL}kitchen/").data["count"] == 0
     assert api_client.post(URL, payload(own, product, "cook"), format="json").status_code == 403
     assert api_client.post(f"{order_url}send/", {}, format="json").status_code == 403
@@ -200,9 +211,17 @@ def test_waiter_menu_rejects_other_branch_and_invalid_uuid(
     waiter = make_user("limited-waiter", role="WAITER")
     UserBranchAccess.objects.create(user=waiter, branch=own.branch)
     api_client.force_authenticate(user=waiter)
-    assert api_client.get(f"{URL}menu/", {"branch": str(other.branch_id)}).status_code == 403
+    assert (
+        api_client.get(
+            f"{URL}menu/", {"branch": str(other.branch_id), "business_unit": str(other.pk)}
+        ).status_code
+        == 403
+    )
     assert api_client.get(f"{URL}menu/", {"branch": "invalid"}).status_code == 400
-    result = api_client.get(f"{URL}menu/", {"branch": str(own.branch_id), "search": product.sku})
+    result = api_client.get(
+        f"{URL}menu/",
+        {"branch": str(own.branch_id), "business_unit": str(own.pk), "search": product.sku},
+    )
     assert result.status_code == 200, result.data
     assert result.data["count"] == 1
 
@@ -335,12 +354,21 @@ def test_mpesa_checkout_links_unpaid_sale_and_uses_verified_payment_ledger(
     from modules.sales.models import Sale
 
     order_url, _ = served_order(manager_client, restaurant_units[0], product)
+
+    def occupied():
+        response = manager_client.get(
+            "/api/v2/restaurant-tables/", {"business_unit": str(restaurant_units[0].pk)}
+        )
+        assert response.status_code == 200, response.data
+        return response.data["results"][0]["occupied"]
+
     manager_client.force_authenticate(user=cashier)
     data = {"payment_method": "MPESA", "till": str(open_till.pk)}
     first = manager_client.post(f"{order_url}checkout/", data, format="json")
     assert first.status_code == 201, first.data
     billing = first.data["billing"]
     assert billing["status"] == "UNPAID"
+    assert occupied() is True
     sale = Sale.objects.get(pk=billing["sale_id"])
     assert not sale.payments.exists()
     assert manager_client.post(f"{order_url}checkout/", data, format="json").status_code == 200
@@ -364,13 +392,16 @@ def test_mpesa_checkout_links_unpaid_sale_and_uses_verified_payment_ledger(
     )
     pending = manager_client.get(order_url).data["billing"]
     assert pending["status"] == "PENDING"
+    assert occupied() is True
     assert pending["pending_payment_id"] == str(payment.pk)
     payment.status = Payment.Status.FAILED
     payment.save(update_fields=["status"])
     assert manager_client.get(order_url).data["billing"]["status"] == "FAILED"
+    assert occupied() is True
     payment.status = Payment.Status.COMPLETED
     payment.save(update_fields=["status"])
     assert manager_client.get(order_url).data["billing"]["status"] == "PAID"
+    assert occupied() is False
     manager_client.force_authenticate(user=make_user("bill-view-waiter", role="WAITER"))
     assert manager_client.get(order_url).data["billing"] == {"status": "PAID"}
 
@@ -381,6 +412,7 @@ def test_fractional_mpesa_bill_rejected_before_sale_creation(
     from modules.sales.models import Sale
 
     product = make_product(price="100.25")
+    RestaurantMenuEntry.objects.create(business_unit=restaurant_units[0], product=product)
     order_url, _ = served_order(manager_client, restaurant_units[0], product)
     manager_client.force_authenticate(user=cashier)
     response = manager_client.post(
@@ -391,3 +423,196 @@ def test_fractional_mpesa_bill_rejected_before_sale_creation(
     # 2 x 100.25 is 200.50; provider rounding would change the bill.
     assert response.status_code == 400, response.data
     assert Sale.objects.count() == 0
+
+
+TABLES = "/api/v2/restaurant-tables/"
+MENU = "/api/v2/restaurant-menu/"
+
+
+def test_manager_manages_tables_and_menu_but_waiter_cannot(
+    manager_client, make_user, restaurant_units, product, make_product, foreign_product
+):
+    unit, other = restaurant_units
+    table = manager_client.post(
+        TABLES, {"business_unit": str(unit.pk), "name": "T2", "capacity": 6}, format="json"
+    )
+    assert table.status_code == 201, table.data
+    duplicate = manager_client.post(
+        TABLES, {"business_unit": str(unit.pk), "name": "t2", "capacity": 2}, format="json"
+    )
+    assert duplicate.status_code == 400, duplicate.data
+    assert (
+        manager_client.patch(
+            f"{TABLES}{table.data['id']}/", {"business_unit": str(other.pk)}, format="json"
+        ).status_code
+        == 400
+    )
+    assert (
+        manager_client.patch(
+            f"{TABLES}{table.data['id']}/", {"capacity": 8}, format="json"
+        ).status_code
+        == 200
+    )
+
+    new = make_product(name="Coffee")
+    data = {"business_unit": str(unit.pk), "product": str(new.pk), "section": "Drinks"}
+    entry = manager_client.post(MENU, data, format="json")
+    assert entry.status_code == 201, entry.data
+    assert manager_client.post(MENU, data, format="json").status_code == 400
+    assert (
+        manager_client.post(
+            MENU, data | {"product": str(foreign_product.pk)}, format="json"
+        ).status_code
+        == 400
+    )
+
+    manager_client.force_authenticate(user=make_user("setup-waiter", role="WAITER"))
+    assert manager_client.get(TABLES, {"business_unit": str(unit.pk)}).status_code == 200
+    assert manager_client.get(MENU).status_code == 403
+    assert (
+        manager_client.post(
+            TABLES, {"business_unit": str(unit.pk), "name": "T3", "capacity": 2}, format="json"
+        ).status_code
+        == 403
+    )
+    assert (
+        manager_client.patch(
+            f"{TABLES}{table.data['id']}/", {"capacity": 2}, format="json"
+        ).status_code
+        == 403
+    )
+    assert manager_client.post(MENU, data, format="json").status_code == 403
+
+
+def test_menu_is_department_specific_and_server_rejects_unlisted_product(
+    manager_client, restaurant_units, product, make_product
+):
+    unit, other = restaurant_units
+    retail_only = make_product(name="Laundry soap")
+    food = make_product(name="Chips")
+    entry = RestaurantMenuEntry.objects.create(business_unit=unit, product=food, section="Food")
+    result = manager_client.get(
+        f"{URL}menu/", {"branch": str(unit.branch_id), "business_unit": str(unit.pk)}
+    )
+    assert result.status_code == 200, result.data
+    assert {row["id"] for row in result.data["results"]} == {str(product.pk), str(food.pk)}
+    assert (
+        next(row for row in result.data["results"] if row["id"] == str(food.pk))["section"]
+        == "Food"
+    )
+    result = manager_client.get(
+        f"{URL}menu/", {"branch": str(other.branch_id), "business_unit": str(other.pk)}
+    )
+    assert {row["id"] for row in result.data["results"]} == {str(product.pk)}
+    rejected = manager_client.post(URL, payload(unit, retail_only), format="json")
+    assert rejected.status_code == 400, rejected.data
+    assert RestaurantOrder.objects.count() == 0
+
+    first = manager_client.post(URL, payload(unit, food), format="json")
+    assert first.status_code == 201, first.data
+    entry.is_active = False
+    entry.save(update_fields=["is_active"])
+    replay = manager_client.post(URL, payload(unit, food), format="json")
+    assert replay.status_code == 200, replay.data
+    assert replay.data["id"] == first.data["id"]
+    # A fresh takeaway order cannot bypass the menu validation.
+    data = payload(unit, food, "different") | {"order_type": "TAKEAWAY", "table_reference": ""}
+    assert manager_client.post(URL, data, format="json").status_code == 400
+
+
+def test_table_occupancy_cancellation_and_checkout(
+    manager_client, restaurant_units, product, cashier, open_till
+):
+    unit, other = restaurant_units
+    table = unit.restaurant_tables.get()
+    data = payload(unit, product) | {"table": str(table.pk), "table_reference": ""}
+    first = manager_client.post(URL, data, format="json")
+    assert first.status_code == 201, first.data
+    assert first.json()["table"] == str(table.pk)
+    assert first.data["table_reference"] == "T1"
+    retry = manager_client.post(URL, data, format="json")
+    assert retry.status_code == 200, retry.data
+
+    result = manager_client.get(TABLES, {"business_unit": str(unit.pk)})
+    assert result.data["results"][0]["occupied"] is True
+    assert (
+        manager_client.post(URL, data | {"client_reference": "another"}, format="json").status_code
+        == 400
+    )
+    assert (
+        manager_client.patch(
+            f"{TABLES}{table.pk}/", {"is_active": False}, format="json"
+        ).status_code
+        == 400
+    )
+    assert (
+        manager_client.post(
+            URL,
+            data
+            | {"client_reference": "bad-table", "table": str(other.restaurant_tables.get().pk)},
+            format="json",
+        ).status_code
+        == 400
+    )
+    order_url = f"{URL}{first.data['id']}/"
+    assert (
+        manager_client.post(
+            f"{order_url}cancel/", {"reason": "Customer left"}, format="json"
+        ).status_code
+        == 200
+    )
+    assert (
+        manager_client.get(TABLES, {"business_unit": str(unit.pk)}).data["results"][0]["occupied"]
+        is False
+    )
+
+    second = manager_client.post(URL, data | {"client_reference": "second"}, format="json")
+    assert second.status_code == 201, second.data
+    second_url = f"{URL}{second.data['id']}/"
+    for action in ("send", "ready", "serve"):
+        assert manager_client.post(f"{second_url}{action}/", {}, format="json").status_code == 200
+    assert (
+        manager_client.get(TABLES, {"business_unit": str(unit.pk)}).data["results"][0]["occupied"]
+        is True
+    )
+    manager_client.force_authenticate(user=cashier)
+    paid = manager_client.post(
+        f"{second_url}checkout/",
+        {"payment_method": "CASH", "cash_received": "100.00", "till": str(open_till.pk)},
+        format="json",
+    )
+    assert paid.status_code == 201, paid.data
+    assert (
+        manager_client.get(TABLES, {"business_unit": str(unit.pk)}).data["results"][0]["occupied"]
+        is False
+    )
+
+
+def test_setup_respects_branch_and_tenant_scope(
+    manager_client, make_user, restaurant_units, rival_user, product
+):
+    own, other = restaurant_units
+    manager = make_user("posted-restaurant-manager", role="MANAGER")
+    UserBranchAccess.objects.create(user=manager, branch=own.branch)
+    manager_client.force_authenticate(user=manager)
+    assert manager_client.get(TABLES, {"business_unit": str(other.pk)}).data["count"] == 0
+    assert (
+        manager_client.post(
+            TABLES, {"business_unit": str(other.pk), "name": "T2", "capacity": 4}, format="json"
+        ).status_code
+        == 403
+    )
+    assert (
+        manager_client.patch(
+            f"{TABLES}{other.restaurant_tables.get().pk}/", {"capacity": 2}, format="json"
+        ).status_code
+        == 404
+    )
+    manager_client.force_authenticate(user=rival_user)
+    assert manager_client.get(TABLES).data["count"] == 0
+    assert (
+        manager_client.post(
+            MENU, {"business_unit": str(own.pk), "product": str(product.pk)}, format="json"
+        ).status_code
+        == 400
+    )

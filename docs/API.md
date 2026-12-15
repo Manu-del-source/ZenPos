@@ -116,10 +116,10 @@ append-only invariants and the tenant/branch scoping columns.
 
 ## Restaurant orders (phase 15)
 
-`POST restaurant-orders/` creates a dine-in or takeaway order using the shared
-catalogue. The payload includes a retry-safe `client_reference`, `branch`, an active restaurant/cafe
+`POST restaurant-orders/` creates a dine-in or takeaway order from the selected
+department’s explicitly enabled menu. The payload includes a retry-safe `client_reference`, `branch`, an active restaurant/cafe
 `business_unit`, `order_type`, and `items` (`product`, `quantity`, optional
-`notes`). Dine-in requires `table_reference`; takeaway rejects it. Prices and
+`notes`). Dine-in requires an active available `table` UUID (or an existing managed `table_reference` label for older clients); takeaway rejects a table. The server snapshots the table name. Prices and
 tax are snapshotted from the product catalogue by the server. The endpoint
 never deducts stock or records a payment.
 
@@ -133,14 +133,15 @@ and only available for Restaurant or Hybrid businesses.
 
 - `restaurant.orders.view`: list/retrieve orders with totals.
 - `restaurant.orders.create`: create and send orders; order creation and send
-  also require view access. `GET restaurant-orders/menu/?branch=<uuid>&search=`
-  returns a paginated active shared catalogue (ID, name, SKU and price only).
+  also require view access. `GET restaurant-orders/menu/?branch=<uuid>&business_unit=<uuid>&search=`
+  returns only explicitly enabled active menu items (ID, name, SKU, price and section).
 - `restaurant.orders.serve` / `restaurant.orders.cancel`: serve / cancel orders;
   both require view access in the same branch.
 - `restaurant.kitchen.view`: `GET restaurant-orders/kitchen/?business_unit=<uuid>`
   returns active sent and ready tickets with names, quantities and preparation
   notes, without financial totals.
 - `restaurant.kitchen.ready`: mark ready (requires kitchen view in the same branch).
+- `restaurant.setup.manage`: add/edit restaurant tables and menu entries (ADMIN/MANAGER; custom roles must receive this permission and restaurant order view for table reads).
 
 System roles: WAITER (create/send/serve), KITCHEN_STAFF (prepare/ready),
 CASHIER (order read and checkout when also granted sales.create and sales.view);
@@ -171,9 +172,32 @@ debit without verification. Order reads return `billing.status` for the
 waiter; sale number/ID, method and pending payment ID require sales.view at
 the order branch. Only paid bills offer receipts in the restaurant workspace.
 
-Table references remain text (not a managed floor plan), menu items come from
-the shared catalogue, and recipes, QR orders and reservations remain separate
-development. Creating or serving an order does not record a payment or deduct
-inventory. Checkout is online only.
+**Restaurant tables and menu setup**
+
+`GET restaurant-tables/?business_unit=<uuid>` returns tables with capacity,
+active and occupied state. Requires restaurant.orders.view. Management uses
+`POST restaurant-tables/` with department, name and capacity (1–200 seats)
+and `PATCH restaurant-tables/{id}/`. Names are unique case-insensitively within
+each department. An occupied table cannot be renamed or disabled. Orders
+hold a table through preparation and service until fully paid, cancelled,
+or deliberately voided. A pending or failed M-Pesa payment does not free it.
+One new dine-in order per occupied table is enforced under a department lock.
+Existing text table references are migrated into managed tables; unknown
+capacity stays empty and any historical overlapping orders are preserved.
+
+`GET/POST restaurant-menu/` and `PATCH restaurant-menu/{id}/` require
+restaurant.setup.manage. Add an existing active catalogue product to an
+individual restaurant/cafe department with a menu section and is_active flag.
+Prices, tax and inventory remain in the shared catalogue. Unassigned or
+disabled products are rejected when creating new restaurant orders; older
+saved orders and exact retries can still complete. No products are
+automatically assigned on upgrade: managers must explicitly configure their
+restaurant menus. Supermarket checkout is unchanged and uses the existing
+catalogue.
+
+Recipes, QR orders, reservations, floor plan positioning, adding to open
+tables and multi-table bills remain separate development. Checkout is
+online only.
+
 
 

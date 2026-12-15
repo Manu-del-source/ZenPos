@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 
 from modules.core.models import BaseModel
 
@@ -298,12 +299,8 @@ class SaleReturn(models.Model):
 
 
 class SaleReturnLine(models.Model):
-    sale_return = models.ForeignKey(
-        SaleReturn, related_name="lines", on_delete=models.CASCADE
-    )
-    sale_item = models.ForeignKey(
-        SaleItem, related_name="return_lines", on_delete=models.PROTECT
-    )
+    sale_return = models.ForeignKey(SaleReturn, related_name="lines", on_delete=models.CASCADE)
+    sale_item = models.ForeignKey(SaleItem, related_name="return_lines", on_delete=models.PROTECT)
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)
     original_quantity = models.IntegerField()
     already_returned = models.IntegerField(default=0)
@@ -327,6 +324,56 @@ class SaleReturnLine(models.Model):
     def __str__(self):
         return f"{self.sale_return_id}: {self.product_id} x {self.quantity}"
 
+
+class RestaurantTable(BaseModel):
+    """A named physical table at a restaurant department."""
+
+    business_unit = models.ForeignKey(
+        "organizations.BusinessUnit", related_name="restaurant_tables", on_delete=models.PROTECT
+    )
+    name = models.CharField(max_length=40)
+    # Unknown for migrated legacy references until a manager supplies capacity.
+    capacity = models.PositiveSmallIntegerField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"), "business_unit", name="uniq_restaurant_table_name"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(capacity__isnull=True) | models.Q(capacity__gt=0),
+                name="chk_rest_table_capacity",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class RestaurantMenuEntry(BaseModel):
+    """Explicit department membership, without duplicating catalogue prices or stock."""
+
+    business_unit = models.ForeignKey(
+        "organizations.BusinessUnit", related_name="restaurant_menu", on_delete=models.PROTECT
+    )
+    product = models.ForeignKey(
+        "catalog.Product", related_name="restaurant_menu_entries", on_delete=models.PROTECT
+    )
+    section = models.CharField(max_length=64, default="Menu")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["section", "product__name", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["business_unit", "product"], name="uniq_restaurant_menu_product"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.business_unit_id}: {self.product_id}"
 
 
 class RestaurantOrder(BaseModel):
@@ -370,6 +417,9 @@ class RestaurantOrder(BaseModel):
         "organizations.BusinessUnit",
         related_name="restaurant_orders",
         on_delete=models.PROTECT,
+    )
+    table = models.ForeignKey(
+        RestaurantTable, related_name="orders", on_delete=models.PROTECT, null=True, blank=True
     )
     sale = models.OneToOneField(
         Sale,
