@@ -14,6 +14,9 @@ const PAGE_SIZE = 25;
 
 const STATUS_STYLES = {
   COMPLETED: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+  PAID: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+  PARTIAL: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+  UNPAID: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
   VOIDED: 'bg-red-500/10 text-red-400 border-red-500/20',
   PENDING: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
   FAILED: 'bg-red-500/10 text-red-400 border-red-500/20',
@@ -130,7 +133,7 @@ export default function Orders({ user: userProp }) {
     try {
       const { data } = await api.post(`/sales/${sale.id}/void/`, { reason });
       setSelected(data);
-      toast.success('Sale voided. Payments refunded and stock returned.');
+      toast.success('Sale voided and stock adjusted. Reconcile any cash refund with the drawer.');
       await load();
     } catch (error) {
       toast.error(apiError(error, 'The sale could not be voided.'));
@@ -156,10 +159,10 @@ export default function Orders({ user: userProp }) {
         </div>
       </label>
       <label className="lg:w-40">
-        <span className="mb-1.5 block text-xs font-semibold text-slate-400">Status</span>
+        <span className="mb-1.5 block text-xs font-semibold text-slate-400">Sale state</span>
         <select className="input" value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}>
           <option value="">All</option>
-          <option value="COMPLETED">Completed</option>
+          <option value="COMPLETED">Non-voided</option>
           <option value="VOIDED">Voided</option>
         </select>
       </label>
@@ -212,7 +215,7 @@ export default function Orders({ user: userProp }) {
                 <th className="p-4">Cashier</th>
                 <th className="p-4">Customer</th>
                 <th className="p-4">Method</th>
-                <th className="p-4">Status</th>
+                <th className="p-4">Payment status</th>
                 <th className="p-4 text-right">Total</th>
                 <th className="p-4 text-right">Actions</th>
               </tr>
@@ -225,7 +228,7 @@ export default function Orders({ user: userProp }) {
                   <td colSpan={8} className="p-12 text-center">
                     <FileText className="mx-auto mb-3 text-slate-600" size={30} />
                     <p className="font-semibold text-slate-300">No sales match these filters</p>
-                    <p className="mt-1 text-sm text-slate-500">Completed sales appear here as soon as they are rung up.</p>
+                    <p className="mt-1 text-sm text-slate-500">Sales appear here as soon as they are rung up.</p>
                   </td>
                 </tr>
               ) : (
@@ -239,7 +242,7 @@ export default function Orders({ user: userProp }) {
                     <td className="p-4 text-slate-300">{sale.cashier_name}</td>
                     <td className="p-4 text-slate-300">{sale.customer_name || 'Walk-in'}</td>
                     <td className="p-4 text-slate-400">{sale.payment_method}</td>
-                    <td className="p-4"><StatusPill status={sale.status} /></td>
+                    <td className="p-4"><StatusPill status={sale.status === 'VOIDED' ? 'VOIDED' : (sale.payment_status || 'UNKNOWN')} /></td>
                     <td className="p-4 text-right font-semibold text-white">{money(sale.total_amount)}</td>
                     <td className="p-4">
                       <div className="flex justify-end gap-2">
@@ -279,8 +282,8 @@ export default function Orders({ user: userProp }) {
             <div className="space-y-4 p-5">
               <div className="grid gap-3 sm:grid-cols-4">
                 <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
-                  <p className="text-xs text-slate-500">Status</p>
-                  <div className="mt-1"><StatusPill status={selected.status} /></div>
+                  <p className="text-xs text-slate-500">Payment status</p>
+                  <div className="mt-1"><StatusPill status={selected.status === 'VOIDED' ? 'VOIDED' : (selected.payment_status || 'UNKNOWN')} /></div>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
                   <p className="text-xs text-slate-500">Cashier</p>
@@ -358,8 +361,7 @@ export default function Orders({ user: userProp }) {
                               <span className="font-mono text-sm font-bold text-white">{receipt.receipt_number}</span>
                               <span className="text-sm font-bold text-emerald-300">KES {money(receipt.amount)}</span>
                             </div>
-                            <p className="mt-1 text-xs text-slate-400">{new Date(receipt.transaction_time).toLocaleString('en-KE')} · {receipt.payer_phone || 'Phone unavailable'}</p>
-                            <p className="mt-1 text-xs text-slate-500">Bill reference: {receipt.bill_reference || 'Not provided'}{receipt.payer_name ? ` · ${receipt.payer_name}` : ''}</p>
+                            <p className="mt-1 text-xs text-slate-400">{new Date(receipt.transaction_time).toLocaleString('en-KE')}</p>
                           </div>
                           <button className="btn-primary shrink-0 !px-3 !py-2" disabled={Boolean(matchingReceipt)} onClick={() => matchTillReceipt(receipt)}>
                             <CheckCircle2 size={15} /> {matchingReceipt === receipt.id ? 'Matching…' : 'Match this receipt'}
@@ -374,7 +376,7 @@ export default function Orders({ user: userProp }) {
               {selected.status === 'VOIDED' && (
                 <div className="rounded-xl border border-red-900/50 bg-red-500/10 p-4 text-sm text-red-200">
                   Voided{selected.voided_by_name ? ` by ${selected.voided_by_name}` : ''}
-                  {selected.void_reason ? ` — ${selected.void_reason}` : ''}. Stock was returned and payments refunded.
+                  {selected.void_reason ? ` — ${selected.void_reason}` : ''}. Review payment and stock records for reconciliation.
                 </div>
               )}
 
@@ -484,7 +486,7 @@ export default function Orders({ user: userProp }) {
                 </select>
                 <select className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" value={returning.refund_method} onChange={(e) => setReturning({ ...returning, refund_method: e.target.value })}>
                   <option value="CASH">Cash refund</option>
-                  <option value="MPESA">M-Pesa</option>
+                  <option value="MPESA" disabled>M-Pesa — verified reversal required</option>
                   <option value="STORE_CREDIT">Store credit</option>
                 </select>
               </div>

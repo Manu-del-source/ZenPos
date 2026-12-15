@@ -66,9 +66,10 @@ class Payment(BaseModel):
 class PaymentAttempt(BaseModel):
     """One exchange with a payment provider on behalf of a payment.
 
-    The full request and response payloads are kept so reconciliation can
-    answer what was actually asked of the provider and what it said — the
-    sales domain records only *that* money moved, never *how* (ADR-0012).
+    Only minimized diagnostic request and response fields are kept. The
+    customer's telephone number and provider credentials are not persisted
+    by the payment service. Historical payloads require separate reconciliation
+    and privacy cleanup.
     """
 
     payment = models.ForeignKey(
@@ -105,7 +106,7 @@ class PaymentAttempt(BaseModel):
 
 
 class WebhookEvent(BaseModel):
-    """A received provider callback, stored for idempotency.
+    """A minimized provider callback summary, stored for idempotency.
 
     The unique ``(provider, external_id)`` pair *is* the idempotency guard: a
     redelivered M-Pesa callback loses the insert race, matches the unique
@@ -184,6 +185,8 @@ class IncomingTillTransaction(models.Model):
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     currency = models.CharField(max_length=3, default="KES")
     transaction_time = models.DateTimeField()
+    # Legacy provider fields are retained for schema compatibility only; new
+    # C2B confirmations do not populate them or retain the original payload.
     payer_phone = models.CharField(max_length=32, blank=True, default="")
     payer_first_name = models.CharField(max_length=80, blank=True, default="")
     payer_middle_name = models.CharField(max_length=80, blank=True, default="")

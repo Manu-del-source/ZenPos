@@ -26,6 +26,7 @@ from .receipts import (
 )
 from .serializers import RestaurantOrderSerializer, SaleReturnSerializer, SaleSerializer
 from .services import complete_return, void_sale
+from .settlement import fully_paid_sales
 
 
 class SaleViewSet(
@@ -245,7 +246,7 @@ class SaleViewSet(
         else:
             start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
-        sales = self.get_queryset().filter(created_at__gte=start_date, status=Sale.Status.COMPLETED)
+        sales = fully_paid_sales(self.get_queryset().filter(created_at__gte=start_date))
 
         # Materialised on purpose: a queryset inside a Response is only
         # serialisable by accident, and stops being so the moment anything
@@ -547,4 +548,5 @@ class RestaurantOrderViewSet(
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         return self._transition(request, RestaurantOrder.Status.CANCELLED)
+
 

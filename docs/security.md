@@ -74,6 +74,19 @@ with a loopback-only default.
   mismatched amount fails closed.
 - No live payments are configured in any repository state; credentials are
   environment-only.
+- New M-Pesa attempts retain only minimized diagnostic fields. A customer's
+  spoken STK phone number is sent to Daraja transiently and is not saved in
+  attempts, webhook summaries, or payment audit results. New C2B confirmation
+  records retain the receipt, amount, merchant and time, not subscriber
+  identity or raw callback data. Match receipts by their confirmed reference.
+- This prevents new persistence; it is not a historical data-erasure operation.
+  Review old payment attempts, webhook events, C2B records, audit data and
+  backups with an authorized retention/redaction plan before go-live.
+  Proxies and monitoring must not collect payment request bodies or secret
+  callback paths.
+- The application refuses to mark settled M-Pesa sales or M-Pesa returns as
+  refunded without a verified reversal workflow; use an approved operational
+  reconciliation procedure until that workflow is implemented.
 
 ## Offline replay
 

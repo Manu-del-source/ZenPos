@@ -26,6 +26,7 @@ from modules.sales.services import restore_sale_stock
 
 from .base import PaymentCallbackError, PaymentGatewayError, PaymentProvider
 from .models import Payment, PaymentAttempt, WebhookEvent
+from .privacy import callback_summary, safe_provider_payload
 
 logger = logging.getLogger(__name__)
 
@@ -161,9 +162,11 @@ def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payme
         with transaction.atomic():
             attempt = PaymentAttempt.objects.select_for_update().get(pk=attempt.pk)
             attempt.status = Payment.Status.PENDING if exc.uncertain else Payment.Status.FAILED
-            attempt.error = str(exc)[:255]
-            attempt.request_payload = exc.request_payload or {}
-            attempt.response_payload = exc.response_payload or {}
+            attempt.error = (
+                "M-Pesa provider outcome uncertain" if exc.uncertain else "M-Pesa request refused"
+            )
+            attempt.request_payload = safe_provider_payload(exc.request_payload)
+            attempt.response_payload = safe_provider_payload(exc.response_payload)
             attempt.save(update_fields=["status", "error", "request_payload", "response_payload"])
 
             locked_payment = (
@@ -178,7 +181,7 @@ def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payme
                 after={
                     "sale": str(locked_payment.sale_id),
                     "method": locked_payment.method,
-                    "error": str(exc)[:255],
+                    "error": attempt.error,
                 },
             )
             if not exc.uncertain:
@@ -188,8 +191,8 @@ def initiate_payment(*, payment, phone: str, provider: PaymentProvider) -> Payme
     with transaction.atomic():
         attempt = PaymentAttempt.objects.select_for_update().get(pk=attempt.pk)
         attempt.checkout_request_id = initiation.checkout_request_id
-        attempt.request_payload = initiation.request_payload
-        attempt.response_payload = initiation.response_payload
+        attempt.request_payload = safe_provider_payload(initiation.request_payload)
+        attempt.response_payload = safe_provider_payload(initiation.response_payload)
         attempt.provider_amount = initiation.provider_amount
         attempt.save(
             update_fields=[
@@ -286,6 +289,7 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
     "duplicate": bool, "status": str}``.
     """
     callback = provider.handle_callback(payload)
+    summary = callback_summary(callback)
 
     if not callback.checkout_request_id:
         raise PaymentCallbackError("Callback carries no CheckoutRequestID.")
@@ -332,7 +336,7 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
                 _record_webhook_event(
                     provider_name=provider.provider_name,
                     external_id=callback.external_id,
-                    payload=payload,
+                    payload=summary,
                 )
                 return {"processed": False, "duplicate": True, "status": settled.status}
 
@@ -351,7 +355,7 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
         if not _record_webhook_event(
             provider_name=provider.provider_name,
             external_id=callback.external_id,
-            payload=payload,
+            payload=summary,
         ):
             # IntegrityError from the unique (provider, external_id)
             # constraint: a redelivery. Answer 200 without re-effecting
@@ -400,7 +404,7 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
             after={
                 "status": payment.status,
                 "provider_reference": payment.provider_reference or callback.provider_reference,
-                "result": callback.result_desc,
+                "result": "success" if callback.success else "failure",
                 # Present only on a mismatch, where it is the whole point.
                 **(
                     {
@@ -500,7 +504,7 @@ def reconcile_pending_payment(*, payment, provider, request=None) -> Payment:
                 "status": payment.status,
                 "source": "provider_query",
                 "provider_reference": payment.provider_reference,
-                "result": str(result.get("ResultDesc", ""))[:255],
+                "result_code": code,
             },
         )
     return payment
@@ -521,5 +525,5 @@ def settle_pending_mpesa(*, payment, actor=None, request=None) -> Payment:
     try:
         return reconcile_pending_payment(payment=payment, provider=provider, request=request)
     except (PaymentGatewayError, ValueError, TypeError):
-        logger.exception("M-Pesa status poll failed for payment %s", payment.pk)
+        logger.warning("M-Pesa status poll failed for payment %s", payment.pk)
         return payment

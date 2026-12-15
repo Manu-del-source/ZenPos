@@ -17,6 +17,7 @@ from modules.loyalty.models import LoyaltyAccount, LoyaltyLedger
 from modules.payments.models import Payment
 from modules.purchasing.models import GoodsReceivedNote, PurchaseOrder
 from modules.sales.models import Sale, SaleItem, SaleReturn, SaleReturnLine
+from modules.sales.settlement import fully_paid_sales
 
 ZERO = Decimal("0.00")
 TWO_PLACES = Decimal("0.01")
@@ -61,8 +62,8 @@ class AnalyticsViewSet(viewsets.ViewSet):
         """
         # Scoped through the cashier rather than the denormalised column so
         # rows written before sales carried a tenant are still counted.
-        queryset = self._scoped(Sale.objects.all(), "cashier__organization_id").exclude(
-            status=Sale.Status.VOIDED
+        queryset = fully_paid_sales(
+            self._scoped(Sale.objects.all(), "cashier__organization_id")
         )
 
         user = self.request.user
@@ -358,7 +359,7 @@ class FinanceViewSet(viewsets.ViewSet):
         branch_ids = self._branch_ids()
 
         # Revenue: completed sales minus completed returns.
-        sales = Sale.objects.filter(status=Sale.Status.COMPLETED)
+        sales = fully_paid_sales(Sale.objects.all())
         if tenant_id is not None:
             sales = sales.filter(cashier__organization_id=tenant_id)
         if branch_ids is not None:
@@ -498,7 +499,7 @@ class FinanceViewSet(viewsets.ViewSet):
         tenant_id = self._tenant_id()
         branch_ids = self._branch_ids()
 
-        sales = Sale.objects.filter(status=Sale.Status.COMPLETED)
+        sales = fully_paid_sales(Sale.objects.all())
         if tenant_id is not None:
             sales = sales.filter(cashier__organization_id=tenant_id)
         if branch_ids is not None:

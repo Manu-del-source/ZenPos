@@ -7,7 +7,7 @@ import api from '../services/api';
 vi.mock('../services/api', () => ({ default: { get: vi.fn() }, apiError: () => 'Request failed' }));
 vi.mock('../App', () => ({ can: (user, code) => user.permissions.includes(code) }));
 vi.mock('../components/SaleReceipt', () => ({ default: ({ saleId }) => <div data-receipt={saleId} /> }));
-const sale = { id: 'sale1', sale_number: 'SALE-1', status: 'COMPLETED', payment_method: 'CASH', created_at: '2026-11-28T10:00:00Z', total_amount: '100', items: [], payments: [] };
+const sale = { id: 'sale1', sale_number: 'SALE-1', status: 'COMPLETED', payment_status: 'PAID', payment_method: 'CASH', created_at: '2026-11-28T10:00:00Z', total_amount: '100', items: [], payments: [] };
 let view;
 afterEach(() => { act(() => view?.unmount()); vi.clearAllMocks(); });
 
@@ -22,4 +22,13 @@ it.each([false, true])('history retains details/reprinting and gates return requ
   act(() => view.root.findByProps({ 'aria-label': 'Print receipt' }).props.onClick());
   expect(view.root.findByProps({ 'data-receipt': 'sale1' })).toBeTruthy();
   expect(api.get).toHaveBeenCalledWith('/sales/sale1/');
+});
+
+it('does not display an unsettled M-Pesa sale as paid', async () => {
+  const pendingSale = { ...sale, payment_method: 'MPESA', payment_status: 'PENDING' };
+  api.get.mockImplementation(async () => ({ data: { results: [pendingSale], count: 1 } }));
+  await act(async () => { view = create(<Orders user={{ permissions: ['sales.view'] }} />); });
+  const labels = view.root.findAllByType('span').map((node) => node.children.join(''));
+  expect(labels).toContain('PENDING');
+  expect(labels).not.toContain('PAID');
 });
