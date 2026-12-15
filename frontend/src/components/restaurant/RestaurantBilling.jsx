@@ -64,6 +64,7 @@ export default function RestaurantBilling({ order, user, refresh, disabled }) {
     event.preventDefault();
     return run(async () => {
       const payload = { till, payment_method: method };
+      if (order.revision !== undefined) payload.revision = order.revision;
       if (method === 'CASH') payload.cash_received = cash;
       const { data, status } = await api.post(`/restaurant-orders/${order.id}/checkout/`, payload);
       setOpen(false);

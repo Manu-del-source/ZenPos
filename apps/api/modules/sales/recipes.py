@@ -136,7 +136,7 @@ def replace_recipe(entry, ingredients, *, request):
     )
 
 
-def consume_recipe_ingredients(order, *, request):
+def consume_recipe_ingredients(order, *, request, lines=None, addition=None):
     """Called with the order locked inside its OPEN -> SENT transaction.
 
     Deduct once, before the kitchen sees the ticket. Cancelled/failed/refunded
@@ -151,7 +151,9 @@ def consume_recipe_ingredients(order, *, request):
     ):
         raise ValidationError({"detail": "The restaurant department is unavailable."})
 
-    lines = list(order.items.order_by("id"))
+    # Initial dispatch supplies only OPEN lines, while an addition supplies
+    # only its new lines. Never redispatch the rest of the tab.
+    lines = list(order.items.order_by("id")) if lines is None else list(lines)
     by_meal = defaultdict(list)
     recipes = RestaurantRecipeIngredient.objects.filter(
         menu_entry__business_unit=unit,
@@ -226,7 +228,10 @@ def consume_recipe_ingredients(order, *, request):
             reference_id=str(order.pk),
             actor=request.user,
             unit_cost=product.cost_price,
-            notes=f"Kitchen preparation for {order.order_number}",
+            notes=(
+                f"Kitchen preparation for {order.order_number}"
+                + (f" / addition {addition.pk}" if addition else "")
+            ),
             request=request,
         )
     # Immutable recipe/cost evidence for the future sale, even if a manager

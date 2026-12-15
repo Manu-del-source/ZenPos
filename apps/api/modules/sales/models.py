@@ -465,6 +465,9 @@ class RestaurantOrder(BaseModel):
     status = models.CharField(
         max_length=12, choices=Status.choices, default=Status.OPEN, db_index=True
     )
+    # Changes only when lines are appended. A stale ready/serve/bill request
+    # cannot acknowledge a later round it has not seen.
+    revision = models.PositiveIntegerField(default=0)
     subtotal_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
@@ -510,10 +513,35 @@ class RestaurantOrder(BaseModel):
         return self.order_number
 
 
+class RestaurantOrderAddition(BaseModel):
+    """One idempotent request to append lines to an existing order."""
+
+    order = models.ForeignKey(RestaurantOrder, related_name="additions", on_delete=models.CASCADE)
+    client_reference = models.CharField(max_length=64)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order", "client_reference"], name="uniq_rest_order_add_ref"
+            )
+        ]
+
+
 class RestaurantOrderItem(models.Model):
     """A priced snapshot of one shared catalogue product on an order."""
 
     order = models.ForeignKey(RestaurantOrder, related_name="items", on_delete=models.CASCADE)
+    addition = models.ForeignKey(
+        RestaurantOrderAddition,
+        related_name="items",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+    )
+    preparation_status = models.CharField(
+        max_length=12, choices=RestaurantOrder.Status.choices, default=RestaurantOrder.Status.OPEN
+    )
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)
     quantity = models.PositiveIntegerField()
     notes = models.CharField(max_length=255, blank=True, default="")

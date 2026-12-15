@@ -20,6 +20,7 @@ from modules.payments.services import complete_cash_payment
 from .models import (
     RestaurantMenuEntry,
     RestaurantOrder,
+    RestaurantOrderAddition,
     RestaurantOrderItem,
     RestaurantRecipeIngredient,
     RestaurantTable,
@@ -28,7 +29,7 @@ from .models import (
     SaleReturn,
     SaleReturnLine,
 )
-from .recipes import recipe_unit_cost
+from .recipes import consume_recipe_ingredients, recipe_unit_cost
 from .restaurant import occupied_orders, restaurant_departments
 
 # Money is handled to the cent everywhere. ROUND_HALF_UP is what a cashier's
@@ -770,6 +771,8 @@ class RestaurantOrderItemSerializer(serializers.ModelSerializer):
             "id",
             "product",
             "product_name",
+            "preparation_status",
+            "addition",
             "quantity",
             "notes",
             "unit_price",
@@ -782,6 +785,8 @@ class RestaurantOrderItemSerializer(serializers.ModelSerializer):
         read_only_fields = (
             "id",
             "product_name",
+            "preparation_status",
+            "addition",
             "unit_price",
             "subtotal",
             "tax_amount",
@@ -887,6 +892,7 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
             "table",
             "table_reference",
             "status",
+            "revision",
             "subtotal_amount",
             "tax_amount",
             "total_amount",
@@ -905,6 +911,7 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
             "order_number",
             "organization",
             "status",
+            "revision",
             "subtotal_amount",
             "tax_amount",
             "total_amount",
@@ -1032,7 +1039,8 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
             (str(line["product"].pk), line["quantity"], line.get("notes", "")) for line in items
         )
         actual = sorted(
-            (str(line.product_id), line.quantity, line.notes) for line in order.items.all()
+            (str(line.product_id), line.quantity, line.notes)
+            for line in order.items.filter(addition__isnull=True)
         )
         if expected != actual:
             raise serializers.ValidationError(
@@ -1130,6 +1138,167 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         return order
 
 
+class RestaurantRevisionSerializer(serializers.Serializer):
+    revision = serializers.IntegerField(min_value=0, required=False)
+
+
+def require_order_revision(order, data):
+    """Old clients may act on original orders only; additions require a fresh revision."""
+    serializer = RestaurantRevisionSerializer(data=data)
+    serializer.is_valid(raise_exception=True)
+    revision = serializer.validated_data.get("revision")
+    if revision is None and order.revision == 0:
+        return
+    if revision != order.revision:
+        raise serializers.ValidationError(
+            {"revision": "Order items changed. Refresh the order and try again."}
+        )
+
+
+class AdditionLineSerializer(serializers.Serializer):
+    product = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1, max_value=2147483647)
+    notes = serializers.CharField(max_length=255, allow_blank=True, required=False, default="")
+
+
+class RestaurantOrderAdditionSerializer(serializers.Serializer):
+    client_reference = serializers.CharField(max_length=64)
+    revision = serializers.IntegerField(min_value=0)
+    expected_status = serializers.ChoiceField(choices=RestaurantOrder.Status.choices)
+    items = AdditionLineSerializer(many=True, allow_empty=False, max_length=100)
+
+    def append(self, order, *, request):
+        """Order is already locked. Replay before checking current state/revision."""
+        data = self.validated_data
+        rows = data["items"]
+        replay = order.additions.filter(client_reference=data["client_reference"]).first()
+        if replay:
+            expected = sorted((str(row["product"]), row["quantity"], row["notes"]) for row in rows)
+            actual = sorted(
+                (str(row.product_id), row.quantity, row.notes) for row in replay.items.all()
+            )
+            if expected != actual:
+                raise serializers.ValidationError(
+                    {"client_reference": "This reference belongs to different items."}
+                )
+            return True
+
+        if order.sale_id is not None or order.status == RestaurantOrder.Status.CANCELLED:
+            raise serializers.ValidationError({"detail": "This order is billed or cancelled."})
+        if data["revision"] != order.revision or data["expected_status"] != order.status:
+            raise serializers.ValidationError(
+                {"revision": "Order changed. Refresh and reopen the order before adding items."}
+            )
+        if order.items.count() + len(rows) > 500:
+            raise serializers.ValidationError({"items": "An order can have at most 500 lines."})
+
+        # Serialize with menu and recipe edits before selecting current products.
+        unit = BusinessUnit.objects.select_for_update().get(pk=order.business_unit_id)
+        if (
+            unit.branch_id != order.branch_id
+            or unit.organization_id != order.organization_id
+            or not restaurant_departments(BusinessUnit.objects.filter(pk=unit.pk)).exists()
+        ):
+            raise serializers.ValidationError({"business_unit": "This department is unavailable."})
+        ids = {row["product"] for row in rows}
+        products = {
+            product.pk: product
+            for product in Product.objects.filter(
+                pk__in=ids,
+                organization_id=order.organization_id,
+                is_active=True,
+                restaurant_menu_entries__business_unit=unit,
+                restaurant_menu_entries__is_active=True,
+            ).select_related("tax_rate")
+        }
+        if set(products) != ids:
+            raise serializers.ValidationError(
+                {"items": "Every additional item must be on this department's active menu."}
+            )
+
+        prices = [compute_line_money(products[row["product"]], row["quantity"]) for row in rows]
+        subtotal = order.subtotal_amount + sum(price["subtotal"] for price in prices)
+        tax = order.tax_amount + sum(price["tax_amount"] for price in prices)
+        if not Decimal("0") < subtotal + tax <= Decimal("99999999.99"):
+            raise serializers.ValidationError(
+                {"items": "The resulting order total cannot be billed."}
+            )
+
+        before = {
+            "status": order.status,
+            "revision": order.revision,
+            "total": str(order.total_amount),
+        }
+        is_draft = order.status == RestaurantOrder.Status.OPEN
+        state = RestaurantOrder.Status.OPEN if is_draft else RestaurantOrder.Status.SENT
+        addition = RestaurantOrderAddition.objects.create(
+            order=order, client_reference=data["client_reference"], created_by=request.user
+        )
+        lines = RestaurantOrderItem.objects.bulk_create(
+            [
+                RestaurantOrderItem(
+                    order=order,
+                    addition=addition,
+                    preparation_status=state,
+                    product_id=row["product"],
+                    quantity=row["quantity"],
+                    notes=row["notes"],
+                    unit_price=price["unit_price"],
+                    subtotal=price["subtotal"],
+                    tax_amount=price["tax_amount"],
+                    tax_rate_name=price["tax_rate_name"],
+                    tax_rate_percent=price["tax_rate_percent"],
+                )
+                for row, price in zip(rows, prices, strict=True)
+            ]
+        )
+        if not is_draft:
+            consume_recipe_ingredients(order, request=request, lines=lines, addition=addition)
+            # Earlier READY/SERVED lines remain untouched. Reopening a served
+            # tab is permissible only while there is no linked bill.
+            if order.status != RestaurantOrder.Status.SENT:
+                from django.utils import timezone
+
+                order.sent_at = timezone.now()
+            order.ready_at = None
+            order.served_at = None
+        order.status = state
+        order.revision += 1
+        order.subtotal_amount = subtotal
+        order.tax_amount = tax
+        order.total_amount = subtotal + tax
+        order.save(
+            update_fields=[
+                "status",
+                "revision",
+                "subtotal_amount",
+                "tax_amount",
+                "total_amount",
+                "sent_at",
+                "ready_at",
+                "served_at",
+                "updated_at",
+            ]
+        )
+        record_audit(
+            action="restaurant_order.items_added",
+            entity_type="restaurant_order",
+            entity_id=order.pk,
+            actor=request.user,
+            request=request,
+            branch=order.branch,
+            before=before,
+            after={
+                "addition": str(addition.pk),
+                "status": order.status,
+                "revision": order.revision,
+                "total": str(order.total_amount),
+                "line_count": len(lines),
+            },
+        )
+        return False
+
+
 class RestaurantMenuItemSerializer(serializers.ModelSerializer):
     """Only the catalogue fields a waiter needs; no costs, stock or price history."""
 
@@ -1146,14 +1315,20 @@ class KitchenOrderItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RestaurantOrderItem
-        fields = ("id", "product_name", "quantity", "notes")
+        fields = ("id", "product_name", "quantity", "notes", "addition", "preparation_status")
         read_only_fields = fields
 
 
 class KitchenOrderSerializer(serializers.ModelSerializer):
     """Preparation tickets never expose order prices, payments or customer data."""
 
-    items = KitchenOrderItemSerializer(many=True, read_only=True)
+    items = serializers.SerializerMethodField()
+
+    def get_items(self, order):
+        # The kitchen sees only lines for the current preparation/service
+        # round, never previously served dishes.
+        lines = [item for item in order.items.all() if item.preparation_status == order.status]
+        return KitchenOrderItemSerializer(lines, many=True).data
 
     class Meta:
         model = RestaurantOrder
@@ -1165,6 +1340,7 @@ class KitchenOrderSerializer(serializers.ModelSerializer):
             "order_type",
             "table_reference",
             "status",
+            "revision",
             "created_at",
             "sent_at",
             "ready_at",
