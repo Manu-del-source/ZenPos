@@ -143,16 +143,37 @@ and only available for Restaurant or Hybrid businesses.
 - `restaurant.kitchen.ready`: mark ready (requires kitchen view in the same branch).
 
 System roles: WAITER (create/send/serve), KITCHEN_STAFF (prepare/ready),
-CASHIER (order read only, normal retail checkout permissions unchanged);
+CASHIER (order read and checkout when also granted sales.create and sales.view);
 ADMIN/MANAGER/SUPERVISOR have the restaurant operations permissions.
 Custom roles must explicitly receive the new permissions.
 HR can assign the new system roles to Restaurant/Hybrid tenants. The auth
 profile exposes the tenant business type; sign out/in to refresh stored profiles
 after upgrading. The order and kitchen screens poll the API every 10 seconds.
 
-Table references are still text (not a managed floor plan), menu items come
-from the shared catalogue, and order settlement, recipes, QR orders and
-reservations remain separate development. Creating or serving an order
-does not record a payment or deduct inventory.
+**Restaurant checkout**
+
+`POST restaurant-orders/{id}/checkout/` accepts only a served order and
+requires restaurant order view, sales.create and sales.view at its branch.
+Supply `payment_method` (CASH or MPESA), `till` (the caller's active till with
+their own open cash session), and `cash_received` for cash. The server uses
+the order's stored price, tax, product and quantity; the normal sale ledger
+records stock and shift cash. A successful first request returns 201; retries
+with the same method return the existing linked order/sale (200). The link
+is unique. A voided bill remains linked and requires supervisor review.
+
+MPESA creates an unpaid sale with its stock reservation; send the STK prompt
+through `POST payments/` with the linked sale ID, method and transient phone.
+Use `GET payments/{id}/` for provider status reconciliation. Only confirmed
+completed payments settle the bill. Whole-shilling totals only (Daraja
+rounds the requested amount); no split payment, cash fallback or direct till
+receipt matching on restaurant bills in this phase. Do not retry a reported
+debit without verification. Order reads return `billing.status` for the
+waiter; sale number/ID, method and pending payment ID require sales.view at
+the order branch. Only paid bills offer receipts in the restaurant workspace.
+
+Table references remain text (not a managed floor plan), menu items come from
+the shared catalogue, and recipes, QR orders and reservations remain separate
+development. Creating or serving an order does not record a payment or deduct
+inventory. Checkout is online only.
 
 

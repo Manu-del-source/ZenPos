@@ -95,15 +95,12 @@ def test_retail_organization_cannot_create_or_list_restaurant_orders(
     assert manager_client.get(URL).data["count"] == 0
 
 
-def test_order_at_inactive_branch_is_rejected(
-    manager_client, restaurant_units, product, branch
-):
+def test_order_at_inactive_branch_is_rejected(manager_client, restaurant_units, product, branch):
     branch.is_active = False
     branch.save(update_fields=["is_active"])
     response = manager_client.post(URL, payload(restaurant_units[0], product), format="json")
     assert response.status_code == 400, response.data
     assert RestaurantOrder.objects.count() == 0
-
 
 
 def test_waiter_kitchen_cashier_have_separate_authority(
@@ -172,9 +169,7 @@ def test_waiter_kitchen_cashier_have_separate_authority(
     assert api_client.get(f"{URL}kitchen/").data["count"] == 0
 
 
-def test_kitchen_role_grant_is_branch_scoped(
-    manager_client, make_user, restaurant_units, product
-):
+def test_kitchen_role_grant_is_branch_scoped(manager_client, make_user, restaurant_units, product):
     own, other = restaurant_units
     created = []
     for index, unit in enumerate((own, other)):
@@ -210,3 +205,189 @@ def test_waiter_menu_rejects_other_branch_and_invalid_uuid(
     result = api_client.get(f"{URL}menu/", {"branch": str(own.branch_id), "search": product.sku})
     assert result.status_code == 200, result.data
     assert result.data["count"] == 1
+
+
+@pytest.fixture
+def open_till(till, cashier):
+    from modules.branches.models import CashSession
+
+    CashSession.objects.create(
+        till=till,
+        organization=till.organization,
+        branch=till.branch,
+        opened_by=cashier,
+    )
+    return till
+
+
+def served_order(client, unit, product, *, quantity=2):
+    response = client.post(URL, payload(unit, product, quantity=quantity), format="json")
+    assert response.status_code == 201, response.data
+    order_url = f"{URL}{response.data['id']}/"
+    for action in ("send", "ready", "serve"):
+        response = client.post(f"{order_url}{action}/", {}, format="json")
+        assert response.status_code == 200, response.data
+    return order_url, response.data
+
+
+def test_cash_checkout_preserves_snapshot_records_shift_and_is_idempotent(
+    manager_client, cashier, open_till, restaurant_units, product
+):
+    from decimal import Decimal
+
+    from modules.branches.models import CashMovement
+    from modules.inventory.models import InventoryMovement
+    from modules.payments.models import Payment
+    from modules.sales.models import Sale
+
+    order_url, order = served_order(manager_client, restaurant_units[0], product)
+    assert order["billing"]["status"] == "UNBILLED"
+    product.price = Decimal("175.00")
+    product.save(update_fields=["price"])
+    manager_client.force_authenticate(user=cashier)
+    data = {
+        "payment_method": "CASH",
+        "cash_received": "250.00",
+        "till": str(open_till.pk),
+        "total_amount": "0.01",
+        "items": [],  # ignored; only the server snapshot wins
+    }
+    first = manager_client.post(f"{order_url}checkout/", data, format="json")
+    assert first.status_code == 201, first.data
+    assert first.data["billing"]["status"] == "PAID"
+    retry = manager_client.post(f"{order_url}checkout/", data, format="json")
+    assert retry.status_code == 200, retry.data
+    assert retry.data["billing"]["sale_id"] == first.data["billing"]["sale_id"]
+    assert Sale.objects.count() == 1
+    sale = Sale.objects.get(pk=first.data["billing"]["sale_id"])
+    assert sale.total_amount == Decimal("200.00")
+    assert sale.items.get().unit_price == Decimal("100.00")
+    assert sale.cashier_id == cashier.pk
+    assert sale.business_unit_id == restaurant_units[0].pk
+    assert sale.till_id == open_till.pk
+    assert sale.cash_session.opened_by_id == cashier.pk
+    assert sale.payments.get().status == Payment.Status.COMPLETED
+    assert CashMovement.objects.get(source=CashMovement.Source.SALE).amount == Decimal("200.00")
+    assert (
+        InventoryMovement.objects.filter(reference_type="sale", reference_id=str(sale.pk)).count()
+        == 1
+    )
+    product.refresh_from_db()
+    assert product.stock_level == 48
+    # The original receipt is accessible through the existing sale endpoint.
+    receipt = manager_client.get(f"/api/v2/sales/{sale.pk}/receipt/")
+    assert receipt.status_code == 200
+
+
+def test_checkout_requires_served_order_open_own_shift_and_sufficient_cash(
+    manager_client, cashier, till, restaurant_units, product, make_user
+):
+    from modules.branches.models import CashSession
+    from modules.sales.models import Sale
+
+    created = manager_client.post(URL, payload(restaurant_units[0], product), format="json")
+    order_url = f"{URL}{created.data['id']}/"
+    data = {"payment_method": "CASH", "cash_received": "100.00", "till": str(till.pk)}
+    assert manager_client.post(f"{order_url}checkout/", data, format="json").status_code == 400
+    for action in ("send", "ready", "serve"):
+        assert manager_client.post(f"{order_url}{action}/", {}, format="json").status_code == 200
+    manager_client.force_authenticate(user=cashier)
+    assert manager_client.post(f"{order_url}checkout/", data, format="json").status_code == 400
+    other = make_user("other-shift-cashier", role="CASHIER")
+    session = CashSession.objects.create(
+        till=till,
+        organization=till.organization,
+        branch=till.branch,
+        opened_by=other,
+    )
+    assert manager_client.post(f"{order_url}checkout/", data, format="json").status_code == 400
+    session.opened_by = cashier
+    session.save(update_fields=["opened_by"])
+    insufficient = manager_client.post(
+        f"{order_url}checkout/", data | {"cash_received": "99.99"}, format="json"
+    )
+    assert insufficient.status_code == 400, insufficient.data
+    assert Sale.objects.count() == 0
+    assert RestaurantOrder.objects.get().sale_id is None
+
+
+def test_checkout_rejects_cross_branch_and_waiter(
+    manager_client, cashier, open_till, restaurant_units, product, make_user, rival_user
+):
+    own, other = restaurant_units
+    order_url, _ = served_order(manager_client, own, product)
+    created = manager_client.post(URL, payload(other, product, "other"), format="json")
+    assert created.status_code == 201, created.data
+    other_url = f"{URL}{created.data['id']}/"
+    data = {"payment_method": "CASH", "cash_received": "200.00", "till": str(open_till.pk)}
+    manager_client.force_authenticate(user=cashier)
+    assert manager_client.post(f"{other_url}checkout/", data, format="json").status_code == 404
+    manager_client.force_authenticate(user=make_user("billing-waiter", role="WAITER"))
+    assert manager_client.post(f"{order_url}checkout/", data, format="json").status_code == 403
+    manager_client.force_authenticate(user=rival_user)
+    assert manager_client.post(f"{order_url}checkout/", data, format="json").status_code == 404
+
+
+def test_mpesa_checkout_links_unpaid_sale_and_uses_verified_payment_ledger(
+    manager_client, cashier, open_till, restaurant_units, product, make_user
+):
+    from modules.payments.models import Payment
+    from modules.sales.models import Sale
+
+    order_url, _ = served_order(manager_client, restaurant_units[0], product)
+    manager_client.force_authenticate(user=cashier)
+    data = {"payment_method": "MPESA", "till": str(open_till.pk)}
+    first = manager_client.post(f"{order_url}checkout/", data, format="json")
+    assert first.status_code == 201, first.data
+    billing = first.data["billing"]
+    assert billing["status"] == "UNPAID"
+    sale = Sale.objects.get(pk=billing["sale_id"])
+    assert not sale.payments.exists()
+    assert manager_client.post(f"{order_url}checkout/", data, format="json").status_code == 200
+    assert Sale.objects.count() == 1
+    mismatch = manager_client.post(
+        f"{order_url}checkout/",
+        data | {"payment_method": "CASH", "cash_received": "200.00"},
+        format="json",
+    )
+    assert mismatch.status_code == 400
+    # No cross-method fallback through the normal payments endpoint.
+    cash = manager_client.post(
+        "/api/v2/payments/", {"sale": str(sale.pk), "method": "CASH"}, format="json"
+    )
+    assert cash.status_code == 400, cash.data
+    # Simulate persisted provider statuses without calling a live gateway.
+    payment = Payment.objects.create(
+        sale=sale,
+        method=Payment.Method.MPESA,
+        amount=sale.total_amount,
+    )
+    pending = manager_client.get(order_url).data["billing"]
+    assert pending["status"] == "PENDING"
+    assert pending["pending_payment_id"] == str(payment.pk)
+    payment.status = Payment.Status.FAILED
+    payment.save(update_fields=["status"])
+    assert manager_client.get(order_url).data["billing"]["status"] == "FAILED"
+    payment.status = Payment.Status.COMPLETED
+    payment.save(update_fields=["status"])
+    assert manager_client.get(order_url).data["billing"]["status"] == "PAID"
+    manager_client.force_authenticate(user=make_user("bill-view-waiter", role="WAITER"))
+    assert manager_client.get(order_url).data["billing"] == {"status": "PAID"}
+
+
+def test_fractional_mpesa_bill_rejected_before_sale_creation(
+    manager_client, cashier, open_till, restaurant_units, make_product
+):
+    from modules.sales.models import Sale
+
+    product = make_product(price="100.25")
+    order_url, _ = served_order(manager_client, restaurant_units[0], product)
+    manager_client.force_authenticate(user=cashier)
+    response = manager_client.post(
+        f"{order_url}checkout/",
+        {"payment_method": "MPESA", "till": str(open_till.pk)},
+        format="json",
+    )
+    # 2 x 100.25 is 200.50; provider rounding would change the bill.
+    assert response.status_code == 400, response.data
+    assert Sale.objects.count() == 0

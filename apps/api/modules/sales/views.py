@@ -1,5 +1,6 @@
 import uuid
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import F, Q, Sum
@@ -13,7 +14,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
 
-from modules.branches.models import Branch
+from modules.branches.models import Branch, CashSession
 from modules.catalog.models import Product
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
@@ -29,6 +30,8 @@ from .receipts import (
 )
 from .serializers import (
     KitchenOrderSerializer,
+    RestaurantCheckoutSaleSerializer,
+    RestaurantCheckoutSerializer,
     RestaurantMenuItemSerializer,
     RestaurantOrderSerializer,
     SaleReturnSerializer,
@@ -443,8 +446,8 @@ class RestaurantOrderViewSet(
     viewsets.GenericViewSet,
 ):
     queryset = RestaurantOrder.objects.select_related(
-        "organization", "branch", "business_unit", "created_by"
-    ).prefetch_related("items__product")
+        "organization", "branch", "business_unit", "created_by", "sale"
+    ).prefetch_related("items__product", "sale__payments")
     serializer_class = RestaurantOrderSerializer
     organization_field = "organization"
     branch_field = "branch"
@@ -454,6 +457,7 @@ class RestaurantOrderViewSet(
         "send": ("restaurant.orders.view", "restaurant.orders.create"),
         "serve": ("restaurant.orders.view", "restaurant.orders.serve"),
         "cancel": ("restaurant.orders.view", "restaurant.orders.cancel"),
+        "checkout": ("restaurant.orders.view", "sales.create", "sales.view"),
         "menu": ("restaurant.orders.create",),
         "kitchen": ("restaurant.kitchen.view",),
         "ready": ("restaurant.kitchen.view", "restaurant.kitchen.ready"),
@@ -467,10 +471,14 @@ class RestaurantOrderViewSet(
         return super().get_serializer_class()
 
     def get_queryset(self):
-        queryset = super().get_queryset().filter(
-            organization__business_type__in=(
-                Organization.BusinessType.RESTAURANT,
-                Organization.BusinessType.HYBRID,
+        queryset = (
+            super()
+            .get_queryset()
+            .filter(
+                organization__business_type__in=(
+                    Organization.BusinessType.RESTAURANT,
+                    Organization.BusinessType.HYBRID,
+                )
             )
         )
         status_value = self.request.query_params.get("status")
@@ -494,15 +502,21 @@ class RestaurantOrderViewSet(
             raise ValidationError({"branch": "Choose a valid branch."}) from exc
 
         branch = get_object_or_404(
-            Branch, pk=branch_id, organization_id=request.user.organization_id,
-            is_active=True, organization__business_type__in=(
-                Organization.BusinessType.RESTAURANT, Organization.BusinessType.HYBRID,
+            Branch,
+            pk=branch_id,
+            organization_id=request.user.organization_id,
+            is_active=True,
+            organization__business_type__in=(
+                Organization.BusinessType.RESTAURANT,
+                Organization.BusinessType.HYBRID,
             ),
         )
         self.assert_branch_access(branch.pk)
         self.assert_branch_permissions(branch.pk)
         products = Product.objects.filter(
-            organization_id=branch.organization_id, is_active=True, deleted_at__isnull=True,
+            organization_id=branch.organization_id,
+            is_active=True,
+            deleted_at__isnull=True,
         )
         search = request.query_params.get("search", "").strip()
         if search:
@@ -516,9 +530,13 @@ class RestaurantOrderViewSet(
     @action(detail=False, methods=["get"])
     def kitchen(self, request):
         """FIFO active preparation tickets; kitchen staff do not get order totals."""
-        queryset = self.get_queryset().filter(
-            status__in=(RestaurantOrder.Status.SENT, RestaurantOrder.Status.READY),
-        ).order_by(F("ready_at").asc(nulls_first=True), "sent_at", "id")
+        queryset = (
+            self.get_queryset()
+            .filter(
+                status__in=(RestaurantOrder.Status.SENT, RestaurantOrder.Status.READY),
+            )
+            .order_by(F("ready_at").asc(nulls_first=True), "sent_at", "id")
+        )
         page = self.paginate_queryset(queryset)
         if page is not None:
             return self.get_paginated_response(self.get_serializer(page, many=True).data)
@@ -595,6 +613,74 @@ class RestaurantOrderViewSet(
         return Response(self.get_serializer(order).data)
 
     @action(detail=True, methods=["post"])
+    def checkout(self, request, pk=None):
+        """Create one linked sale for a served order, or safely recover it."""
+        visible = self.get_object()
+        with transaction.atomic():
+            order = RestaurantOrder.objects.select_for_update().get(pk=visible.pk)
+            if order.sale_id is not None:
+                # Never create a replacement sale (even after a void). A
+                # lost response is recovered through the persisted link.
+                if request.data.get("payment_method") != order.sale.payment_method:
+                    raise ValidationError(
+                        {"payment_method": "This order already has a bill. Reload it."}
+                    )
+                return Response(self.get_serializer(order).data)
+            if order.status != RestaurantOrder.Status.SERVED:
+                raise ValidationError({"detail": "Mark the order served before checkout."})
+            if not order.branch.is_active or not order.business_unit.is_active:
+                raise ValidationError(
+                    {"detail": "The order's branch and department must be active."}
+                )
+            if not Decimal("0") < order.total_amount <= Decimal("99999999.99"):
+                raise ValidationError({"detail": "This order total cannot be billed."})
+            checkout = RestaurantCheckoutSerializer(
+                data=request.data, context={"restaurant_order": order}
+            )
+            checkout.is_valid(raise_exception=True)
+            data = checkout.validated_data
+            till = data["till"]
+            # Lock the current shift through sale creation; a simultaneous
+            # close must not leave recorded cash outside a shift.
+            session = (
+                CashSession.objects.select_for_update()
+                .filter(till=till, status=CashSession.Status.OPEN, opened_by=request.user)
+                .first()
+            )
+            if session is None:
+                raise ValidationError({"till": "Open your own shift at this till before checkout."})
+            payload = {
+                "branch": str(order.branch_id),
+                "business_unit": str(order.business_unit_id),
+                "till": str(till.pk),
+                "payment_method": data["payment_method"],
+                "total_amount": str(order.total_amount),
+                "items": [
+                    {"product": str(line.product_id), "quantity": line.quantity}
+                    for line in order.items.order_by("id")
+                ],
+            }
+            if "cash_received" in data:
+                payload["cash_received"] = str(data["cash_received"])
+            serializer = RestaurantCheckoutSaleSerializer(
+                data=payload, context={"request": request, "restaurant_order": order}
+            )
+            serializer.is_valid(raise_exception=True)
+            sale = serializer.save(cashier=request.user)
+            order.sale = sale
+            order.save(update_fields=["sale", "updated_at"])
+            record_audit(
+                action="restaurant_order.billed",
+                entity_type="restaurant_order",
+                entity_id=order.pk,
+                actor=request.user,
+                request=request,
+                branch=order.branch,
+                after={"sale": str(sale.pk), "sale_number": sale.sale_number},
+            )
+            return Response(self.get_serializer(order).data, status=201)
+
+    @action(detail=True, methods=["post"])
     def send(self, request, pk=None):
         return self._transition(request, RestaurantOrder.Status.SENT, "sent_at")
 
@@ -609,6 +695,3 @@ class RestaurantOrderViewSet(
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         return self._transition(request, RestaurantOrder.Status.CANCELLED)
-
-
-
