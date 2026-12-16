@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import api, { apiError } from '../services/api';
 import toast from 'react-hot-toast';
+import CatalogueTools from './CatalogueTools';
 import { Package, Plus, Pencil, Trash2, Search } from 'lucide-react';
 
 const emptyForm = { name: '', sku: '', barcode: '', price: '', cost_price: '', stock_level: '', unit: '', low_stock_threshold: 10, track_inventory: true, is_active: true };
@@ -13,8 +14,11 @@ const Inventory = ({ user = {} }) => {
   const canAdjustInventory = isPlatformAdmin || permissions.includes('inventory.adjust');
   const canManageProducts = canCreateProducts || canUpdateProducts;
   const [products, setProducts] = useState([]);
+  const productRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ count: 0, next: null, previous: null });
   const [showModal, setShowModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [formData, setFormData] = useState(emptyForm);
@@ -66,16 +70,19 @@ const Inventory = ({ user = {} }) => {
   }
 
   const fetchProducts = async () => {
+    const requestId = ++productRequest.current;
     setLoading(true);
     try {
-      const { data } = await api.get('/products/', { params: { search: searchTerm } });
+      const { data } = await api.get('/products/', { params: { search: searchTerm, page, page_size: 50 } });
+      if (requestId !== productRequest.current) return;
       setProducts(Array.isArray(data) ? data : (data.results || []));
+      setPagination(Array.isArray(data) ? { count: data.length } : data);
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to load products');
-    } finally { setLoading(false); }
+      if (requestId === productRequest.current) toast.error(err.response?.data?.detail || 'Failed to load products');
+    } finally { if (requestId === productRequest.current) setLoading(false); }
   };
 
-  useEffect(() => { fetchProducts(); }, [searchTerm]);
+  useEffect(() => { fetchProducts(); return () => { productRequest.current += 1; }; }, [searchTerm, page]);
 
   const handleOpenModal = (product = null) => {
     setEditingProduct(product);
@@ -125,7 +132,7 @@ const Inventory = ({ user = {} }) => {
 
       toast.success(editingProduct ? 'Product updated' : 'Product created');
       setShowModal(false);
-      await fetchProducts();
+      if (page !== 1 && !editingProduct) setPage(1); else await fetchProducts();
     } catch (err) {
       const data = err.response?.data;
       const detail = data?.detail || (data && Object.values(data).flat().find(v => typeof v === 'string'));
@@ -138,7 +145,7 @@ const Inventory = ({ user = {} }) => {
     try {
       await api.delete('/products/' + id + '/');
       toast.success('Product archived');
-      fetchProducts();
+      if (products.length === 1 && page > 1) setPage(page - 1); else fetchProducts();
     } catch (err) { toast.error(err.response?.data?.detail || 'Delete failed'); }
   };
 
@@ -151,17 +158,19 @@ const Inventory = ({ user = {} }) => {
           <Plus size={18} className="mr-2" /> Add product
         </button>}
       </div>
+      <CatalogueTools user={user} canCreate={canCreateProducts} canUpdate={canUpdateProducts}
+        onImported={() => { if (page !== 1) setPage(1); else fetchProducts(); }} />
       <div className="mb-6 relative"><Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={20} />
         <input className="w-full rounded-xl border border-[#E4DED3] bg-white p-4 pl-12 text-[#171715] outline-none transition focus:border-[#FF5938]"
-          placeholder="Search product name or SKU..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} /></div>
+          placeholder="Search product name or SKU..." value={searchTerm} onChange={(e) => { setPage(1); setSearchTerm(e.target.value); }} /></div>
 
       <div className="overflow-hidden rounded-2xl border border-[#E4DED3] bg-white shadow-sm">
         <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left"><thead className="bg-[#F1EDE4]"><tr className="text-slate-400 text-[10px] font-black uppercase tracking-[0.2em]">
           <th className="p-5">Product Details</th><th className="p-5 text-right">Unit Price</th><th className="p-5 text-right">Stock</th>{canManageProducts && <th className="p-5 text-center">Manage</th>}
         </tr></thead><tbody className="divide-y divide-slate-800">
           {products.map((p) => <tr key={p.id} className="group border-t border-[#EEE9DF] transition-colors hover:bg-[#FFFCF7]">
-            <td className="p-5"><div className="font-bold text-white group-hover:text-blue-400">{p.name}</div><div className="text-[10px] text-slate-500 font-mono mt-1 uppercase tracking-wider">{p.sku || 'NO SKU'}</div></td>
-            <td className="p-5 text-right font-black text-blue-400">KES {Number(p.price).toLocaleString()}</td>
+            <td className="p-5"><div className="font-bold text-[#171715] group-hover:text-blue-600">{p.name}</div><div className="text-[10px] text-slate-500 font-mono mt-1 uppercase tracking-wider">{p.sku || 'NO SKU'}</div></td>
+            <td className="p-5 text-right font-black text-[#171715]">KES {Number(p.price).toLocaleString()}</td>
             <td className="p-5 text-right"><span className={`inline-flex rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-wider ${Number(p.stock_level || 0) <= Number(p.low_stock_threshold || 0) ? "border-amber-200 bg-amber-50 text-amber-700" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>{p.stock_level} {p.unit_abbreviation || 'units'}</span></td>
             {canManageProducts && <td className="p-5 text-center"><div className="flex justify-center space-x-2">
               {canUpdateProducts && <button onClick={() => handleOpenModal(p)} aria-label={`Edit ${p.name}`} className="rounded-lg border border-[#E4DED3] bg-white p-2 text-[#756F66] transition hover:border-[#FF5938] hover:text-[#171715]"><Pencil size={16} /></button>}
@@ -170,6 +179,11 @@ const Inventory = ({ user = {} }) => {
           </tr>)}
         </tbody></table></div>
         {products.length === 0 && !loading && <div className="p-20 text-center flex flex-col items-center"><Package size={64} className="text-slate-800 mb-4" /><p className="text-slate-500 font-bold uppercase tracking-widest text-sm">Inventory Archive Empty — create your first product</p></div>}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t p-4 text-sm">
+          <button className="btn-secondary" disabled={loading || !pagination.previous} onClick={() => setPage(page - 1)}>Previous products</button>
+          <span>Page {page} · {pagination.count || 0} products</span>
+          <button className="btn-secondary" disabled={loading || !pagination.next} onClick={() => setPage(page + 1)}>Next products</button>
+        </div>
       </div>
 
       {showModal && <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm"><div className="my-auto w-full max-w-lg rounded-2xl border border-[#E4DED3] bg-[#F7F4ED] p-5 shadow-2xl sm:p-8">
@@ -232,3 +246,4 @@ const Inventory = ({ user = {} }) => {
   );
 };
 export default Inventory;
+
