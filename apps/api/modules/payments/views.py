@@ -4,27 +4,35 @@ from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
-from rest_framework import mixins, viewsets
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework import mixins, serializers, viewsets
+from rest_framework.decorators import action, api_view, permission_classes, throttle_classes
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
 from modules.accounts.permissions import user_has_permission
+from modules.branches.models import Branch
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
 from modules.sales.models import Sale
 from modules.sales.services import record_sale_cash_in, reserve_sale_stock
 
 from .base import PaymentCallbackError, PaymentGatewayError
+from .manual import confirm_manual_mpesa, reconcile_manual_mpesa
 from .models import IncomingTillTransaction, MerchantTillAccount, Payment
-from .serializers import InitiatePaymentSerializer, PaymentSerializer
+from .serializers import (
+    InitiatePaymentSerializer,
+    ManualMpesaReviewSerializer,
+    ManualMpesaSerializer,
+    PaymentSerializer,
+)
 from .services import (
     STK_RECONCILE_AFTER,
     assert_no_pending_stk,
     get_payment_provider,
     handle_mpesa_callback,
     initiate_payment,
+    lock_mpesa_reference,
     outstanding_for,
     release_mpesa_stock_reservation,
     settle_pending_mpesa,
@@ -47,7 +55,9 @@ class PaymentViewSet(
     """
 
     queryset = (
-        Payment.objects.select_related("sale", "received_by").prefetch_related("attempts").all()
+        Payment.objects.select_related(
+            "sale", "sale__branch", "received_by", "manual_mpesa_account",
+        ).prefetch_related("attempts").all()
     )
     serializer_class = PaymentSerializer
     organization_field = "sale__organization"
@@ -56,6 +66,10 @@ class PaymentViewSet(
     required_permissions = ("sales.view",)
     required_permissions_by_action = {
         "create": ("sales.create",),
+        "manual_accounts": ("sales.create", "sales.view"),
+        "manual_confirm": ("sales.create", "sales.view"),
+        "manual_review": ("cash.review",),
+        "manual_reconcile": ("cash.review",),
     }
 
     def get_serializer_class(self):
@@ -88,6 +102,63 @@ class PaymentViewSet(
             queryset = queryset.filter(method=method.upper())
 
         return queryset
+
+    @action(detail=False, methods=["get"], url_path="manual-accounts")
+    def manual_accounts(self, request):
+        branch_id = serializers.UUIDField().run_validation(request.query_params.get("branch"))
+        branch = Branch.objects.filter(
+            pk=branch_id, organization_id=request.user.organization_id, is_active=True,
+        ).first()
+        if branch is None:
+            raise NotFound("Branch not found.")
+        self.assert_branch_access(branch.pk)
+        self.assert_branch_permissions(branch.pk)
+        accounts = MerchantTillAccount.objects.filter(
+            organization_id=request.user.organization_id, is_active=True,
+            manual_confirmation_enabled=True,
+            environment=MerchantTillAccount.Environment.PRODUCTION,
+        ).filter(models.Q(branch=branch) | models.Q(branch__isnull=True))
+        return Response({"results": list(accounts.values("id", "shortcode"))})
+
+    @action(detail=False, methods=["post"], url_path="manual-confirm")
+    def manual_confirm(self, request):
+        serializer = ManualMpesaSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        sale = Sale.objects.filter(
+            pk=data["sale"], organization_id=request.user.organization_id,
+        ).first()
+        if sale is None:
+            raise NotFound("Sale not found.")
+        self.assert_branch_access(sale.branch_id)
+        self.assert_branch_permissions(sale.branch_id)
+        payment, created = confirm_manual_mpesa(
+            sale=sale, account_id=data["account"], receipt=data["receipt"], amount=data["amount"],
+            user=request.user, request=request,
+        )
+        return Response(PaymentSerializer(payment).data, status=201 if created else 200)
+
+    @action(detail=False, methods=["get"], url_path="manual-review")
+    def manual_review(self, request):
+        queryset = self.get_queryset().filter(
+            manual_mpesa_account__isnull=False, manual_reconciled_at__isnull=True,
+        )
+        page = self.paginate_queryset(queryset)
+        return self.get_paginated_response(PaymentSerializer(page, many=True).data)
+
+    @action(detail=True, methods=["post"], url_path="manual-reconcile")
+    def manual_reconcile(self, request, pk=None):
+        payment = self.get_object()
+        self.assert_branch_access(payment.sale.branch_id)
+        self.assert_branch_permissions(payment.sale.branch_id)
+        serializer = ManualMpesaReviewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        reviewed = reconcile_manual_mpesa(
+            payment=payment, user=request.user, receipt=data["receipt"], amount=data["amount"],
+            request=request,
+        )
+        return Response(PaymentSerializer(reviewed).data)
 
     def retrieve(self, request, *args, **kwargs):
         payment = self.get_object()
@@ -493,9 +564,9 @@ def match_till_transaction(request):
             if outstanding <= 0 or incoming.amount > outstanding:
                 return Response({"detail": f"Receipt amount must not exceed the outstanding balance of {outstanding}."}, status=400)  # noqa: E501
             # A refund reverses money movement; it does not make the receipt reusable.
-            receipt_exists = Payment.objects.filter(
-                provider_reference=incoming.receipt_number
-            ).exists()
+            if not incoming.receipt_number.strip():
+                raise ValidationError({"receipt": "The provider receipt is missing."})
+            receipt_exists = lock_mpesa_reference(incoming.receipt_number).exists()
             if receipt_exists:
                 incoming.status = IncomingTillTransaction.Status.DUPLICATE_REVIEW
                 incoming.save(update_fields=["status", "updated_at"])
@@ -543,4 +614,5 @@ def match_till_transaction(request):
         "amount": str(payment.amount),
         "outstanding_after": str(outstanding - payment.amount),
     }, status=200)
+
 

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../../services/api';
 import SaleReceipt from '../SaleReceipt';
+import ManualMpesaPayment from '../ManualMpesaPayment';
 import { hasPermission } from '../../lib/restaurantAccess';
 import { money, rowsOf } from './RestaurantWorkspace';
 
@@ -22,7 +23,7 @@ function cents(value) {
   return Math.round(Number(value || 0) * 100);
 }
 
-function SplitTender({ saleId, total, label, disabled, refresh }) {
+function SplitTender({ branch, saleId, total, label, disabled, refresh }) {
   const [legs, setLegs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -137,7 +138,7 @@ function SplitTender({ saleId, total, label, disabled, refresh }) {
         <ul className="space-y-1 text-xs">
           {legs.map((leg) => (
             <li key={leg.id} className="flex justify-between gap-2">
-              <span>{legLabels[leg.method] || leg.method} · {money(leg.amount)}</span>
+              <span>{leg.manual_confirmation ? 'Manual M-Pesa (staff-confirmed)' : legLabels[leg.method] || leg.method} · {money(leg.amount)}</span>
               <span className={leg.status === 'COMPLETED' ? 'text-emerald-600' : 'text-slate-500'}>
                 {legStatus[leg.status] || leg.status}
               </span>
@@ -183,6 +184,10 @@ function SplitTender({ saleId, total, label, disabled, refresh }) {
               {busy === 'MPESA' ? 'Submitting…' : `Send M-Pesa prompt for ${money(remainingCents / 100)}`}
             </button>
           </form>
+          {!loading && !error && remainingCents > 0 &&
+            <ManualMpesaPayment key={saleId} branch={branch} saleId={saleId} total={remainingCents / 100}
+              disabled={disabled || Boolean(busy)} onBusy={(value) => setBusy(value ? 'MANUAL' : '')}
+              onConfirmed={async () => { await reload(); refresh(); }} />}
         </>
       )}
     </div>
@@ -278,7 +283,7 @@ function BillCheckout({ order, bill, user, tills, till, setTill, refresh, disabl
         <PaidReceipt bill={bill} />
       )}
       {splitTender && (
-        <SplitTender saleId={billing.sale_id} total={total} label={`Bill ${bill.position}`}
+        <SplitTender branch={order.branch} saleId={billing.sale_id} total={total} label={`Bill ${bill.position}`}
           disabled={disabled || Boolean(busy)} refresh={refresh} />
       )}
       {open && unbilled && (
@@ -328,6 +333,9 @@ function BillCheckout({ order, bill, user, tills, till, setTill, refresh, disabl
           </button>
         </form>
       )}
+      {canCheckout && due && !unbilled && billing.sale_id && billing.payment_method === 'MPESA' &&
+        <ManualMpesaPayment key={billing.sale_id} branch={order.branch} saleId={billing.sale_id}
+          total={total} disabled={disabled || busy} onBusy={setBusy} onConfirmed={() => refresh()} />}
       {!splitTender && billing.status === 'PENDING' && billing.pending_payment_id && (
         <button type="button" className="btn-secondary" disabled={disabled || busy}
           onClick={() => api.get(`/payments/${billing.pending_payment_id}/`).then(() => refresh())}>
@@ -539,7 +547,7 @@ export default function RestaurantBilling({ order, user, refresh, disabled }) {
       setOpen(false);
       setCash('');
       if (status === 200) toast.success('Existing bill recovered. Do not collect payment again.');
-      else toast.success(data.billing?.status === 'PAID' ? 'Cash payment recorded.' : 'Bill saved. Send M-Pesa prompt next.');
+      else toast.success(data.billing?.status === 'PAID' ? 'Cash payment recorded.' : 'Bill saved. Choose an M-Pesa payment method next.');
     }, 'Bill confirmation unavailable. Refresh the order before retrying; do not take another payment.');
   };
 
@@ -666,7 +674,10 @@ export default function RestaurantBilling({ order, user, refresh, disabled }) {
             {busy ? 'Submitting…' : 'Send M-Pesa prompt'}
           </button>
         </form>}
-      {splitTender && <SplitTender saleId={billing.sale_id} total={total} label="Order"
+      {canCheckout && paymentDue && billing.sale_id &&
+        <ManualMpesaPayment key={billing.sale_id} branch={order.branch} saleId={billing.sale_id}
+          total={total} disabled={disabled || busy} onBusy={setBusy} onConfirmed={() => refresh()} />}
+      {splitTender && <SplitTender branch={order.branch} saleId={billing.sale_id} total={total} label="Order"
         disabled={disabled || busy} refresh={refresh} />}
       {canCheckout && !splitTender && billing.status === 'PENDING' && billing.pending_payment_id && <>
         <p className="text-sm text-slate-500">Do not take another payment until M-Pesa confirms the result.</p>
@@ -677,3 +688,4 @@ export default function RestaurantBilling({ order, user, refresh, disabled }) {
     </div>
   );
 }
+

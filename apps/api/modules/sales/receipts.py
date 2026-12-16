@@ -2,8 +2,8 @@
 
 Receipts render recorded truth and nothing else: the totals the server
 computed at sale time (workstream 1), the per-line tax snapshots, and the
-payment rows (workstream 3). No client-supplied number can appear on a
-receipt, because no client-supplied number was ever stored.
+payment rows (workstream 3). The receipt shows only recorded ledger values. A staff-attested M-Pesa
+reference is explicitly labelled as manual, not provider-verified.
 
 The tax breakdown is grouped **per tax rate** — name, rate, net, tax. That
 grouping is what makes the eTIMS adapter (phase 8) a formatting concern
@@ -77,6 +77,7 @@ def build_receipt_context(sale) -> dict:
         "payments": [
             {
                 "method": payment.method,
+                "manual_confirmation": payment.manual_mpesa_account_id is not None,
                 "status": payment.status,
                 "amount": payment.amount,
                 "provider_reference": payment.provider_reference,
@@ -143,7 +144,8 @@ def render_thermal_receipt(context: dict, columns: int = DEFAULT_THERMAL_COLUMNS
     lines.append(LINE * width)
 
     for payment in context["payments"]:
-        label = f"{payment['method']} ({payment['status']})"
+        method = "MPESA MANUAL" if payment.get("manual_confirmation") else payment["method"]
+        label = f"{method} ({payment['status']})"
         lines.append(two_col(label, _money(payment["amount"])))
         if payment["provider_reference"]:
             lines.append(f"  Ref: {payment['provider_reference']}"[:width])
@@ -152,3 +154,4 @@ def render_thermal_receipt(context: dict, columns: int = DEFAULT_THERMAL_COLUMNS
     lines.append(centered("Thank you for shopping with us!"))
     lines = [line[:width] for line in lines]
     return "\n".join(lines) + "\n"
+

@@ -5,8 +5,11 @@ from .models import IncomingTillTransaction, MerchantTillAccount
 
 @admin.register(MerchantTillAccount)
 class MerchantTillAccountAdmin(admin.ModelAdmin):
-    list_display = ("shortcode", "environment", "organization", "branch", "is_active")
-    list_filter = ("environment", "is_active", "organization")
+    list_display = (
+        "shortcode", "environment", "organization", "branch", "is_active",
+        "manual_confirmation_enabled",
+    )
+    list_filter = ("environment", "is_active", "manual_confirmation_enabled", "organization")
     search_fields = ("shortcode", "organization__name", "branch__name")
     list_select_related = ("organization", "branch")
 
@@ -34,3 +37,4 @@ class IncomingTillTransactionAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+

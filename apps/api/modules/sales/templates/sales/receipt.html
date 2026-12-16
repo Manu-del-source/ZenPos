@@ -99,7 +99,7 @@
         <div class="payments">
             {% for payment in context.payments %}
             <div>
-                {{ payment.method }} ({{ payment.status }}): {{ payment.amount }}
+                {{ payment.method }}{% if payment.manual_confirmation %} (staff-confirmed){% endif %} ({{ payment.status }}): {{ payment.amount }}
                 {% if payment.provider_reference %}&mdash; Ref {{ payment.provider_reference }}{% endif %}
             </div>
             {% endfor %}
@@ -109,3 +109,4 @@
     </div>
 </body>
 </html>
+

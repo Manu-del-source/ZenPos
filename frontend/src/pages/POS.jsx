@@ -9,6 +9,7 @@ import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
 import ReceiptPrinter from '../components/ReceiptPrinter';
 import SaleReceipt from '../components/SaleReceipt';
+import ManualMpesaPayment, { useManualMpesaAccounts } from '../components/ManualMpesaPayment';
 import { readDraft, writeDraft } from '../lib/checkoutDraft';
 import { usePOSStore } from '../store/posStore';
 
@@ -172,6 +173,9 @@ export default function POS() {
   const [step, setStep] = useState('sale');
   const [method, setMethod] = useState('');
   const [savedSaleTotal, setSavedSaleTotal] = useState(null);
+  const [savedSaleBranch, setSavedSaleBranch] = useState(null);
+  const { accounts: manualAccounts } = useManualMpesaAccounts(savedSaleBranch || branchId);
+  const manualAvailable = manualAccounts.length > 0;
   const [phone, setPhone] = useState('');
   const [cashReceived, setCashReceived] = useState('');
   const [busy, setBusy] = useState(false);
@@ -214,6 +218,7 @@ export default function POS() {
     saleRef.current = null;
     clearCart();
     setSavedSaleTotal(null);
+    setSavedSaleBranch(null);
     setCashReceived('');
     setPhone('');
     setMethod('');
@@ -307,7 +312,7 @@ export default function POS() {
           saleId,
           saleNumber: data.sale_number,
           total: Number(data.amount || 0),
-          method: 'MPESA',
+          method: data.manual_confirmation ? 'MANUAL_MPESA' : 'MPESA',
           reference: data.provider_reference,
         });
         setStep('done');
@@ -359,7 +364,7 @@ export default function POS() {
     if (!draft?.saleId) return;
     clientRef.current = draft.clientReference || null;
     saleRef.current = draft.saleId;
-    setMethod('MPESA');
+    setMethod(draft.method === 'MANUAL_MPESA' ? 'MANUAL_MPESA' : 'MPESA');
     setPhone('');
     setStep('payment');
     setBusy(true);
@@ -368,6 +373,7 @@ export default function POS() {
         const { data: sale } = await api.get(`/sales/${draft.saleId}/`);
         if (!mounted.current) return;
         setSavedSaleTotal(Number(sale.total_amount));
+        setSavedSaleBranch(sale.branch);
         const payment = draft.paymentId ? { id: draft.paymentId } : await recoverPayment(draft.saleId);
         if (!mounted.current) return;
         if (payment) {
@@ -375,7 +381,7 @@ export default function POS() {
           setOutcome({ status: 'awaiting', saleId: draft.saleId, paymentId: payment.id });
           pollPayment(payment.id, draft.saleId);
         } else {
-          setOutcome({ status: 'failed', saleId: draft.saleId, message: 'Saved sale recovered. No live payment found; check status before retrying.' });
+          setOutcome({ status: 'failed', saleId: draft.saleId, message: 'Saved sale recovered. Check the merchant receipt or payment status before retrying; do not collect again.' });
         }
       } catch (error) {
         if (mounted.current) setOutcome({ status: 'stuck', saleId: draft.saleId, paymentId: draft.paymentId, message: apiError(error, 'Recovery unavailable. Do not start another sale for this basket.') });
@@ -608,6 +614,7 @@ export default function POS() {
   };
 
   const payMpesa = async () => {
+    if (method === 'MANUAL_MPESA') return;
     if (!navigator.onLine) {
       // An STK push is live money on a phone screen: it cannot be queued and
       // replayed later, because the replay would be a different charge at a
@@ -691,13 +698,13 @@ export default function POS() {
   };
 
   const voidSale = async () => {
-    const saleId = outcome?.saleId;
+    const saleId = outcome?.saleId || saleRef.current;
     if (!saleId) {
       resetSale();
       return;
     }
     if (!me?.is_superuser && !me?.permissions?.includes('sales.refund')) { toast.error('A supervisor with refund permission must review this sale.'); return; }
-    if (!window.confirm('Cancel this sale? Any reserved stock is returned and the sale is marked voided.')) return;
+    if (!window.confirm('Cancel this sale ONLY if no money was received and no payment is uncertain? Any reserved stock is returned and the sale is marked voided.')) return;
     try {
       await api.post(`/sales/${saleId}/void/`, { reason: 'Cancelled at the till' });
       toast.success('Sale voided.');
@@ -777,6 +784,48 @@ export default function POS() {
     setTimeout(() => document.getElementById('mpesa-phone')?.focus(), 50);
   };
 
+  const enterManual = () => {
+    if (!manualAvailable || busy || scanLock.current || (saleRef.current && method !== 'MANUAL_MPESA')) return;
+    setMethod('MANUAL_MPESA');
+    setPhone('');
+    setStatusMessage('');
+    setStep('payment');
+  };
+
+  const prepareManualSale = async () => {
+    if (busy || saleRef.current || !cart.length || !manualAvailable || !online) return;
+    if (localStorage.getItem('pos.till.branch') !== branchId || !localStorage.getItem('pos.till')) {
+      toast.error('Open your own till shift before collecting payment.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const sale = await createSale('MPESA');
+      saleRef.current = sale.id;
+      setSavedSaleTotal(Number(sale.total_amount));
+      setSavedSaleBranch(sale.branch);
+      writeDraft({ saleId: sale.id, method: 'MANUAL_MPESA', clientReference: clientRef.current, startedAt: Date.now() });
+      setOutcome(null);
+    } catch (error) {
+      toast.error(apiError(error, 'Sale preparation unavailable. Retry before collecting any payment.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finishManual = (payment) => {
+    writeDraft(null);
+    clientRef.current = null;
+    saleRef.current = null;
+    setOutcome({
+      status: 'paid', saleId: payment.sale, saleNumber: payment.sale_number,
+      total: Number(payment.amount), method: 'MANUAL_MPESA', reference: payment.provider_reference,
+    });
+    setStatusMessage('');
+    clearCart();
+    setStep('done');
+  };
+
   // --- keyboard ----------------------------------------------------------
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -818,7 +867,7 @@ export default function POS() {
         if (event.key === 'F8') {
           event.preventDefault();
           if (method === 'CASH') payCash();
-          else if (outcome?.status !== 'awaiting') payMpesa();
+          else if (method === 'MPESA' && outcome?.status !== 'awaiting') payMpesa();
         }
         if (event.key === 'F3' && method !== 'CASH') { event.preventDefault(); enterCash(); }
         if (event.key === 'F4' && method !== 'MPESA') { event.preventDefault(); enterMpesa(); }
@@ -900,6 +949,7 @@ export default function POS() {
             <CheckCircle2 className="mx-auto mb-2 text-amber-400" size={34} />
             <h1 className="text-xl font-black text-white">Sale completed</h1>
             <p className="mt-1 text-sm text-amber-200/80">{outcome.saleNumber}</p>
+            {outcome.method === 'MANUAL_MPESA' && <p className="text-sm">Manual M-Pesa · staff-confirmed</p>}
           </div>
           <ReceiptPrinter stage={receiptStage} message={receiptError} total={outcome.total} saleNumber={outcome.saleNumber} method={outcome.method} reference={outcome.reference} />
           <dl className="grid gap-4 p-6 sm:grid-cols-2">
@@ -1038,6 +1088,10 @@ export default function POS() {
                 </span>
                 <kbd className="kbd">F4</kbd>
               </button>
+              {manualAvailable && <button className="payment-choice" onClick={enterManual}>
+                <Smartphone size={22} className="text-emerald-400" />
+                <span><b>Manual M-Pesa</b><small>Record payment received on the merchant device.</small></span>
+              </button>}
             </div>
           </div>
         </section>
@@ -1064,10 +1118,10 @@ export default function POS() {
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
             <div className="eyebrow">Step 3 of 4 — Payment</div>
-            <h1 className="page-title">{method === 'MPESA' ? 'M-Pesa payment' : 'Cash payment'}</h1>
+            <h1 className="page-title">{method === 'MANUAL_MPESA' ? 'Manual M-Pesa' : method === 'MPESA' ? 'M-Pesa payment' : 'Cash payment'}</h1>
             <p className="page-subtitle">Amount due KES {money(total)}</p>
           </div>
-          {awaiting && (me?.is_superuser || me?.permissions?.includes('sales.refund')) ? (
+          {(awaiting || (method === 'MANUAL_MPESA' && saleRef.current)) && (me?.is_superuser || me?.permissions?.includes('sales.refund')) ? (
             <button className="btn-secondary" onClick={voidSale} disabled={busy}>
               <X size={16} /> Cancel &amp; void
             </button>
@@ -1085,6 +1139,9 @@ export default function POS() {
           <button className={`method-tab ${method === 'MPESA' ? 'method-tab--active' : ''}`} onClick={enterMpesa}>
             <Smartphone size={17} /> M-Pesa <kbd className="kbd">F4</kbd>
           </button>
+          {manualAvailable && <button className={`method-tab ${method === 'MANUAL_MPESA' ? 'method-tab--active' : ''}`} onClick={enterManual}>
+            <Smartphone size={17} /> Manual M-Pesa
+          </button>}
         </div>
 
         {statusMessage && (
@@ -1105,7 +1162,19 @@ export default function POS() {
         )}
 
         <section className="panel p-6">
-          {method === 'CASH' ? (
+          {method === 'MANUAL_MPESA' ? (
+            saleRef.current && savedSaleTotal !== null && savedSaleBranch ? (
+              awaiting ? <button className="btn-secondary" onClick={retryPayment}>Check existing payment</button> :
+                <ManualMpesaPayment key={saleRef.current} branch={savedSaleBranch} saleId={saleRef.current}
+                  total={savedSaleTotal} disabled={busy || !online} onBusy={setBusy} onConfirmed={finishManual} />
+            ) : saleRef.current ? (
+              <button className="btn-secondary" disabled={busy} onClick={() => window.location.reload()}>Reload saved sale before collecting</button>
+            ) : (
+              <><p className="mb-4 text-sm">Prepare the sale to confirm the total before asking the customer to pay.</p>
+              <button className="btn-primary w-full" disabled={busy || !online || !manualAvailable}
+                onClick={prepareManualSale}>{busy ? 'Preparing…' : 'Prepare manual payment'}</button></>
+            )
+          ) : method === 'CASH' ? (
             <>
               <label className="text-xs font-semibold text-slate-400" htmlFor="cash-received">Cash received</label>
               <input
@@ -1398,3 +1467,4 @@ export default function POS() {
     </div>
   );
 }
+
