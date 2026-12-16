@@ -13,7 +13,7 @@ from rest_framework_simplejwt.tokens import RefreshToken, TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from modules.core.audit import record_audit, snapshot
-from modules.core.mixins import OrganizationScopedMixin
+from modules.core.mixins import BranchScopedMixin, OrganizationScopedMixin
 from modules.core.models import AuditLog
 
 from .models import Employee, Permission, Role, User, UserBranchAccess, UserRole
@@ -359,6 +359,13 @@ class UserViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     required_permissions = ("users.manage",)
     queryset = User.objects.all()
 
+    def create(self, request, *args, **kwargs):
+        """Accounts are provisioned only through owner onboarding or employee invitations."""
+        raise MethodNotAllowed(
+            "POST",
+            detail="Create an employee record and send a password setup invitation instead.",
+        )
+
     def get_queryset(self):
         queryset = (
             super()
@@ -577,7 +584,7 @@ def _next_employee_number(organization) -> str:
         return "EMP-000001"
 
 
-class EmployeeViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
+class EmployeeViewSet(BranchScopedMixin, viewsets.ModelViewSet):
     queryset = Employee.objects.select_related("branch", "role", "user", "organization")
     serializer_class = EmployeeSerializer
 
@@ -602,9 +609,17 @@ class EmployeeViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
             )
         return queryset
 
+    def _assert_employee_scope(self, branch):
+        branch_id = branch.pk if branch else None
+        self.assert_branch_access(branch_id)
+        self.assert_branch_permissions(branch_id)
+
     def perform_create(self, serializer):
+        organization = self.get_organization()
+        if organization is None:
+            raise ValidationError({"detail": "You must belong to an organization."})
+        self._assert_employee_scope(serializer.validated_data.get("branch"))
         with transaction.atomic():
-            organization = self.get_organization()
             serializer.save(
                 organization=organization,
                 employee_number=_next_employee_number(organization),
@@ -621,6 +636,9 @@ class EmployeeViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
             )
 
     def perform_update(self, serializer):
+        self._assert_employee_scope(
+            serializer.validated_data.get("branch", serializer.instance.branch)
+        )
         with transaction.atomic():
             before = snapshot(serializer.instance)
             serializer.save()
@@ -657,4 +675,5 @@ class EmployeeViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
                 after={"status": emp.status, "deleted_at": str(emp.deleted_at)},
             )
         return Response(EmployeeSerializer(emp, context={"request": request}).data)
+
 

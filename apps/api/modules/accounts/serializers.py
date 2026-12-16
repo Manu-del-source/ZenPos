@@ -139,55 +139,26 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class UserWriteSerializer(OrganizationScopedSerializerMixin, serializers.ModelSerializer):
+    """Edit profile metadata only; password changes use the dedicated lifecycle endpoint."""
+
     organization_bound_fields = ("default_branch",)
-    password = serializers.CharField(write_only=True, required=False, trim_whitespace=False)
 
     class Meta:
         model = User
         fields = (
             "id", "username", "email", "first_name", "last_name",
-            "is_active", "default_branch", "password",
+            "is_active", "default_branch",
         )
         read_only_fields = ("id",)
-
-    def validate_password(self, value):
-        validate_password(value)
-        return value
-
-    def validate(self, attrs):
-        attrs = super().validate(attrs)
-        if self.instance is None and not attrs.get("password"):
-            raise serializers.ValidationError({"password": "Required when creating a user."})
-        return attrs
 
     def to_representation(self, instance):
         return UserSerializer(instance, context=self.context).to_representation(instance)
 
-    def create(self, validated_data):
-        password = validated_data.pop("password")
-        with transaction.atomic():
-            user = User.objects.create_user(password=password, **validated_data)
-            record_audit(
-                action="user.created", entity_type="user", entity_id=user.pk,
-                actor=self.context["request"].user, request=self.context.get("request"),
-                after=snapshot(user, SAFE_USER_FIELDS),
-            )
-            return user
-
     def update(self, instance, validated_data):
-        password = validated_data.pop("password", None)
         request = self.context.get("request")
         with transaction.atomic():
             before = snapshot(instance, SAFE_USER_FIELDS)
             user = super().update(instance, validated_data)
-            if password:
-                user.set_password(password)
-                user.save(update_fields=["password", "updated_at"])
-                record_audit(
-                    action="user.password_reset", entity_type="user",
-                    entity_id=user.pk, actor=request.user if request else None,
-                    request=request,
-                )
             record_audit(
                 action="user.updated", entity_type="user", entity_id=user.pk,
                 actor=request.user if request else None, request=request,
@@ -451,6 +422,10 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             )
 
         if attrs.get("create_login"):
+            if self.instance is not None:
+                raise serializers.ValidationError(
+                    {"create_login": "Invite during new employee creation only."}
+                )
             email = attrs.get("email") or getattr(self.instance, "email", "")
             if not email:
                 raise serializers.ValidationError(
@@ -464,6 +439,22 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
                 raise serializers.ValidationError(
                     {"role": "Assign a role before sending an employee login invitation."}
                 )
+            branch = attrs.get("branch")
+            if branch is not None and not branch.is_active:
+                raise serializers.ValidationError({"branch": "Choose an active branch."})
+            if not getattr(caller, "is_superuser", False) and (
+                role.name == "SUPER_ADMIN" or getattr(caller, "organization_id", None) is None
+            ):
+                raise serializers.ValidationError({"role": "This role cannot be invited."})
+            # The invitation creates an actual UserRole, so it must enforce the
+            # same delegation rules as set-roles, including HR and business mode.
+            assignment = RoleAssignmentSerializer(
+                data={"roles": [{"role": role.name, "branch": branch.pk if branch else None}]},
+                context=self.context,
+            )
+            assignment.is_valid(raise_exception=True)
+            if assignment.validated_data["roles"][0]["role"].pk != role.pk:
+                raise serializers.ValidationError({"role": "Choose an unambiguous role."})
         return attrs
 
     def create(self, validated_data):
@@ -524,4 +515,5 @@ class AuditedTokenObtainPairSerializer(TokenObtainPairSerializer):
             actor=self.user, request=self.context.get("request"),
         )
         return data
+
 

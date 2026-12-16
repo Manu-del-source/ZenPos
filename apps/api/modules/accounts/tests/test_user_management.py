@@ -48,73 +48,26 @@ class TestWhoMayManageStaff:
 
 @pytest.mark.django_db
 class TestStaffCreation:
-    def test_a_manager_creates_a_cashier(self, manager_client, organization):
-        response = manager_client.post(USERS_URL, user_payload(), format="json")
-
-        assert response.status_code == 201, response.data
-        assert response.data["organization"] == str(organization.id)
-        assert response.data["roles"] == []
-
-        created = User.objects.get(username="cashier9")
-        assert created.organization_id == organization.id
-        assert created.is_staff is False
-        assert created.is_superuser is False
-        assert created.check_password("strong-password-9")
-
-    def test_the_client_cannot_choose_the_organization(
-        self, manager_client, organization, other_organization
-    ):
+    def test_direct_user_creation_is_disabled(self, manager_client):
         response = manager_client.post(
             USERS_URL,
-            user_payload(organization=str(other_organization.id)),
+            {"username": "cashier9", "password": "strong-password-9"},
             format="json",
         )
 
-        assert response.status_code == 201, response.data
-        assert User.objects.get(username="cashier9").organization_id == organization.id
-
-    def test_the_client_cannot_mint_a_superuser(self, manager_client):
-        response = manager_client.post(
-            USERS_URL,
-            user_payload(username="root", is_superuser=True, is_staff=True),
-            format="json",
-        )
-
-        assert response.status_code == 201, response.data
-        created = User.objects.get(username="root")
-        assert created.is_superuser is False
-        assert created.is_staff is False
-
-    def test_a_password_is_required(self, manager_client):
-        response = manager_client.post(USERS_URL, {"username": "cashier9"}, format="json")
-
-        assert response.status_code == 400
-        assert "password" in response.data
-
-    def test_a_weak_password_is_rejected(self, manager_client):
-        response = manager_client.post(
-            USERS_URL, user_payload(username="cashier9", password="123"), format="json"
-        )
-
-        assert response.status_code == 400
+        assert response.status_code == 405
         assert not User.objects.filter(username="cashier9").exists()
 
-    def test_a_duplicate_username_is_rejected(self, manager_client, cashier):
-        response = manager_client.post(
-            USERS_URL, user_payload(username=cashier.username), format="json"
+    def test_direct_user_creation_is_disabled_for_platform_admin(self, platform_client):
+        response = platform_client.post(
+            USERS_URL,
+            {"username": "cashier9", "password": "strong-password-9"},
+            format="json",
         )
 
-        assert response.status_code == 400
+        assert response.status_code == 405
+        assert not User.objects.filter(username="cashier9").exists()
 
-    def test_a_default_branch_must_be_in_the_callers_organization(
-        self, manager_client, foreign_branch
-    ):
-        response = manager_client.post(
-            USERS_URL, user_payload(default_branch=str(foreign_branch.id)), format="json"
-        )
-
-        assert response.status_code == 400
-        assert "default_branch" in response.data
 
 
 @pytest.mark.django_db
@@ -136,6 +89,19 @@ class TestStaffUpdates:
         assert response.status_code == 200, response.data
         other_cashier.refresh_from_db()
         assert other_cashier.is_active is False
+
+    def test_profile_update_cannot_change_a_staff_password(self, manager_client, other_cashier):
+        original_password = "test-password-1"
+        response = manager_client.patch(
+            f"{USERS_URL}{other_cashier.id}/",
+            {"password": "replacement-password-9"},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.data
+        other_cashier.refresh_from_db()
+        assert other_cashier.check_password(original_password)
+        assert not other_cashier.check_password("replacement-password-9")
 
     def test_a_manager_cannot_deactivate_their_own_account(self, manager_client, manager):
         response = manager_client.patch(
@@ -622,3 +588,4 @@ def test_restaurant_roles_can_be_assigned_only_for_restaurant_businesses(
     assert granted.data["roles"] == [role_name]
     assert UserRole.objects.get(user=other_cashier, role__name=role_name).branch_id == branch.id
     assert not user_has_permission(other_cashier, "sales.create")
+
