@@ -162,6 +162,7 @@ const Login = () => {
             <div className="login-hint">
               <ShieldCheck size={16} /> Use the staff account provided by your administrator. Ask them if you need access.
             </div>
+            <Link className="mt-4 block text-center text-sm font-semibold text-blue-400 hover:text-blue-300" to="/privacy">Privacy notice</Link>
             <Link className="login-back-link" to="/"><ArrowLeft size={14} /> Back to ZenPOS home</Link>
           </div>
         </div>
