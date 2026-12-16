@@ -39,13 +39,13 @@ def test_hybrid_cash_trading_day(
 ):
     organization.business_type = Organization.BusinessType.HYBRID
     organization.save(update_fields=["business_type"])
-    retail = BusinessUnit.objects.create(
-        organization=organization, branch=branch, name="Supermarket", code="retail",
-        unit_type=BusinessUnit.UnitType.RETAIL,
+    # Branch creation seeds a default retail department.
+    retail = BusinessUnit.objects.get(
+        organization=organization, branch=branch, code="retail",
     )
-    restaurant = BusinessUnit.objects.create(
-        organization=organization, branch=branch, name="Restaurant", code="restaurant",
-        unit_type=BusinessUnit.UnitType.RESTAURANT,
+    restaurant, _ = BusinessUnit.objects.get_or_create(
+        organization=organization, branch=branch, code="restaurant",
+        defaults={"name": "Restaurant", "unit_type": BusinessUnit.UnitType.RESTAURANT},
     )
     first_table = RestaurantTable.objects.create(business_unit=restaurant, name="T1", capacity=4)
     second_table = RestaurantTable.objects.create(business_unit=restaurant, name="T2", capacity=4)
