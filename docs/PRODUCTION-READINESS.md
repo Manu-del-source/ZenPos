@@ -31,15 +31,19 @@ enforced on every new endpoint.
 - [x] Audit log records old and new table; permission `restaurant.orders.create`.
 
 ### 1.2 Split bills (items / customers / amount)
-- [ ] Split tender on restaurant checkout (`SPLIT` payment method: multiple
-      cash legs plus an M-Pesa leg for the remainder).
-- [ ] Split bill by items into named bills (`bills`), each with its own sale,
-      receipt and payment status.
-- [ ] Split by customer names attached to each bill.
-- [ ] Split by amount is delivered through split-tender legs (each guest's
-      amount recorded as a cash leg or an M-Pesa leg) or by item allocation.
-- [ ] Occupied-table state stays true until every split bill is settled.
-- [ ] Permission, revision guard and audit logging on split/unsplit actions.
+- [x] Split tender on restaurant checkout (`SPLIT` payment method: multiple
+      cash legs plus an M-Pesa leg for the remaining whole-shilling balance).
+- [x] Split bill by items into named bills (`bills`), each with its own sale,
+      receipt and payment status: `POST restaurant-orders/{id}/split-bills/`
+      (`mode=ITEMS` with per-line quantities, or `mode=EVEN` with `count`).
+- [x] Split by customer names attached to each bill (`customer_name`).
+- [x] Split by amount is delivered through split-tender legs (each guest's
+      amount recorded as a cash leg or an M-Pesa leg) or by item allocation;
+      per-bill settlement via `POST restaurant-orders/{id}/bills/{bill_id}/checkout/`.
+- [x] Occupied-table state stays true until every split bill is settled.
+- [x] Permission, revision guard and audit logging on split/unsplit actions
+      (`sales.create`; `restaurant_order.bill_split`, `restaurant_order.bills_cleared`,
+      `restaurant_bill.billed`; `clear-bills/` restores single-bill checkout).
 
 ### 1.3 Individual item cancellation (permission, reason, audit log)
 - [x] `POST /api/v2/restaurant-orders/{id}/items/{item_id}/cancel/` with a
@@ -67,7 +71,7 @@ enforced on every new endpoint.
 ### 1.5 Restaurant billing, receipts and payment reconciliation
 - [x] Cash checkout, M-Pesa settlement through verified provider callbacks,
       till/shift linkage and idempotent checkout replay (PR #51).
-- [ ] Split-bill checkout, split-tender reconciliation and receipts per bill.
+- [x] Split-bill checkout, split-tender reconciliation and receipts per bill.
 - [x] Receipt endpoint renders the linked sale receipt (thermal and A4).
 
 ### 1.6 Recipe ingredient consumption and inventory adjustments
@@ -119,7 +123,7 @@ enforced on every new endpoint.
       (PR #26, #28, #47).
 - [x] Customer phone numbers entered only for M-Pesa are never persisted
       (`payments/privacy.py` whitelist).
-- [ ] Restaurant split-bill checkout tender reconciliation (Phase 1.2).
+- [x] Restaurant split-bill checkout tender reconciliation (Phase 1.2).
 - [x] Revenue, COGS, margins, expenses, profit-and-loss, cash position reports.
 - [ ] Tax reporting pack (VAT output/input summary per period, taxable sales
       by rate) and verification of Kenyan VAT/eTIMS rules against official KRA
@@ -145,7 +149,9 @@ enforced on every new endpoint.
 - [ ] Rate-limit review for new public endpoints (QR ordering) and login
       lockout telemetry.
 - [ ] Concurrency/network-interruption/duplicate-request test pass across new
-      restaurant features (transfers, splits, line cancellation).
+      restaurant features (transfers done; split bills covered for state/revision
+      and idempotent bill-retry, but load/race testing still pending; line
+      cancellation covered by revision-guard tests).
 - [x] Audit logging on state changes with sensitive-field redaction.
 - [ ] Database integrity review: constraints for split bills/items, backup of
       audit records, periodic integrity check command.
