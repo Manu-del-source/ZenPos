@@ -116,12 +116,18 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
             )
 
         sale = attrs["sale"]
-        # A restaurant bill keeps its selected method. A cash fallback on a
-        # failed M-Pesa sale could bypass the reservation and shift ledger.
-        if hasattr(sale, "restaurant_order") and method != sale.payment_method:
-            raise serializers.ValidationError(
-                {"method": "Use the restaurant bill's original payment method."}
-            )
+        # A restaurant bill (whole order, split bill or split tender) keeps its
+        # declared settlement shape. A plain CASH/MPESA bill accepts only its
+        # own method; a SPLIT restaurant bill accepts both legs, each checked
+        # against the outstanding balance by the server below.
+        is_restaurant_bill = hasattr(sale, "restaurant_order") or hasattr(
+            sale, "restaurant_bill"
+        )
+        if is_restaurant_bill and sale.payment_method != Sale.PaymentMethod.SPLIT:
+            if method != sale.payment_method:
+                raise serializers.ValidationError(
+                    {"method": "Use the restaurant bill's original payment method."}
+                )
 
         if attrs.get("amount") is not None and method != Payment.Method.CASH:
             raise serializers.ValidationError(

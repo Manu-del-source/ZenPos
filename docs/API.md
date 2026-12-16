@@ -155,22 +155,54 @@ after upgrading. The order and kitchen screens poll the API every 10 seconds.
 
 `POST restaurant-orders/{id}/checkout/` accepts only a served order and
 requires restaurant order view, sales.create and sales.view at its branch.
-Supply `payment_method` (CASH or MPESA), `till` (the caller's active till with
-their own open cash session), and `cash_received` for cash. The server uses
-the order's stored price, tax, product and quantity; the normal sale ledger
-records stock and shift cash. A successful first request returns 201; retries
-with the same method return the existing linked order/sale (200). The link
-is unique. A voided bill remains linked and requires supervisor review.
+Supply `payment_method` (CASH, MPESA or SPLIT), `till` (the caller's active till
+with their own open cash session), `revision` (the order revision observed by
+the client) and `cash_received` for cash. The server uses the order's stored
+price, tax, product and quantity; the normal sale ledger records stock and
+shift cash. A successful first request returns 201; retries with the same
+method return the existing linked order/sale (200). The link is unique. A
+voided bill remains linked and requires supervisor review.
 
 MPESA creates an unpaid sale with its stock reservation; send the STK prompt
 through `POST payments/` with the linked sale ID, method and transient phone.
 Use `GET payments/{id}/` for provider status reconciliation. Only confirmed
 completed payments settle the bill. Whole-shilling totals only (Daraja
-rounds the requested amount); no split payment, cash fallback or direct till
-receipt matching on restaurant bills in this phase. Do not retry a reported
-debit without verification. Order reads return `billing.status` for the
-waiter; sale number/ID, method and pending payment ID require sales.view at
-the order branch. Only paid bills offer receipts in the restaurant workspace.
+rounds the requested amount). `SPLIT` creates an unpaid sale whose legs are
+recorded through `POST payments/`: each CASH leg takes an explicit `amount`
+(omit it for the whole outstanding balance) and at most one MPESA leg is
+charged the remaining balance (which must be whole shillings). Do not retry a
+reported debit without verification. Order reads return `billing.status` for
+the waiter; sale number/ID, method and pending payment ID require sales.view
+at the order branch. Only paid bills offer receipts.
+
+**Restaurant split bills**
+
+A served order can be split before any bill exists:
+
+- `POST restaurant-orders/{id}/split-bills/` (`revision` required; permission
+  `restaurant.orders.view` + `sales.create`). Either `mode=ITEMS` with
+  `bills: [{customer_name, lines: [{item: <order item id>, quantity}]}]`
+  allocating every active unit exactly once, or `mode=EVEN` with `count`
+  (2–20) spreading each line round-robin. Shares are computed in whole cents
+  (largest remainder) so bills sum to the order total. Returns the order with
+  `billing: {status, split: true, bills: [...]}`; audit
+  `restaurant_order.bill_split`.
+- `POST restaurant-orders/{id}/bills/{bill_id}/checkout/` creates one sale
+  per bill (same body and rules as order checkout, `revision` required;
+  idempotent 200 replay for the same method; audit `restaurant_bill.billed`).
+  The order stays `SERVED` with `order.sale` unset; each bill carries
+  `billing: {status, sale_id, sale_number, payment_method, pending_payment_id}`.
+- `POST restaurant-orders/{id}/clear-bills/` (`revision` required) removes the
+  bills while none has a non-voided sale, restoring single-bill checkout
+  (audit `restaurant_order.bills_cleared`).
+
+Order `billing.status` aggregates the bills: `UNBILLED` (none billed), `PAID`
+(every bill paid), `PENDING`/`FAILED` (any bill in that state), `VOIDED` (all
+voided) or `PARTIAL` otherwise. A split order refuses add-items, line
+cancellation, table transfer, order cancellation and order-level checkout
+until cleared; an occupied table is released only when every bill's sale is
+fully paid. Users without `sales.view` at the order branch receive only
+`billing: {status, split: true}` for a split order.
 
 **Restaurant tables and menu setup**
 

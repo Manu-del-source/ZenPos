@@ -18,14 +18,17 @@ function KitchenBoard({ unit, user }) {
   const feed = useRestaurantFeed({ endpoint: `${URL}kitchen/`, unit, status: statusFilter, page, revision });
   const refresh = () => setRevision((old) => old + 1);
 
-  async function ready(order) {
+  async function ready(order, item) {
     const id = order.id;
     if (working.current || feed.error) return;
     working.current = true;
-    setBusy(id);
+    setBusy(item ? `${order.id}:${item.id}` : id);
     try {
-      await api.post(`${URL}${id}/ready/`, order.revision === undefined ? {} : { revision: order.revision });
-      toast.success('Order marked ready.');
+      const payload = order.revision === undefined ? {} : { revision: order.revision };
+      // Partial acknowledgement: one line can leave the pass while the rest
+      // of the ticket is still cooking.
+      await api.post(item ? `${URL}${id}/items/${item.id}/ready/` : `${URL}${id}/ready/`, payload);
+      toast.success(item ? `${item.product_name} marked ready.` : 'Order marked ready.');
     } catch (err) {
       toast.error(apiError(err, 'Could not mark ready. Check the queue before retrying.'));
     } finally { working.current = false; setBusy(''); refresh(); }
@@ -61,15 +64,26 @@ function KitchenBoard({ unit, user }) {
                 </div>
                 <ul className="divide-y divide-slate-200">{order.items.map((item) => (
                   <li key={item.id} className="py-3">
-                    <div className="flex items-baseline gap-3"><strong className="text-2xl">{item.quantity}×</strong>
+                    <div className="flex flex-wrap items-baseline gap-3"><strong className="text-2xl">{item.quantity}×</strong>
                       <span className="text-lg font-semibold">{item.product_name}</span>
-                      {item.addition && <span className="rounded bg-slate-100 px-2 py-1 text-xs font-semibold">Additional item</span>}</div>
+                      {item.addition && <span className="rounded bg-slate-100 px-2 py-1 text-xs font-semibold">Additional item</span>}
+                      {item.preparation_status && item.preparation_status !== order.status &&
+                        <span className="rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">
+                          {item.preparation_status === 'READY' ? 'Ready' : item.preparation_status === 'SERVED' ? 'Served' : item.preparation_status}
+                        </span>}</div>
                     {item.notes && <p className="mt-1 rounded-md bg-amber-50 p-2 font-semibold text-amber-800">{item.notes}</p>}
+                    {item.preparation_status === 'SENT' && hasPermission(user, 'restaurant.kitchen.ready') &&
+                      <button type="button" className="btn-secondary mt-2 w-full"
+                        aria-label={`Mark ${item.product_name} ready`}
+                        disabled={Boolean(busy) || Boolean(feed.error)}
+                        onClick={() => ready(order, item)}>
+                        {busy === `${order.id}:${item.id}` ? 'Updating…' : `Mark ${item.product_name} ready`}
+                      </button>}
                   </li>
                 ))}</ul>
                 {status === 'SENT' && hasPermission(user, 'restaurant.kitchen.ready') &&
                   <button type="button" className="btn-primary w-full" disabled={Boolean(busy) || Boolean(feed.error)}
-                    onClick={() => ready(order)}>{busy === order.id ? 'Updating…' : 'Mark ready'}</button>}
+                    onClick={() => ready(order)}>{busy === order.id ? 'Updating…' : 'Mark all ready'}</button>}
               </article>
             ))}
             {!feed.loading && !feed.rows.some((order) => order.status === status) && <p className="text-sm text-slate-500">No tickets on this page.</p>}

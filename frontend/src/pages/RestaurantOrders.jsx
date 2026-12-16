@@ -3,7 +3,7 @@ import { Plus, RefreshCw, Trash2, Utensils } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
 import RestaurantBilling from '../components/restaurant/RestaurantBilling';
-import { hasPermission, orderActions } from '../lib/restaurantAccess';
+import { hasPermission, lineActions, orderActions } from '../lib/restaurantAccess';
 import {
   money, OrderPager, rowsOf, statusText, useRestaurantFeed,
   useRestaurantWorkspace, WorkspacePicker,
@@ -174,12 +174,76 @@ function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, o
   );
 }
 
+function TableTransfer({ order, unit, revision, onDone, onCancel }) {
+  const [tables, setTables] = useState([]);
+  const [table, setTable] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    api.get('/restaurant-tables/', { params: { business_unit: unit, page_size: 100 } })
+      .then(({ data }) => {
+        if (cancelled) return;
+        const free = rowsOf(data).filter((row) => row.is_active && !row.occupied && row.id !== order.table);
+        setTables(free);
+        setTable(free[0]?.id || '');
+      }).catch((err) => {
+        if (!cancelled) setError(apiError(err, 'Could not load tables.'));
+      }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [unit, order.table, revision]);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || !table) return;
+    setBusy(true);
+    setError('');
+    try {
+      const payload = { table };
+      if (order.revision !== undefined) payload.revision = order.revision;
+      await api.post(`${URL}${order.id}/transfer/`, payload);
+      toast.success('Table transferred.');
+      onDone();
+    } catch (err) {
+      setError(apiError(err, 'Could not transfer the table. Refresh before retrying.'));
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <form className="space-y-2 rounded-lg bg-slate-100 p-3" onSubmit={submit}>
+      <label className="block text-xs font-bold">Move {order.table_reference} to
+        <select aria-label="Destination table" className="input mt-1 w-full" value={table}
+          disabled={busy || loading} onChange={(event) => setTable(event.target.value)}>
+          <option value="">{loading ? 'Loading tables…' : 'Choose an available table'}</option>
+          {tables.map((row) => <option key={row.id} value={row.id}>
+            {row.name}{row.capacity ? ` · ${row.capacity} seats` : ''}
+          </option>)}
+        </select>
+      </label>
+      {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+      {!loading && !error && !tables.length && <p className="text-sm text-slate-500">No other free tables in this department.</p>}
+      <div className="flex gap-2">
+        <button type="submit" className="btn-secondary" disabled={busy || !table}>{busy ? 'Moving…' : 'Confirm transfer'}</button>
+        <button type="button" className="btn-secondary" disabled={busy} onClick={onCancel}>Keep table</button>
+      </div>
+    </form>
+  );
+}
+
 function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked, adding }) {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [busyId, setBusyId] = useState('');
+  const [busyLine, setBusyLine] = useState('');
   const [cancelling, setCancelling] = useState('');
   const [reason, setReason] = useState('');
+  const [cancellingLine, setCancellingLine] = useState(null);
+  const [lineReason, setLineReason] = useState('');
+  const [transferring, setTransferring] = useState('');
   const working = useRef(false);
   const feed = useRestaurantFeed({ endpoint: URL, unit, status, page, revision });
 
@@ -206,6 +270,29 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
     } finally { working.current = false; setBusyId(''); }
   }
 
+  async function lineAction(order, item, action) {
+    if (working.current || feed.error || adding) return;
+    if (action === 'cancel' && (cancellingLine?.key !== `${order.id}:${item.id}` || !lineReason.trim())) {
+      setCancellingLine({ key: `${order.id}:${item.id}`, order, item });
+      setLineReason('');
+      return;
+    }
+    working.current = true;
+    setBusyLine(`${order.id}:${item.id}`);
+    try {
+      const payload = order.revision === undefined ? {} : { revision: order.revision };
+      if (action === 'cancel') payload.reason = lineReason.trim();
+      await api.post(`${URL}${order.id}/items/${item.id}/${action}/`, payload);
+      toast.success(action === 'cancel' ? 'Item cancelled.' : action === 'ready' ? 'Item marked ready.' : 'Item served.');
+      setCancellingLine(null);
+      setLineReason('');
+      refresh();
+    } catch (err) {
+      toast.error(apiError(err, 'Could not update this item. Refresh before retrying.'));
+      refresh();
+    } finally { working.current = false; setBusyLine(''); }
+  }
+
   return (
     <section className="panel space-y-4 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -229,15 +316,46 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
               <p className="text-xs text-slate-500">{statusText[order.status] || order.status}</p></div>
             <strong>{money(order.total_amount)}</strong>
           </div>
-          <ul className="space-y-1 text-sm">{order.items.map((item) => <li key={item.id}>
-            {item.quantity} × {item.product_name}{item.notes && <span className="ml-2 text-slate-500">— {item.notes}</span>}
-            {item.preparation_status && <span className="ml-2 text-xs text-slate-500">{statusText[item.preparation_status] || item.preparation_status}</span>}
-          </li>)}</ul>
+          <ul className="space-y-2 text-sm">{order.items.map((item) => {
+            const actions = lineActions(order, item, user);
+            const key = `${order.id}:${item.id}`;
+            const lineCancelled = item.preparation_status === 'CANCELLED';
+            return <li key={item.id} className={lineCancelled ? 'text-slate-400 line-through' : ''}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>{item.quantity} × {item.product_name}{item.notes && <span className="ml-2 text-slate-500">— {item.notes}</span>}</span>
+                {item.preparation_status && <span className="text-xs text-slate-500">{statusText[item.preparation_status] || item.preparation_status}</span>}
+              </div>
+              {actions.length > 0 && <div className="mt-1 flex flex-wrap gap-2">
+                {actions.map((action) => <button key={action.key} type="button"
+                  aria-label={`${action.label} ${item.product_name}`}
+                  className={action.key === 'cancel' ? 'btn-secondary text-red-500' : 'btn-secondary'}
+                  disabled={adding || Boolean(busyId) || Boolean(busyLine) || Boolean(feed.error) || feed.loading}
+                  onClick={() => lineAction(order, item, action.key)}>
+                  {busyLine === key ? 'Updating…' : action.label}
+                </button>)}
+              </div>}
+              {cancellingLine?.key === key && <div className="mt-2 space-y-2 rounded-lg bg-slate-100 p-2">
+                {(item.preparation_status !== 'OPEN') && <p className="text-xs text-slate-600">Recipe ingredients committed to the kitchen will not be returned to stock automatically.</p>}
+                <input aria-label={`Item cancellation reason for ${item.product_name}`} className="input w-full" value={lineReason}
+                  maxLength={255} placeholder="Reason for cancelling this item"
+                  onChange={(event) => setLineReason(event.target.value)} />
+                <div className="flex gap-2">
+                  <button type="button" className="btn-secondary" disabled={!lineReason.trim() || Boolean(busyLine)}
+                    onClick={() => lineAction(order, item, 'cancel')}>Confirm item cancellation</button>
+                  <button type="button" className="btn-secondary" onClick={() => { setCancellingLine(null); setLineReason(''); }}>Keep item</button>
+                </div>
+              </div>}
+            </li>;
+          })}</ul>
           <div className="flex flex-wrap gap-2">
             {hasPermission(user, 'restaurant.orders.create') && order.billing?.status === 'UNBILLED' &&
-              ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
+              !order.billing?.split && ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
               <button type="button" className="btn-secondary" disabled={composerLocked || Boolean(busyId) || Boolean(feed.error) || feed.loading}
                 onClick={() => onAddItems(order)}><Plus size={16} /> Add items</button>}
+            {hasPermission(user, 'restaurant.orders.create') && order.order_type === 'DINE_IN' &&
+              order.table && order.billing?.status === 'UNBILLED' && !order.billing?.split && ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
+              <button type="button" className="btn-secondary" disabled={composerLocked || Boolean(busyId) || Boolean(feed.error) || feed.loading}
+                onClick={() => setTransferring(transferring === order.id ? '' : order.id)}>Transfer table</button>}
             {orderActions(order.status, user).filter((action) => action.key !== 'cancel' ||
               !order.items.some((item) => item.preparation_status === 'SERVED')).map((action) => (
               <button key={action.key} type="button" className={action.key === 'cancel' ? 'btn-secondary text-red-500' : 'btn-primary'}
@@ -249,6 +367,8 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
           </div>
           {order.status === 'SERVED' && <RestaurantBilling key={order.revision ?? 0} order={order} user={user} refresh={refresh}
             disabled={adding || Boolean(busyId) || Boolean(feed.error) || feed.loading} />}
+          {transferring === order.id && <TableTransfer key={order.revision ?? 0} order={order} unit={unit} revision={revision}
+            onDone={() => { setTransferring(''); refresh(); }} onCancel={() => setTransferring('')} />}
           {cancelling === order.id && <div className="space-y-2 rounded-lg bg-slate-100 p-3">
             {order.status !== 'OPEN' && <p className="text-xs text-slate-600">Recipe ingredients committed to the kitchen will not be returned to stock automatically.</p>}
             <label className="block text-xs font-bold">Cancellation reason

@@ -463,7 +463,7 @@ def match_till_transaction(request):
             if branch_ids and sale.branch_id and sale.branch_id not in branch_ids:
                 return Response({"detail": "You do not have access to this sale's branch."}, status=403)  # noqa: E501
 
-            if hasattr(sale, "restaurant_order"):
+            if hasattr(sale, "restaurant_order") or hasattr(sale, "restaurant_bill"):
                 return Response(
                     {"detail": "Restaurant bills must use their original cash or STK checkout."},
                     status=400,
