@@ -24,3 +24,8 @@ it('removes invalid drafts', () => {
   expect(readDraft()).toBeNull();
   expect(values.has(DRAFT_KEY)).toBe(false);
 });
+
+it('recovers numeric backend sale IDs and manual mode without persisting receipt data', () => {
+  writeDraft({ saleId: 123, method: 'MANUAL_MPESA', receipt: 'QK71HLN2X9', amount: '100.00' });
+  expect(readDraft()).toEqual({ saleId: 123, method: 'MANUAL_MPESA' });
+});

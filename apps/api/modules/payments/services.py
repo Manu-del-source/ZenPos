@@ -5,11 +5,12 @@ row without its attempt row — or a completion without its webhook event — is
 money that cannot be reconciled. The sales domain calls
 ``complete_cash_payment``; only ``views.py`` calls ``initiate_payment`` and
 ``handle_mpesa_callback``; callbacks and authenticated provider queries are
-the only M-Pesa completion authorities.
+the only authorities for completing a provider-initiated M-Pesa payment.
+Manual merchant confirmations are separate, explicitly attributed ledger entries.
 
 Two rules from ADR-0012 shape this file:
 
-- only provider-verified results transition a payment to COMPLETED — never a client
+- only provider-verified results transition a provider attempt to COMPLETED — never a client
   message and never the caller of ``initiate_payment``;
 - a redelivered callback is answered 200 without re-effecting anything, which
   is what the ``webhook_events`` unique constraint provides.
@@ -25,7 +26,7 @@ from modules.core.audit import record_audit
 from modules.sales.services import restore_sale_stock
 
 from .base import PaymentCallbackError, PaymentGatewayError, PaymentProvider
-from .models import Payment, PaymentAttempt, WebhookEvent
+from .models import MpesaReceiptLock, Payment, PaymentAttempt, WebhookEvent
 from .privacy import callback_summary, safe_provider_payload
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,27 @@ def outstanding_for(sale) -> Decimal:
         "total"
     ] or Decimal("0")
     return sale.total_amount - paid
+
+
+def lock_mpesa_reference(reference):
+    """Serialize receipt assignment across all three M-Pesa entry paths.
+
+    Call within the ledger transaction. The lock lookup is canonical; the
+    historical Payment lookup deliberately includes refunded payments and
+    performs a case-insensitive match without changing their stored data.
+    """
+    reference = str(reference or "").strip().upper()
+    if not reference or len(reference) > 64:
+        raise ValueError("Invalid M-Pesa receipt reference.")
+    MpesaReceiptLock.objects.get_or_create(reference=reference)
+    MpesaReceiptLock.objects.select_for_update().get(pk=reference)
+    return Payment.objects.filter(
+        method=Payment.Method.MPESA, provider_reference__iexact=reference,
+    )
+
+
+def _receipt_conflict(payment, reference):
+    return lock_mpesa_reference(reference).exclude(pk=payment.pk).exists()
 
 
 def complete_cash_payment(*, sale, amount, received_by) -> Payment:
@@ -347,7 +369,10 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
                 "No pending payment matches this callback's CheckoutRequestID."
             )
 
-        if callback.success and (callback.amount is None or not callback.provider_reference):
+        if callback.success and (
+            callback.amount is None or not str(callback.provider_reference or "").strip()
+            or len(str(callback.provider_reference).strip()) > 64
+        ):
             raise PaymentCallbackError(
                 "Successful callback must include the paid amount and receipt reference."
             )
@@ -364,9 +389,15 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
 
         mismatch = callback.success and not _amount_matches(payment, callback.amount)
 
-        if callback.success and not mismatch:
+        conflict = callback.success and _receipt_conflict(payment, callback.provider_reference)
+        if conflict:
+            payment.attempts.filter(checkout_request_id=callback.checkout_request_id).update(
+                error="reconciliation_required: receipt already assigned"
+            )
+            audit_action = "payment.receipt_conflict"
+        elif callback.success and not mismatch:
             payment.status = Payment.Status.COMPLETED
-            payment.provider_reference = callback.provider_reference
+            payment.provider_reference = str(callback.provider_reference).strip().upper()
             payment.save(update_fields=["status", "provider_reference", "updated_at"])
             audit_action = "payment.completed"
         elif mismatch:
@@ -474,8 +505,19 @@ def reconcile_pending_payment(*, payment, provider, request=None) -> Payment:
             return payment
 
         if code == 0:
+            reference = str(result.get("MpesaReceiptNumber") or "").strip()
+            if reference and (len(reference) > 64 or _receipt_conflict(payment, reference)):
+                payment.attempts.filter(pk=attempt.pk).update(
+                    error="reconciliation_required: receipt invalid or already assigned"
+                )
+                record_audit(
+                    action="payment.receipt_conflict", entity_type="payment",
+                    entity_id=payment.pk, request=request,
+                    after={"status": payment.status, "source": "provider_query"},
+                )
+                return payment
             payment.status = Payment.Status.COMPLETED
-            payment.provider_reference = str(result.get("MpesaReceiptNumber") or "")
+            payment.provider_reference = reference
             payment.save(update_fields=["status", "provider_reference", "updated_at"])
             audit_action = "payment.completed"
         else:
@@ -527,3 +569,4 @@ def settle_pending_mpesa(*, payment, actor=None, request=None) -> Payment:
     except (PaymentGatewayError, ValueError, TypeError):
         logger.warning("M-Pesa status poll failed for payment %s", payment.pk)
         return payment
+

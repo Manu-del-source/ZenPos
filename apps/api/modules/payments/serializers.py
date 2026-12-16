@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 
 from rest_framework import serializers
@@ -28,6 +29,13 @@ class PaymentSerializer(serializers.ModelSerializer):
 
     attempts = PaymentAttemptSerializer(many=True, read_only=True)
     sale_number = serializers.ReadOnlyField(source="sale.sale_number")
+    manual_confirmation = serializers.SerializerMethodField()
+    manual_shortcode = serializers.ReadOnlyField(source="manual_mpesa_account.shortcode")
+    received_by_name = serializers.ReadOnlyField(source="received_by.username")
+    branch_name = serializers.ReadOnlyField(source="sale.branch.name")
+
+    def get_manual_confirmation(self, payment):
+        return payment.manual_mpesa_account_id is not None
 
     class Meta:
         model = Payment
@@ -41,6 +49,12 @@ class PaymentSerializer(serializers.ModelSerializer):
             "status",
             "provider_reference",
             "received_by",
+            "received_by_name",
+            "branch_name",
+            "manual_confirmation",
+            "manual_shortcode",
+            "manual_reconciled_at",
+            "manual_reconciled_by",
             "attempts",
             "created_at",
         )
@@ -198,3 +212,34 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
             status=validated_data.get("status", Payment.Status.PENDING),
             received_by=validated_data.get("received_by"),
         )
+
+
+
+class ManualMpesaSerializer(serializers.Serializer):
+    sale = serializers.IntegerField(min_value=1)
+    account = serializers.IntegerField(min_value=1)
+    receipt = serializers.CharField(max_length=20)
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0.01"))
+    confirmed = serializers.BooleanField()
+
+    def validate_receipt(self, value):
+        receipt = value.strip().upper()
+        if not re.fullmatch(r"(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{8,20}", receipt):
+            raise serializers.ValidationError("Enter the M-Pesa receipt code, not a phone number.")
+        return receipt
+
+    def validate_confirmed(self, value):
+        if not value:
+            raise serializers.ValidationError("Confirm the merchant-side transaction first.")
+        return value
+
+
+class ManualMpesaReviewSerializer(serializers.Serializer):
+    receipt = serializers.CharField(max_length=20)
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0.01"))
+    confirmed = serializers.BooleanField()
+
+    def validate_confirmed(self, value):
+        if not value:
+            raise serializers.ValidationError("Compare the merchant statement before confirming.")
+        return value

@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 
 from modules.core.models import BaseModel
 from modules.sales.models import Sale
@@ -14,9 +15,10 @@ class Payment(BaseModel):
     phase-6 rebuild of ``Sale``, and a payment that outlives its sale would be
     unexplainable money.
 
-    Only a verified provider callback transitions ``status`` from PENDING to
-    COMPLETED — never a client message (security rule 4). ``received_by`` is
-    nullable because a callback arrives without a user session.
+    Provider attempts can complete only through verified provider results.
+    The separate manual merchant confirmation path creates a completed
+    payment with a staff attribution and statement review status. It never
+    transitions a pending provider attempt.
     """
 
     class Method(models.TextChoices):
@@ -53,11 +55,35 @@ class Payment(BaseModel):
         related_name="payments_received",
         on_delete=models.PROTECT,
     )
+    manual_mpesa_account = models.ForeignKey(
+        "MerchantTillAccount", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="manual_payments",
+    )
+    manual_reconciled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+        related_name="reconciled_manual_payments",
+    )
+    manual_reconciled_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("provider_reference"),
+                condition=models.Q(manual_mpesa_account__isnull=False),
+                name="uniq_manual_mpesa_reference",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(manual_mpesa_account__isnull=True) | (
+                    models.Q(method="MPESA", received_by__isnull=False)
+                    & ~models.Q(provider_reference="")
+                    & models.Q(status__in=["COMPLETED", "REFUNDED"])
+                ),
+                name="manual_mpesa_is_confirmed_payment",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.method} {self.amount} {self.currency} ({self.status})"
@@ -154,6 +180,7 @@ class MerchantTillAccount(models.Model):
     shortcode = models.CharField(max_length=32)
     environment = models.CharField(max_length=12, choices=Environment.choices)
     is_active = models.BooleanField(default=True)
+    manual_confirmation_enabled = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -225,3 +252,16 @@ class IncomingTillTransaction(models.Model):
 
     def __str__(self):
         return f"{self.receipt_number} — {self.amount} {self.currency}"
+
+
+class MpesaReceiptLock(models.Model):
+    """Stable receipt key used to serialize manual, C2B and STK assignments.
+
+    Existing historical payments stay untouched. Every new receipt assignment
+    locks this key and checks the payment ledger including refunded receipts.
+    """
+
+    reference = models.CharField(max_length=64, primary_key=True)
+
+    def __str__(self):
+        return self.reference
