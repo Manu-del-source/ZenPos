@@ -1,0 +1,8 @@
+# CI-only publishing. The real VPS stack still binds ports 80/443.
+# Docker allocates free host ports atomically, so parallel jobs and services
+# already running on the runner cannot collide with this disposable project.
+services:
+  web:
+    ports: !override
+      - "127.0.0.1::80"
+      - "127.0.0.1::443"

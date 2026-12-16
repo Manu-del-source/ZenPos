@@ -10,6 +10,10 @@ jobs:
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # Consistent across all steps, including the backup/restore scripts.
+      COMPOSE_PROJECT_NAME: zenpos-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_FILE: docker-compose.yml:.github/compose.smoke.yml
     steps:
       - uses: actions/checkout@v4
       - name: Create isolated test configuration and TLS certificate
@@ -28,6 +32,9 @@ jobs:
           EMAIL_BACKEND=django.core.mail.backends.locmem.EmailBackend
           EOF_ENV
           chmod 600 .env.production
+          # Check the production port contract before applying the CI-only override.
+          docker compose -f docker-compose.yml --env-file .env.production config --format json | \
+            jq -e '(.services.web.ports | map({target, published: (.published | tostring)}) | sort_by(.target)) == [{"target":80,"published":"80"},{"target":443,"published":"443"}] and ((.services.db.ports // []) | length == 0) and ((.services.api.ports // []) | length == 0)' >/dev/null
           docker compose --env-file .env.production config --quiet
       - name: Build and start production-mode containers
         run: docker compose --env-file .env.production up -d --build --wait --wait-timeout 300
@@ -35,10 +42,15 @@ jobs:
         run: |
           set -eu
           c=(docker compose --env-file .env.production)
-          request=(curl --silent --show-error --cacert deploy/tls/fullchain.pem --resolve zenpos.test:443:127.0.0.1)
+          http_address=$("${c[@]}" port web 80)
+          https_address=$("${c[@]}" port web 443)
+          [[ $http_address == 127.0.0.1:* && $https_address == 127.0.0.1:* ]]
+          # Preserve the production hostname and TLS SNI while connecting to the
+          # ephemeral port Docker assigned this particular CI project.
+          request=(curl --noproxy '*' --silent --show-error --cacert deploy/tls/fullchain.pem --connect-to "zenpos.test:443:$https_address")
           "${request[@]}" --fail https://zenpos.test/healthz/ | jq -e '.status == "ok" and .database == "ok"'
           "${request[@]}" --fail https://zenpos.test/login | grep -q '<div id="root"'
-          test "$(curl -s -o /dev/null -w '%{http_code}' --resolve zenpos.test:80:127.0.0.1 http://zenpos.test/login)" = 308
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --connect-to "zenpos.test:80:$http_address" http://zenpos.test/login)" = 308
           test "$("${request[@]}" -o /dev/null -w '%{http_code}' https://zenpos.test/api/v2/auth/me/)" = 401
           test -z "$(docker port "$("${c[@]}" ps -q db)")"
           test -z "$(docker port "$("${c[@]}" ps -q api)")"
@@ -47,7 +59,9 @@ jobs:
         run: |
           c=(docker compose --env-file .env.production)
           "${c[@]}" exec -T api python manage.py shell -c 'from modules.accounts.models import User; User.objects.create_superuser(username="smoke", email="smoke@zenpos.test", password="Smoke-test-only-937!", email_verified=True)'
-          curl --fail --silent --show-error --cacert deploy/tls/fullchain.pem --resolve zenpos.test:443:127.0.0.1 \
+          https_address=$("${c[@]}" port web 443)
+          [[ $https_address == 127.0.0.1:* ]]
+          curl --noproxy '*' --fail --silent --show-error --cacert deploy/tls/fullchain.pem --connect-to "zenpos.test:443:$https_address" \
             -H 'Content-Type: application/json' -d '{"username":"smoke","password":"Smoke-test-only-937!"}' \
             https://zenpos.test/api/v2/auth/login/ | jq -e '.access | type == "string"' >/dev/null
       - name: Verify backup and restore into a new synthetic database
@@ -62,7 +76,9 @@ jobs:
             echo 'Restore should refuse a nonempty database' >&2; exit 1
           fi
           "${c[@]}" up -d --wait --wait-timeout 300
-          curl --fail --silent --show-error --cacert deploy/tls/fullchain.pem --resolve zenpos.test:443:127.0.0.1 \
+          https_address=$("${c[@]}" port web 443)
+          [[ $https_address == 127.0.0.1:* ]]
+          curl --noproxy '*' --fail --silent --show-error --cacert deploy/tls/fullchain.pem --connect-to "zenpos.test:443:$https_address" \
             -H 'Content-Type: application/json' -d '{"username":"smoke","password":"Smoke-test-only-937!"}' \
             https://zenpos.test/api/v2/auth/login/ | jq -e '.access | type == "string"' >/dev/null
       - name: Diagnostics on failure
@@ -70,4 +86,9 @@ jobs:
         run: docker compose --env-file .env.production logs --tail 100
       - name: Remove CI containers and volumes
         if: always()
-        run: docker compose --env-file .env.production down -v
+        run: |
+          # If setup failed before the test config existed, there are no test
+          # containers. Never fall back to a different Compose project.
+          if [[ -f .env.production ]]; then
+            docker compose --env-file .env.production down -v
+          fi
