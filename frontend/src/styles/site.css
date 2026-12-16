@@ -454,3 +454,37 @@ html:has(.login-page) {
     gap: 8px;
   }
 }
+
+/* Public legal notice: readable on a till as well as on a phone. */
+.privacy-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: min(860px, calc(100% - 40px));
+  margin: 0 auto;
+  padding: 24px 0;
+}
+.privacy-header a { color: var(--accent-2); font-weight: 650; }
+.privacy-document {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px 20px 56px;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.75;
+}
+.privacy-document h1 {
+  margin: 0 0 12px;
+  font-size: clamp(32px, 5vw, 46px);
+  color: var(--ink);
+  line-height: 1.15;
+  font-weight: 800;
+}
+.privacy-document .privacy-lead { color: var(--muted); font-size: 18px; }
+.privacy-document section { margin-top: 28px; }
+.privacy-document h2 { color: var(--ink); font-size: 21px; font-weight: 750; margin-bottom: 8px; }
+.privacy-document p + p { margin-top: 12px; }
+.privacy-document ul { padding-left: 24px; list-style: disc; margin: 12px 0; }
+.privacy-document li + li { margin-top: 8px; }
+.privacy-document a { color: var(--accent-2); text-decoration: underline; }

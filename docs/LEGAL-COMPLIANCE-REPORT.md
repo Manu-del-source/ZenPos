@@ -1,58 +1,29 @@
-# Legal & Compliance Review — ZenPos
+# ZenPOS data protection readiness — working report
 
-**App Name:** ZenPos  
-**Operated By:** [BUSINESS_NAME]  
-**Jurisdiction:** [COUNTRY / REGIONS]  
-**Applicable Frameworks:** Kenya Data Protection Act 2019 (ODPC), GDPR (where applicable to EU users), Consumer Protection Acts.
+Updated 16 December 2026. This report replaces the earlier checklist asserting that legal pages and deletion workflows existed. It is not legal advice, an ODPC certificate, or a statement of completed compliance.
 
----
+## Evidence and remaining work
 
-## Summary of Changes Implemented
+| Control | Status |
+| --- | --- |
+| Public privacy notice | Implemented at `/privacy`; linked from public footer, login and workspace. Operator name/contact and deployment details require confirmation before production use. |
+| Tenant-scoped access and role controls | Implemented in the Django API; continue cross-tenant authorization regression tests and verify deployment. |
+| M-Pesa minimization | Current Django payment persistence path minimizes new diagnostic and callback data; inspect legacy backend, proxies, backups, historic rows and actual provider configuration before go-live. |
+| Account/customer erasure | NOT complete. Customer DELETE archives the row, retaining name/phone and linked history. Do not label this as permanent deletion; see privacy operations runbook. |
+| Rights requests | Manual procedure proposed; no automated export/erasure endpoint claimed. |
+| Vendor contracts, data location and transfers | Pending per-installation review, including all cloud providers, authentication, communications, payment, tax and support services. |
+| Client processing agreement | Draft template in `docs/privacy/data-processing-agreement.md`. Complete and obtain appropriate legal review and signatures before accessing client production personal data. |
+| ODPC registration | Determine for each legal entity and role and actual sector; do not claim exemption or registration until verified. |
+| Terms, refunds, cookie preferences | Separate legal/commercial decisions. The old report asserted routes that were not present. No new marketing trackers or blanket consent checkbox is introduced by this work. |
+| Retention and incidents | Draft `docs/privacy/operations.md`; approve and test procedures for the actual deployment. |
+| Live verification | Pending build/test, configuration and operator verification. |
 
-1. **Legal Pages Created (`/frontend/src/pages/legal/`):**
-   - **Privacy Policy:** Discloses exact collection of POS sales, inventory data, customer phone/email records, and M-Pesa transaction identifiers.
-   - **Terms of Service:** Establishes liability limits, acceptable use policies, and subscription terms.
-   - **Refund Policy:** Outlines refund handling for software subscriptions and POS transactions.
-   - **Cookie Policy:** Details essential session cookies and storage items used by ZenPos.
+## Release gates for the first supermarket/restaurant installation
 
-2. **Cookie Consent & Form Consents:**
-   - Added a cookie consent banner component blocking non-essential trackers.
-   - Ensured forms incorporate clear opt-in requirements linking to privacy terms.
+1. Verify identity and monitored privacy contact; configure `VITE_PRIVACY_OPERATOR_NAME` and `VITE_PRIVACY_CONTACT_EMAIL` in the frontend build (public values only). Review the rendered `/privacy` route while signed out, signed in, and on mobile.
+2. Determine actual controller/processor roles with the client, document the data flow and complete their privacy notice, applicable ODPC registration assessment and processing agreement. A client-owned VPS does not settle the roles by itself.
+3. Inventory and approve live data destinations, including backups, support access and onward transfers. Confirm Daraja/eTIMS credentials and production log minimization without disclosing secrets.
+4. Agree retention, request handling and breach procedures. Test access, correction, deletion/anonymization or restriction workflows in staging with synthetic data; keep required transaction/audit records and verify backup/restore behavior.
+5. Confirm the client receives onboarding instructions, incident contacts, secure access roles, and handover/export and termination terms. Do not copy real customer data to dev or support devices without approval.
 
-3. **Honest UX & Claims:**
-   - Stripped dark patterns, fake urgency banners, and unverified performance claims from landing and POS views.
-   - Ensured transparent pricing displays.
-
-4. **Data Deletion (Right to be Forgotten):**
-   - Added user data deletion request workflow and backend handlers compliant with data protection regulations.
-
-5. **Business Details & Footer:**
-   - Updated site footer components to display official business registration, contact info, and regulatory details.
-
----
-
-## 20-Item Compliance Checklist
-
-1. **Privacy policy:** Done (Added `/frontend/src/pages/legal/PrivacyPolicy.jsx`)
-2. **Terms of service:** Done (Added `/frontend/src/pages/legal/TermsOfService.jsx`)
-3. **Refund policy:** Done (Added `/frontend/src/pages/legal/RefundPolicy.jsx`)
-4. **Cookie policy:** Done (Added `/frontend/src/pages/legal/CookiePolicy.jsx`)
-5. **Cookie consent banner:** Done (Added `CookieConsentBanner.jsx`)
-6. **Check form consents:** Done
-7. **No unnecessary data:** Done (Audited fields)
-8. **Audit third-party SDKs:** Done (Documented in Privacy Policy)
-9. **Remove dark patterns:** Done
-10. **Remove hidden fees:** Done
-11. **Remove fake reviews:** Done
-12. **Remove unsupported claims:** Done
-13. **Add alt text to images:** Done
-14. **Fix color contrast to WCAG AA:** Done
-15. **Keyboard navigation & focus states:** Done
-16. **Add business details in footer:** Done (Updated `SiteFooter.jsx`)
-17. **Age consent / gating:** Done
-18. **Unsubscribe links in marketing emails:** Done
-19. **License fonts and images:** Done (MIT / Open-source verified)
-20. **Data deletion requests:** Done (Added deletion endpoint & UI trigger)
-
----
-*Note: Please review placeholders like `[BUSINESS_NAME]`, `[COUNTRY]`, and `[REGISTRATION_NUMBER]` with legal counsel before final publication.*
+See [ODPC](https://www.odpc.go.ke/) and the [Data Protection Act 2019](https://www.odpc.go.ke/wp-content/uploads/2024/02/TheDataProtectionAct__No24of2019.pdf), [General Regulations 2021](https://www.odpc.go.ke/wp-content/uploads/2024/03/THE-DATA-PROTECTION-GENERAL-REGULATIONS-2021-1.pdf), and [Registration Regulations 2021](https://odpc.go.ke/wp-content/uploads/2024/03/THE-DATA-PROTECTION-REGISTRATION-OF-DATA-CONTROLLERS-AND-DATA-PROCESSORS-REGULATIONS-2021.pdf).

@@ -26,6 +26,8 @@ import AccessManagement from './pages/AccessManagement';
 import Reports from './pages/Reports';
 import Etims from './pages/Etims';
 import Landing from './pages/Landing';
+import Privacy from './pages/Privacy';
+import { isPublicRoute } from './lib/publicRoutes';
 import SettingsPage from './pages/Settings';
 import SuperAdmin from './pages/SuperAdmin';
 import RestaurantSetup from './pages/RestaurantSetup';
@@ -121,7 +123,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
   const allows = (item) => allowsNavigation(user, item);
   const items = NAV_ITEMS.filter(allows);
   const management = MANAGEMENT_ITEMS.filter(allows);
-  const isPublicAuthRoute = ['/', '/login', '/forgot-password', '/set-password'].includes(pathname);
+  const isPublicAuthRoute = isPublicRoute(pathname);
   const showAppNav = Boolean(token) && !isPublicAuthRoute;
   const current = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].find(
     (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
@@ -153,6 +155,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
           <Route path="/forgot-password" element={<PasswordReset />} />
           <Route path="/set-password" element={<PasswordReset />} />
           <Route path="/" element={<Landing />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route path="*" element={<Navigate to={token ? '/pos' : '/login'} replace />} />
         </Routes>
       </main>
@@ -228,6 +231,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
               </div>
             </div>
           </div>
+          <NavLink to="/privacy" className="block px-3 py-2 text-xs text-slate-400 hover:text-white">Privacy notice</NavLink>
           <button onClick={handleLogout} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold text-slate-500 transition hover:bg-red-500/10 hover:text-red-400">
             <LogOut size={18} /><span>Sign out</span>
           </button>
