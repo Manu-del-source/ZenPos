@@ -91,7 +91,7 @@ class InventoryMovementViewSet(
     """
 
     queryset = InventoryMovement.objects.select_related(
-        "product", "branch", "actor", "organization"
+        "product", "branch", "business_unit", "actor", "organization"
     ).all()
     serializer_class = InventoryMovementSerializer
     branch_field = "branch"
@@ -101,6 +101,10 @@ class InventoryMovementViewSet(
     def get_queryset(self):
         queryset = super().get_queryset()
         params = self.request.query_params
+
+        business_unit = params.get("business_unit")
+        if business_unit:
+            queryset = queryset.filter(business_unit_id=business_unit)
 
         branch = params.get("branch")
         if branch:

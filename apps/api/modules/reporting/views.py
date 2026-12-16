@@ -17,6 +17,7 @@ from modules.loyalty.models import LoyaltyAccount, LoyaltyLedger
 from modules.payments.models import Payment
 from modules.purchasing.models import GoodsReceivedNote, PurchaseOrder
 from modules.sales.models import Sale, SaleItem, SaleReturn, SaleReturnLine
+from modules.sales.settlement import fully_paid_sales
 
 ZERO = Decimal("0.00")
 TWO_PLACES = Decimal("0.01")
@@ -61,8 +62,8 @@ class AnalyticsViewSet(viewsets.ViewSet):
         """
         # Scoped through the cashier rather than the denormalised column so
         # rows written before sales carried a tenant are still counted.
-        queryset = self._scoped(Sale.objects.all(), "cashier__organization_id").exclude(
-            status=Sale.Status.VOIDED
+        queryset = fully_paid_sales(
+            self._scoped(Sale.objects.all(), "cashier__organization_id")
         )
 
         user = self.request.user
@@ -71,7 +72,11 @@ class AnalyticsViewSet(viewsets.ViewSet):
 
         branch_ids = list(user.branch_access.values_list("branch_id", flat=True))
         if branch_ids:
-            return queryset.filter(branch_id__in=branch_ids)
+            queryset = queryset.filter(branch_id__in=branch_ids)
+
+        business_unit = self.request.query_params.get("business_unit")
+        if business_unit:
+            queryset = queryset.filter(business_unit_id=business_unit)
         return queryset
 
     @property
@@ -170,6 +175,9 @@ class AnalyticsViewSet(viewsets.ViewSet):
                 "organization_id",
             )
         )
+        business_unit = request.query_params.get("business_unit")
+        if business_unit:
+            rows = rows.filter(business_unit_id=business_unit)
         movement_type = request.query_params.get("movement_type")
         if movement_type:
             rows = rows.filter(movement_type=movement_type.upper())
@@ -195,6 +203,9 @@ class AnalyticsViewSet(viewsets.ViewSet):
         rows = self._date_filtered(
             self._scoped(SaleReturn.objects.filter(status="COMPLETED"), "organization_id")
         )
+        business_unit = request.query_params.get("business_unit")
+        if business_unit:
+            rows = rows.filter(sale__business_unit_id=business_unit)
         by_reason = list(
             rows.values("reason")
             .annotate(count=Count("id"), amount=Sum("refund_amount"))
@@ -348,7 +359,7 @@ class FinanceViewSet(viewsets.ViewSet):
         branch_ids = self._branch_ids()
 
         # Revenue: completed sales minus completed returns.
-        sales = Sale.objects.filter(status=Sale.Status.COMPLETED)
+        sales = fully_paid_sales(Sale.objects.all())
         if tenant_id is not None:
             sales = sales.filter(cashier__organization_id=tenant_id)
         if branch_ids is not None:
@@ -488,7 +499,7 @@ class FinanceViewSet(viewsets.ViewSet):
         tenant_id = self._tenant_id()
         branch_ids = self._branch_ids()
 
-        sales = Sale.objects.filter(status=Sale.Status.COMPLETED)
+        sales = fully_paid_sales(Sale.objects.all())
         if tenant_id is not None:
             sales = sales.filter(cashier__organization_id=tenant_id)
         if branch_ids is not None:

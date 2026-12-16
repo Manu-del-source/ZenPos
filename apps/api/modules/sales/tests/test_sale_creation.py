@@ -3,8 +3,15 @@ from decimal import Decimal
 import pytest
 
 from modules.catalog.models import TaxRate
-from modules.inventory.models import StockAdjustment
-from modules.sales.models import Sale, SaleItem
+from modules.inventory.models import BranchStock, InventoryMovement, StockAdjustment
+from modules.organizations.models import BusinessUnit, Organization
+from modules.sales.models import (
+    RestaurantMenuEntry,
+    RestaurantOrder,
+    RestaurantTable,
+    Sale,
+    SaleItem,
+)
 
 SALES_URL = "/api/v2/sales/"
 
@@ -67,6 +74,67 @@ class TestSaleCreation:
         assert movement.quantity == -2
         assert movement.product_id == product.id
         assert movement.notes == f"Sale {sale.sale_number}"
+
+    def test_sale_uses_the_only_active_business_unit_and_tags_stock_movement(
+        self, authenticated_client, product, branch
+    ):
+        unit = branch.business_units.get(code="retail")
+        response = authenticated_client.post(SALES_URL, sale_payload(product), format="json")
+
+        assert response.status_code == 201, response.data
+        sale = Sale.objects.get()
+        assert sale.business_unit_id == unit.pk
+        movement = InventoryMovement.objects.get(reference_type="sale", reference_id=str(sale.pk))
+        assert movement.business_unit_id == unit.pk
+
+    def test_multi_unit_branch_requires_explicit_department(
+        self, authenticated_client, product, organization, branch
+    ):
+        organization.business_type = Organization.BusinessType.HYBRID
+        organization.save(update_fields=["business_type", "updated_at"])
+        restaurant = BusinessUnit.objects.create(
+            organization=organization,
+            branch=branch,
+            name="Restaurant",
+            code="restaurant",
+            unit_type=BusinessUnit.UnitType.RESTAURANT,
+        )
+
+        missing = authenticated_client.post(SALES_URL, sale_payload(product), format="json")
+        assert missing.status_code == 400
+        assert "business_unit" in missing.data
+        assert Sale.objects.count() == 0
+
+        payload = sale_payload(product, sale_number="SALE-RESTAURANT") | {
+            "business_unit": str(restaurant.pk)
+        }
+        response = authenticated_client.post(SALES_URL, payload, format="json")
+        assert response.status_code == 201, response.data
+        sale = Sale.objects.get()
+        assert sale.business_unit_id == restaurant.pk
+        movement = InventoryMovement.objects.get(reference_type="sale", reference_id=str(sale.pk))
+        assert movement.business_unit_id == restaurant.pk
+
+        retail = branch.business_units.get(code="retail")
+        retail_payload = sale_payload(product, sale_number="SALE-RETAIL") | {
+            "business_unit": str(retail.pk)
+        }
+        retail_response = authenticated_client.post(
+            SALES_URL, retail_payload, format="json"
+        )
+        assert retail_response.status_code == 201, retail_response.data
+
+        # Both departments consume the same branch/product balance. They do
+        # not get duplicate BranchStock rows or separate copies of inventory.
+        product.refresh_from_db()
+        assert product.stock_level == 46
+        assert BranchStock.objects.filter(branch=branch, product=product).count() == 1
+        assert BranchStock.objects.get(branch=branch, product=product).quantity == Decimal("46")
+        assert set(
+            InventoryMovement.objects.filter(reference_type="sale").values_list(
+                "business_unit_id", flat=True
+            )
+        ) == {restaurant.pk, retail.pk}
 
     def test_insufficient_stock_rejects_and_persists_nothing(
         self, authenticated_client, product
@@ -430,3 +498,183 @@ def test_sufficient_cash_tender_saves_sale(authenticated_client, product):
     )
     assert response.status_code == 201, response.data
     assert response.data["payments"][0]["status"] == "COMPLETED"
+
+
+ORDERS_URL = "/api/v2/restaurant-orders/"
+
+
+@pytest.fixture
+def restaurant_unit(organization, branch, product):
+    unit = BusinessUnit.objects.create(
+        organization=organization,
+        branch=branch,
+        name="Restaurant",
+        code="restaurant-orders-test",
+        unit_type=BusinessUnit.UnitType.RESTAURANT,
+    )
+    RestaurantTable.objects.create(business_unit=unit, name="Table 4", capacity=4)
+    RestaurantMenuEntry.objects.create(business_unit=unit, product=product)
+    return unit
+
+
+def order_payload(branch, unit, product, **overrides):
+    payload = {
+        "branch": str(branch.pk),
+        "business_unit": str(unit.pk),
+        "order_type": "DINE_IN",
+        "table_reference": "Table 4",
+        "items": [{"product": str(product.pk), "quantity": 2}],
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.mark.django_db
+class TestRestaurantOrders:
+    @pytest.fixture(autouse=True)
+    def enable_restaurant_business(self, organization):
+        # Restaurant orders are only available to restaurant/hybrid tenants.
+        # Keep the existing lifecycle tests in a business with both departments.
+        organization.business_type = Organization.BusinessType.HYBRID
+        organization.save(update_fields=["business_type"])
+
+    def test_create_order_prices_from_shared_catalogue_without_deducting_stock(
+        self, manager_client, branch, restaurant_unit, product
+    ):
+        response = manager_client.post(
+            ORDERS_URL,
+            order_payload(branch, restaurant_unit, product),
+            format="json",
+        )
+
+        assert response.status_code == 201, response.data
+        order = RestaurantOrder.objects.get()
+        assert order.organization_id == branch.organization_id
+        assert order.branch_id == branch.pk
+        assert order.business_unit_id == restaurant_unit.pk
+        assert order.status == RestaurantOrder.Status.OPEN
+        assert order.subtotal_amount == Decimal("200.00")
+        assert order.total_amount == Decimal("200.00")
+        assert order.items.get().unit_price == Decimal("100.00")
+        assert InventoryMovement.objects.count() == 0
+        product.refresh_from_db()
+        assert product.stock_level == 50
+
+    def test_retried_client_reference_returns_the_original_order(
+        self, manager_client, branch, restaurant_unit, product
+    ):
+        payload = order_payload(branch, restaurant_unit, product)
+        payload["client_reference"] = "waiter-device-order-001"
+
+        first = manager_client.post(ORDERS_URL, payload, format="json")
+        retry = manager_client.post(ORDERS_URL, payload, format="json")
+
+        assert first.status_code == 201, first.data
+        assert retry.status_code == 200, retry.data
+        assert retry.data["id"] == first.data["id"]
+        assert RestaurantOrder.objects.count() == 1
+        assert RestaurantOrder.objects.get().items.count() == 1
+
+    def test_dine_in_requires_table_reference(
+        self, manager_client, branch, restaurant_unit, product
+    ):
+        payload = order_payload(branch, restaurant_unit, product, table_reference="")
+        response = manager_client.post(ORDERS_URL, payload, format="json")
+
+        assert response.status_code == 400
+        assert "table_reference" in response.data
+        assert RestaurantOrder.objects.count() == 0
+
+    def test_takeaway_rejects_table_reference(
+        self, manager_client, branch, restaurant_unit, product
+    ):
+        payload = order_payload(
+            branch, restaurant_unit, product,
+            order_type="TAKEAWAY", table_reference="Table 4",
+        )
+        response = manager_client.post(ORDERS_URL, payload, format="json")
+
+        assert response.status_code == 400
+        assert "table_reference" in response.data
+        assert RestaurantOrder.objects.count() == 0
+
+    def test_order_lifecycle_rejects_invalid_transitions(
+        self, manager_client, branch, restaurant_unit, product
+    ):
+        created = manager_client.post(
+            ORDERS_URL,
+            order_payload(branch, restaurant_unit, product),
+            format="json",
+        )
+        assert created.status_code == 201, created.data
+        order_id = created.data["id"]
+
+        invalid = manager_client.post(
+            f"{ORDERS_URL}{order_id}/ready/", {}, format="json"
+        )
+        assert invalid.status_code == 400
+        assert RestaurantOrder.objects.get(pk=order_id).status == RestaurantOrder.Status.OPEN
+
+        sent = manager_client.post(f"{ORDERS_URL}{order_id}/send/", {}, format="json")
+        assert sent.status_code == 200, sent.data
+        ready = manager_client.post(f"{ORDERS_URL}{order_id}/ready/", {}, format="json")
+        assert ready.status_code == 200, ready.data
+        served = manager_client.post(f"{ORDERS_URL}{order_id}/serve/", {}, format="json")
+        assert served.status_code == 200, served.data
+        assert RestaurantOrder.objects.get(pk=order_id).status == RestaurantOrder.Status.SERVED
+
+        cannot_cancel = manager_client.post(
+            f"{ORDERS_URL}{order_id}/cancel/", {"reason": "Too late"}, format="json"
+        )
+        assert cannot_cancel.status_code == 400
+        assert RestaurantOrder.objects.get(pk=order_id).status == RestaurantOrder.Status.SERVED
+
+    def test_takeaway_order_can_be_created_without_a_table(
+        self, manager_client, branch, restaurant_unit, product
+    ):
+        response = manager_client.post(
+            ORDERS_URL,
+            order_payload(
+                branch, restaurant_unit, product,
+                order_type="TAKEAWAY", table_reference="",
+            ),
+            format="json",
+        )
+
+        assert response.status_code == 201, response.data
+        assert response.data["order_type"] == "TAKEAWAY"
+        assert response.data["table_reference"] == ""
+
+    def test_non_restaurant_business_unit_is_rejected(
+        self, manager_client, branch, product
+    ):
+        retail = branch.business_units.get(unit_type=BusinessUnit.UnitType.RETAIL)
+        response = manager_client.post(
+            ORDERS_URL,
+            order_payload(branch, retail, product),
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert "business_unit" in response.data
+        assert RestaurantOrder.objects.count() == 0
+
+    def test_another_organizations_product_cannot_be_added(
+        self, manager_client, branch, restaurant_unit, foreign_product
+    ):
+        response = manager_client.post(
+            ORDERS_URL,
+            order_payload(branch, restaurant_unit, foreign_product),
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert "items" in response.data
+        assert RestaurantOrder.objects.count() == 0
+
+    def test_order_list_is_tenant_scoped(self, manager_client, rival_user):
+        response = manager_client.get(ORDERS_URL)
+        assert response.status_code == 200
+        assert response.data["count"] == 0
+
+

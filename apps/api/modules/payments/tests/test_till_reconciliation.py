@@ -76,6 +76,11 @@ class TestC2BTillCallbacks:
         assert IncomingTillTransaction.objects.filter(
             account=till_account, receipt_number="QK71HLN2X9"
         ).count() == 1
+        incoming = IncomingTillTransaction.objects.get(account=till_account)
+        assert incoming.payer_phone == ""
+        assert incoming.payer_first_name == ""
+        assert incoming.bill_reference == ""
+        assert incoming.raw_payload == {}
 
     def test_unknown_shortcode_is_rejected(self, settings):
         settings.MPESA_C2B_CALLBACK_SECRET = "test-c2b-secret"
@@ -120,7 +125,9 @@ class TestManualTillMatching:
         )
         assert queue.status_code == 200, queue.data
         assert queue.data["count"] == 1
-        assert queue.data["results"][0]["payer_phone"] == "254••••678"
+        assert "payer_phone" not in queue.data["results"][0]
+        assert "payer_name" not in queue.data["results"][0]
+        assert "bill_reference" not in queue.data["results"][0]
 
         matched = authenticated_client.post(
             "/api/v2/mpesa/till-transactions/match/",

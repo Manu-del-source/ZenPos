@@ -98,6 +98,7 @@ def restore_sale_stock(
             movement_type=InventoryMovement.MovementType.RETURN,
             organization=sale.organization,
             branch=sale.branch,
+            business_unit=sale.business_unit,
             reference_type="sale",
             reference_id=f"{sale.pk}:restore",
             actor=actor,
@@ -172,6 +173,7 @@ def reserve_sale_stock(*, sale, actor=None, request=None, reason: str = "") -> i
             movement_type=InventoryMovement.MovementType.SALE,
             organization=sale.organization,
             branch=sale.branch,
+            business_unit=sale.business_unit,
             reference_type="sale",
             reference_id=f"{sale.pk}:reserve",
             actor=actor,
@@ -227,6 +229,20 @@ def void_sale(*, sale, actor, reason: str = "", request=None) -> Sale:
                 )
             }
         )
+    if payments.filter(method=Payment.Method.MPESA, status=Payment.Status.COMPLETED).exists():
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError(
+            {"payment": "A settled M-Pesa payment requires a verified reversal before voiding."}
+        )
+
+    from .models import SaleReturn
+
+    if SaleReturn.objects.filter(sale=sale, status=SaleReturn.Status.COMPLETED).exists():
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError({"detail": "A sale with completed returns cannot be voided."})
+
     # Cash refunds leave the drawer, so remember how much before the rows are
     # marked REFUNDED — the session's ledger records it below, if that shift
     # is still open.
@@ -399,10 +415,19 @@ def complete_return(*, sale_return, actor, request=None):
         )
 
     sale = Sale.objects.select_for_update().get(pk=sale_return.sale_id)
-    if sale.status != Sale.Status.COMPLETED:
+    from .settlement import fully_paid_sales
+
+    if not fully_paid_sales(Sale.objects.filter(pk=sale.pk)).exists():
         from rest_framework.exceptions import ValidationError
 
-        raise ValidationError({"detail": "Cannot return a sale that is not completed."})
+        raise ValidationError({"detail": "Cannot refund a sale that is not fully paid."})
+
+    if sale_return.refund_amount and sale_return.refund_method == SaleReturn.RefundMethod.MPESA:
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError(
+            {"refund_method": "M-Pesa refunds require a verified provider reversal."}
+        )
 
     lines = list(sale_return.lines.select_related("product", "sale_item"))
     if not lines:
@@ -426,6 +451,12 @@ def complete_return(*, sale_return, actor, request=None):
         item.quantity_returned += line.quantity
         item.save(update_fields=["quantity_returned"])
 
+        # A financial refund of a prepared dish does not make the raw
+        # ingredients or an unsellable cooked meal available again. The
+        # preparation ledger is independent of the sale reservation.
+        if item.prepared_meal:
+            continue
+
         # Damaged returns still leave the till; they do not go back to sellable
         # stock. We record the movement with a zero shelf delta by skipping
         # apply when not restocking — but the brief wants a ledger row. A
@@ -441,6 +472,7 @@ def complete_return(*, sale_return, actor, request=None):
                 movement_type=InventoryMovement.MovementType.RETURN,
                 organization=sale.organization,
                 branch=sale.branch,
+                business_unit=sale.business_unit,
                 reference_type="sale_return",
                 reference_id=sale_return.pk,
                 actor=actor,
@@ -455,6 +487,7 @@ def complete_return(*, sale_return, actor, request=None):
                 movement_type=InventoryMovement.MovementType.RETURN,
                 organization=sale.organization,
                 branch=sale.branch,
+                business_unit=sale.business_unit,
                 reference_type="sale_return",
                 reference_id=sale_return.pk,
                 actor=actor,
@@ -468,6 +501,7 @@ def complete_return(*, sale_return, actor, request=None):
                 movement_type=InventoryMovement.MovementType.DAMAGE,
                 organization=sale.organization,
                 branch=sale.branch,
+                business_unit=sale.business_unit,
                 reference_type="sale_return",
                 reference_id=sale_return.pk,
                 actor=actor,

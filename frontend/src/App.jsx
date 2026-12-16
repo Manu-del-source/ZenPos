@@ -4,7 +4,7 @@ import {
   LayoutDashboard, ShoppingCart, Package, ReceiptText, Users, Settings,
   LogOut, Menu, X, ChevronRight, Store, ShieldAlert, Truck, ClipboardList,
   PackageCheck, ScrollText, ArrowLeftRight, Contact, BarChart3, ShieldCheck,
-  ClipboardCheck, FileText, Wallet,
+  ClipboardCheck, FileText, Wallet, Utensils, ChefHat,
 } from 'lucide-react';
 import POS from './pages/POS';
 import Shift from './pages/Shift';
@@ -26,8 +26,14 @@ import AccessManagement from './pages/AccessManagement';
 import Reports from './pages/Reports';
 import Etims from './pages/Etims';
 import Landing from './pages/Landing';
+import Privacy from './pages/Privacy';
+import { isPublicRoute } from './lib/publicRoutes';
 import SettingsPage from './pages/Settings';
 import SuperAdmin from './pages/SuperAdmin';
+import RestaurantSetup from './pages/RestaurantSetup';
+import RestaurantOrders from './pages/RestaurantOrders';
+import KitchenDisplay from './pages/KitchenDisplay';
+import { restaurantEnabled } from './lib/restaurantAccess';
 import { logout } from './services/api';
 import useOfflineSync from './hooks/useOfflineSync';
 import { Toaster } from 'react-hot-toast';
@@ -46,6 +52,9 @@ const NAV_ITEMS = [
   { to: '/pos', label: 'Point of Sale', icon: ShoppingCart, permission: 'sales.create' },
   { to: '/shift', label: 'My Shift', icon: Wallet, permission: 'cash.open' },
   { to: '/orders', label: 'Sales', icon: ReceiptText, permission: 'sales.view' },
+  { to: '/restaurant-orders', label: 'Restaurant orders', icon: Utensils, permission: 'restaurant.orders.view', restaurantOnly: true },
+  { to: '/restaurant-setup', label: 'Restaurant setup', icon: Settings, permission: 'restaurant.setup.manage', restaurantOnly: true },
+  { to: '/kitchen', label: 'Kitchen display', icon: ChefHat, permission: 'restaurant.kitchen.view', restaurantOnly: true },
   { to: '/inventory', label: 'Inventory', icon: Package, permission: ['inventory.view', 'products.view'] },
   { to: '/suppliers', label: 'Suppliers', icon: Truck, permission: ['purchases.view', 'purchases.create'] },
   { to: '/purchase-orders', label: 'Purchase Orders', icon: ClipboardList, permission: ['purchases.view', 'purchases.create'] },
@@ -67,15 +76,21 @@ const MANAGEMENT_ITEMS = [
   { to: '/super-admin', label: 'Super Admin', icon: ShieldCheck, platformOnly: true },
 ];
 
+const allowsNavigation = (user, item) => {
+  if (item.platformOnly) return Boolean(user?.is_superuser);
+  if (item.tenantOnly && user?.is_superuser) return false;
+  if (item.restaurantOnly && !restaurantEnabled(user)) return false;
+  if (!user?.is_superuser && (item.excludeRoles || []).some((role) => (user?.roles || []).includes(role))) return false;
+  const codes = Array.isArray(item.permission) ? item.permission : [item.permission];
+  return codes.some((code) => can(user, code));
+};
+
 /** The first screen this account may actually open. */
 export const homePath = (user) => {
   const roleNames = Array.isArray(user?.roles) ? user.roles : [];
-  if (roleNames.includes('HR_MANAGER') || roleNames.includes('MANAGER')) return '/dashboard';
-  const first = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].find((item) => {
-    const codes = Array.isArray(item.permission) ? item.permission : [item.permission];
-    return codes.some((code) => can(user, code));
-  });
-  return first?.to || null;
+  if ((roleNames.includes('HR_MANAGER') || roleNames.includes('MANAGER')) &&
+      (can(user, 'reports.view') || can(user, 'users.manage'))) return '/dashboard';
+  return [...NAV_ITEMS, ...MANAGEMENT_ITEMS].find((item) => allowsNavigation(user, item))?.to || null;
 };
 
 const readAuth = () => {
@@ -95,9 +110,9 @@ const ProtectedRoute = ({ children }) => {
   return token ? children : <Navigate to="/login" replace />;
 };
 
-const PermissionRoute = ({ children, user, permission, excludeRoles = [] }) => {
+const PermissionRoute = ({ children, user, permission, excludeRoles = [], restaurantOnly = false }) => {
   const roleBlocked = !user?.is_superuser && excludeRoles.some((role) => (user?.roles || []).includes(role));
-  const allowed = !roleBlocked && (Array.isArray(permission) ? permission : [permission]).some((code) => can(user, code));
+  const allowed = !roleBlocked && (!restaurantOnly || restaurantEnabled(user)) && (Array.isArray(permission) ? permission : [permission]).some((code) => can(user, code));
   return allowed ? children : <Navigate to={homePath(user) || '/login'} replace />;
 };
 
@@ -105,16 +120,10 @@ const AppLayout = ({ token, user, handleLogout }) => {
   const { pathname } = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const allows = (item) => {
-    if (item.platformOnly) return Boolean(user?.is_superuser);
-    if (item.tenantOnly && user?.is_superuser) return false;
-    if (!user?.is_superuser && (item.excludeRoles || []).some((role) => (user?.roles || []).includes(role))) return false;
-    const codes = Array.isArray(item.permission) ? item.permission : [item.permission];
-    return codes.some((code) => can(user, code));
-  };
+  const allows = (item) => allowsNavigation(user, item);
   const items = NAV_ITEMS.filter(allows);
   const management = MANAGEMENT_ITEMS.filter(allows);
-  const isPublicAuthRoute = ['/', '/login', '/forgot-password', '/set-password'].includes(pathname);
+  const isPublicAuthRoute = isPublicRoute(pathname);
   const showAppNav = Boolean(token) && !isPublicAuthRoute;
   const current = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].find(
     (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
@@ -146,6 +155,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
           <Route path="/forgot-password" element={<PasswordReset />} />
           <Route path="/set-password" element={<PasswordReset />} />
           <Route path="/" element={<Landing />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route path="*" element={<Navigate to={token ? '/pos' : '/login'} replace />} />
         </Routes>
       </main>
@@ -221,6 +231,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
               </div>
             </div>
           </div>
+          <NavLink to="/privacy" className="block px-3 py-2 text-xs text-slate-400 hover:text-white">Privacy notice</NavLink>
           <button onClick={handleLogout} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold text-slate-500 transition hover:bg-red-500/10 hover:text-red-400">
             <LogOut size={18} /><span>Sign out</span>
           </button>
@@ -260,11 +271,14 @@ const AppLayout = ({ token, user, handleLogout }) => {
             <Route path="/transfers" element={<ProtectedRoute><PermissionRoute user={user} permission="inventory.transfer"><Transfers /></PermissionRoute></ProtectedRoute>} />
             <Route path="/customers" element={<ProtectedRoute><PermissionRoute user={user} permission="customers.manage"><Customers /></PermissionRoute></ProtectedRoute>} />
             <Route path="/loyalty" element={<ProtectedRoute><PermissionRoute user={user} permission="customers.manage"><Loyalty /></PermissionRoute></ProtectedRoute>} />
-            <Route path="/staff" element={<ProtectedRoute><PermissionRoute user={user} permission="users.manage"><Staff /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/staff" element={<ProtectedRoute><PermissionRoute user={user} permission="users.manage"><Staff user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/access" element={<ProtectedRoute><PermissionRoute user={user} permission="users.manage"><AccessManagement /></PermissionRoute></ProtectedRoute>} />
             <Route path="/reports" element={<ProtectedRoute><PermissionRoute user={user} permission="reports.view"><Reports /></PermissionRoute></ProtectedRoute>} />
             <Route path="/etims" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.view" excludeRoles={["CASHIER"]}><Etims /></PermissionRoute></ProtectedRoute>} />
             <Route path="/orders" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.view"><Orders /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/restaurant-orders" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.orders.view" restaurantOnly><RestaurantOrders user={user} /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/restaurant-setup" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.setup.manage" restaurantOnly><RestaurantSetup user={user} /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/kitchen" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.kitchen.view" restaurantOnly><KitchenDisplay user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/dashboard" element={<ProtectedRoute><PermissionRoute user={user} permission={["reports.view", "users.manage"]}><Dashboard /></PermissionRoute></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute><PermissionRoute user={user} permission="settings.manage"><SettingsPage user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/super-admin" element={<ProtectedRoute>{user?.is_superuser ? <SuperAdmin /> : <Navigate to={homePath(user) || '/login'} replace />}</ProtectedRoute>} />
@@ -309,3 +323,5 @@ function App() {
 }
 
 export default App;
+
+

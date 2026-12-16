@@ -351,7 +351,8 @@ def mpesa_c2b_confirmation(request, secret: str):
     if account is None:
         return _c2b_response(1, "Rejected: merchant shortcode is not configured.")
 
-    payload = request.data
+    # Match by confirmed receipt, amount and time. Subscriber data and the
+    # original request body are deliberately not added to the payment ledger.
     try:
         with transaction.atomic():
             transaction_row, created = IncomingTillTransaction.objects.get_or_create(
@@ -361,13 +362,6 @@ def mpesa_c2b_confirmation(request, secret: str):
                     "amount": fields["amount"],
                     "transaction_time": fields["transaction_time"],
                     "currency": "KES",
-                    "payer_phone": str(payload.get("MSISDN") or "")[:32],
-                    "payer_first_name": str(payload.get("FirstName") or "")[:80],
-                    "payer_middle_name": str(payload.get("MiddleName") or "")[:80],
-                    "payer_last_name": str(payload.get("LastName") or "")[:80],
-                    "bill_reference": str(payload.get("BillRefNumber") or "")[:64],
-                    "third_party_transaction_id": str(payload.get("ThirdPartyTransID") or "")[:64],
-                    "raw_payload": payload,
                 },
             )
             if not created and (
@@ -388,13 +382,6 @@ def mpesa_c2b_confirmation(request, secret: str):
         # (account, receipt_number) constraint. Safaricom retries are harmless.
         pass
     return _c2b_response()
-
-
-def _mask_phone(value):
-    digits = str(value or "")
-    if len(digits) <= 4:
-        return "••••" if digits else ""
-    return f"{digits[:3]}••••{digits[-3:]}"
 
 
 @api_view(["GET"])
@@ -442,9 +429,6 @@ def unmatched_till_transactions(request):
             "amount": str(item.amount),
             "currency": item.currency,
             "transaction_time": item.transaction_time.isoformat(),
-            "payer_phone": _mask_phone(item.payer_phone),
-            "payer_name": " ".join(part for part in (item.payer_first_name, item.payer_middle_name, item.payer_last_name) if part),  # noqa: E501
-            "bill_reference": item.bill_reference,
             "shortcode": item.account.shortcode,
             "branch": item.account.branch.name if item.account.branch_id else None,
             "status": item.status,
@@ -478,6 +462,12 @@ def match_till_transaction(request):
             branch_ids = list(user.branch_access.values_list("branch_id", flat=True))
             if branch_ids and sale.branch_id and sale.branch_id not in branch_ids:
                 return Response({"detail": "You do not have access to this sale's branch."}, status=403)  # noqa: E501
+
+            if hasattr(sale, "restaurant_order") or hasattr(sale, "restaurant_bill"):
+                return Response(
+                    {"detail": "Restaurant bills must use their original cash or STK checkout."},
+                    status=400,
+                )
 
             try:
                 incoming = IncomingTillTransaction.objects.select_for_update().select_related("account").get(  # noqa: E501
@@ -553,3 +543,4 @@ def match_till_transaction(request):
         "amount": str(payment.amount),
         "outstanding_after": str(outstanding - payment.amount),
     }, status=200)
+

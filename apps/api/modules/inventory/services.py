@@ -13,6 +13,7 @@ cannot both sell the last unit.
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -44,6 +45,7 @@ def apply_stock_movement(
     movement_type,
     organization=None,
     branch=None,
+    business_unit=None,
     reference_type: str = "",
     reference_id: str = "",
     actor=None,
@@ -66,6 +68,16 @@ def apply_stock_movement(
     product = Product.objects.select_for_update().get(pk=product.pk)
     organization = organization or product.organization
 
+    if business_unit is not None:
+        if business_unit.organization_id != organization.pk:
+            raise ValidationError(
+                {"business_unit": "The department belongs to another organization."}
+            )
+        if branch is None or business_unit.branch_id != branch.pk:
+            raise ValidationError(
+                {"business_unit": "The department must belong to the selected branch."}
+            )
+
     if branch is not None:
         # Seed the first branch balance from the catalogue column so stock
         # that predates per-branch inventory remains sellable. Later branches
@@ -84,27 +96,37 @@ def apply_stock_movement(
         after = before + quantity
         if after < 0 and not allow_negative:
             raise ValidationError(
-                f"Insufficient stock for {product.name} at {branch.name}. "
-                f"Available: {before}."
+                f"Insufficient stock for {product.name} at {branch.name}. Available: {before}."
             )
+        # Preserve any legacy, unallocated catalogue balance, but do not
+        # repeatedly truncate fractional movements. The ledger is authoritative;
+        # only the integer portion of the aggregate delta reaches stock_level.
+        legacy_delta = int(quantity)
+        if quantity != quantity.to_integral_value():
+            total = BranchStock.objects.filter(product=product).aggregate(total=Sum("quantity"))[
+                "total"
+            ]
+            legacy_delta = int(total + quantity) - int(total)
         stock.quantity = after
         stock.save(update_fields=["quantity", "updated_at"])
     else:
         before = Decimal(product.stock_level)
         after = before + quantity
         if after < 0 and not allow_negative:
-            raise ValidationError(
-                f"Insufficient stock for {product.name}. Available: {before}."
-            )
+            raise ValidationError(f"Insufficient stock for {product.name}. Available: {before}.")
 
-    # Catalogue column stays in step for the POS and for reports that still
-    # read it. Truncation toward zero matches the integer column.
-    product.stock_level = int(Decimal(product.stock_level) + quantity)
+    # Catalogue column is a compatibility integer. Branch balances retain
+    # exact decimal quantities, including ingredients and weighed stock.
+    if branch is not None:
+        product.stock_level += legacy_delta
+    else:
+        product.stock_level = int(Decimal(product.stock_level) + quantity)
     product.save(update_fields=["stock_level", "updated_at"])
 
     movement = InventoryMovement.objects.create(
         organization=organization,
         branch=branch,
+        business_unit=business_unit,
         product=product,
         quantity=quantity,
         movement_type=movement_type,

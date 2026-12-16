@@ -19,12 +19,11 @@ class IncomingTillTransactionAdmin(admin.ModelAdmin):
         "account", "status", "matched_sale", "matched_by",
     )
     list_filter = ("status", "currency", "account__environment")
-    search_fields = ("receipt_number", "bill_reference", "third_party_transaction_id")
+    search_fields = ("receipt_number",)
     list_select_related = ("account", "account__organization", "account__branch", "matched_sale", "matched_by")  # noqa: E501
     readonly_fields = (
         "account", "receipt_number", "amount", "currency", "transaction_time",
-        "payer_phone", "payer_first_name", "payer_middle_name", "payer_last_name",
-        "bill_reference", "third_party_transaction_id", "status", "matched_sale",
+        "status", "matched_sale",
         "matched_payment", "matched_by", "matched_at", "created_at", "updated_at",
     )
     fields = readonly_fields

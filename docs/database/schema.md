@@ -15,7 +15,7 @@ the status table before assuming an entity is real.
 | `users`, `roles`, `permissions`, `role_permissions`, `user_roles`, `user_branch_access` | built |
 | `categories`, `brands`, `units`, `tax_rates`, `products`, `product_barcodes`, `price_history` | built |
 | `customers` | organization-scoped (phase 4), soft-deleted and on the loyalty ledger (phase 8); the UUID key is deferred to the multi-tenant phase |
-| `sales`, `sale_items` | **still the pre-rebuild single-branch tables** — no `branch_id`, no `till_id`, no `payments`. Phase 6 replaces them. Phase 5 added the server-captured money columns: `sale_items.unit_cost` and the per-line tax snapshot (`tax_amount`, `tax_rate_name`, `tax_rate_percent`) |
+| `sales`, `sale_items`, `payments`, returns and inventory-linked sale events | built with tenant/branch attribution, server-computed money, payment ledger, idempotent checkout, returns/voids and business-unit attribution |
 | `stock_adjustments` | interim: stock still lives in a `products.stock_level` column and movement history is an adjustment, not a ledger. Phase 7 replaces it |
 | everything else below | planned, not built |
 
@@ -37,8 +37,10 @@ the status table before assuming an entity is real.
 ### Tenancy and organisation
 
 ```
-organizations        id, name, currency (default KES), timezone, tax settings
+organizations        id, name, currency (default KES), timezone, business_type,
+                     tax settings
 branches             id, organization_id, name, code (unique per org), address, is_active
+business_units       id, organization_id, branch_id, name, code, unit_type, is_active
 ```
 
 ### Identity and access
@@ -89,7 +91,7 @@ per branch, which silently blocked two branches from stocking the same item.
 ```
 branch_inventory       id, branch_id, product_id, quantity, updated_at
                        UNIQUE (branch_id, product_id)
-inventory_movements    id, branch_id, product_id, delta, quantity_after,
+inventory_movements    id, branch_id, business_unit_id (nullable), product_id, delta, quantity_after,
                        reason (enum), reference_type, reference_id,
                        actor_id, notes, created_at
 stock_transfers        id, from_branch_id, to_branch_id, status, requested_by,
@@ -128,7 +130,7 @@ goods_receipt_items   id, goods_receipt_id, purchase_item_id, quantity, unit_cos
 ### Sales
 
 ```
-sales             id, organization_id, branch_id, till_id, cash_session_id,
+sales             id, organization_id, branch_id, business_unit_id (nullable), till_id, cash_session_id,
                   sale_number (unique per branch), cashier_id, customer_id,
                   subtotal, discount_total, tax_total, total,
                   status (DRAFT|HELD|COMPLETED|VOIDED), completed_at,
@@ -151,6 +153,14 @@ be reported historically once the product's cost changes.
 
 `payments` is a separate table rather than a column on `sales`, which is what
 makes split payment, partial payment and per-method reconciliation possible.
+
+Restaurant order tables are also built in the sales module: `restaurant_orders`
+(store, department, dine-in/takeaway type, table reference, status, retry key
+and priced totals) and `restaurant_order_items` (shared catalogue product, quantity,
+notes and server-captured price/tax snapshot). Orders follow
+`OPEN -> SENT -> READY -> SERVED`, with cancellation before service. They do
+not deduct inventory or create payment rows; conversion into a paid sale is a
+separate checkout phase so stock is moved exactly once.
 
 ### Tills and cash
 
@@ -260,3 +270,30 @@ the deployment claims nothing has been transmitted (ADR-0019).
 
 `mpesa_transactions`, `notifications` and `ecommerce_orders` are designed
 during their phases rather than up front.
+
+
+## Business modes and units (phase 13)
+
+Built on `feat/business-units-restaurant-platform`: organizations now carry a
+`business_type` of `RETAIL`, `RESTAURANT` or `HYBRID`. Existing tenants
+migrate to `RETAIL`. A `business_units` row identifies a department within
+one branch; hybrid onboarding creates Supermarket and Restaurant units, while
+single-mode onboarding creates its matching default unit. Business units are
+not separate inventory silos: the catalogue and branch stock balance remain
+shared. The restaurant recipe workflow will attribute ingredient consumption
+to a unit while writing against the same branch/product stock balance.
+
+The API route is `/api/v2/business-units/`, tenant-scoped and
+`settings.manage`-gated for writes. Restaurant orders, kitchen tickets,
+recipes, tables and department-attributed sales/stock movements remain future
+phases; this schema addition does not claim those workflows are implemented.
+
+
+## Business unit attribution (phase 14)
+
+`sales.business_unit_id` and `inventory_movements.business_unit_id` are
+nullable foreign keys to `business_units`. They classify the sale or movement
+by department without partitioning the physical branch inventory balance.
+`branch_inventory` remains unique on `(branch_id, product_id)`; it is not
+unique per business unit. Existing rows remain null because historical
+department ownership cannot be safely inferred.

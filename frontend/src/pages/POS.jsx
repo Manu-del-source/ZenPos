@@ -162,6 +162,10 @@ export default function POS() {
   const [scanning, setScanning] = useState(false);
   const [customers, setCustomers] = useState([]);
   const [branches, setBranches] = useState([]);
+  const [businessUnits, setBusinessUnits] = useState([]);
+  const [businessUnitId, setBusinessUnitId] = useState('');
+  const [businessUnitsLoading, setBusinessUnitsLoading] = useState(false);
+  const [businessUnitsError, setBusinessUnitsError] = useState('');
   const [me, setMe] = useState(null);
   const [branchId, setBranchId] = useState(() => localStorage.getItem('pos.branch') || '');
   const [customerId, setCustomerId] = useState('');
@@ -252,6 +256,40 @@ export default function POS() {
 
   useEffect(() => {
     if (branchId) localStorage.setItem('pos.branch', branchId);
+  }, [branchId]);
+
+  // A branch can host several departments (for example, a supermarket and
+  // restaurant). Load the branch's active units and make the cashier choose
+  // one before starting a sale. A single-unit branch remains automatic.
+  useEffect(() => {
+    let cancelled = false;
+    setBusinessUnitId('');
+    setBusinessUnitsError('');
+    if (!branchId) {
+      setBusinessUnits([]);
+      setBusinessUnitsLoading(false);
+      return () => { cancelled = true; };
+    }
+
+    setBusinessUnitsLoading(true);
+    api.get('/business-units/', { params: { branch: branchId, page_size: 100 } })
+      .then(({ data }) => {
+        if (cancelled) return;
+        const activeUnits = (data?.results || []).filter((unit) => unit.is_active);
+        setBusinessUnits(activeUnits);
+        setBusinessUnitId(activeUnits.length === 1 ? activeUnits[0].id : '');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setBusinessUnits([]);
+        setBusinessUnitId('');
+        setBusinessUnitsError('Departments could not be loaded. Check the connection before taking payment.');
+      })
+      .finally(() => {
+        if (!cancelled) setBusinessUnitsLoading(false);
+      });
+
+    return () => { cancelled = true; };
   }, [branchId]);
 
   // --- payment status polling -------------------------------------------
@@ -407,6 +445,14 @@ export default function POS() {
   // --- checkout ----------------------------------------------------------
   const openReview = () => {
     if (!cart.length || scanLock.current) return;
+    if (businessUnitsLoading) {
+      toast.error('Loading this branch\'s departments. Please wait.');
+      return;
+    }
+    if (businessUnits.length > 1 && !businessUnitId) {
+      toast.error('Select the department for this sale first.');
+      return;
+    }
     if (!clientRef.current) clientRef.current = newClientReference();
     setStep('review');
   };
@@ -419,6 +465,7 @@ export default function POS() {
       ...(paymentMethod === 'CASH' ? { cash_received: cash.toFixed(2) } : {}),
       customer: customerId || null,
       branch: branchId || null,
+      business_unit: businessUnitId || null,
       till: localStorage.getItem('pos.till.branch') === branchId ? (localStorage.getItem('pos.till') || null) : null,
       items: cart.map((item) => ({ product: item.id, quantity: item.quantity })),
     };
@@ -443,6 +490,7 @@ export default function POS() {
         cash_received: cash.toFixed(2),
         customer: customerId || null,
         branch: branchId || null,
+        business_unit: businessUnitId || null,
         till: localStorage.getItem('pos.till.branch') === branchId ? (localStorage.getItem('pos.till') || null) : null,
         items: cart.map((item) => ({ product: item.id, quantity: item.quantity })),
       },
@@ -796,6 +844,7 @@ export default function POS() {
   }, [branches, me]);
 
   const busyLabel = outcome?.status === 'awaiting' ? 'Waiting for M-Pesa…' : 'Working…';
+  const selectedBusinessUnit = businessUnits.find((unit) => unit.id === businessUnitId);
 
   // --- screens -----------------------------------------------------------
   if (step === 'done' && outcome) {
@@ -926,6 +975,9 @@ export default function POS() {
             <h2 className="font-bold">Checkout preview · {me?.organization_name || 'ZenPOS'}</h2>
             <p className="text-sm text-slate-400">Cashier: {me?.username || 'Current cashier'} · {new Date().toLocaleString('en-KE')}</p>
             <p className="text-xs text-slate-400">Unpaid preview — receipt number assigned when saved</p>
+            {selectedBusinessUnit && (
+              <p className="mt-1 text-xs font-semibold text-amber-300">Department: {selectedBusinessUnit.name}</p>
+            )}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -1182,6 +1234,25 @@ export default function POS() {
               </select>
             </label>
           )}
+          {businessUnits.length > 1 && (
+            <label className="flex items-center gap-2">
+              <span className="uppercase tracking-wider">Department</span>
+              <select
+                id="pos-business-unit"
+                className="input !w-auto !py-2"
+                value={businessUnitId}
+                disabled={cart.length > 0 || scanning || businessUnitsLoading}
+                onChange={(event) => setBusinessUnitId(event.target.value)}
+              >
+                <option value="">Select department…</option>
+                {businessUnits.map((unit) => (
+                  <option key={unit.id} value={unit.id}>{unit.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {businessUnitsLoading && <span className="text-xs text-slate-500">Loading departments…</span>}
+          {businessUnitsError && <span className="text-xs text-red-300" role="alert">{businessUnitsError}</span>}
         </div>
       </div>
 
@@ -1259,7 +1330,7 @@ export default function POS() {
           <div className="flex flex-col gap-3 border-t border-slate-700 bg-slate-950/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <p className="text-sm text-slate-400">{cart.length ? 'Keep scanning to add items. Press Enter with the search box empty to review the sale and choose Cash or M-Pesa.' : 'Ready for the next barcode scan.'}</p>
             <div className="flex gap-2">
-              <button className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length} onClick={openReview}>Checkout <kbd className="ml-1 rounded border border-slate-950/20 px-1.5 py-0.5">F8</kbd></button>
+              <button className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length || businessUnitsLoading || Boolean(businessUnitsError) || (businessUnits.length > 1 && !businessUnitId)} onClick={openReview}>Checkout <kbd className="ml-1 rounded border border-slate-950/20 px-1.5 py-0.5">F8</kbd></button>
             </div>
           </div>
         </section>
@@ -1314,7 +1385,7 @@ export default function POS() {
                     <span className="text-sm font-bold uppercase tracking-wide text-amber-100">Total due</span>
                     <span className="text-2xl font-black tabular-nums text-amber-300">KES {money(total)}</span>
                   </div>
-                  <button className="w-full rounded-lg bg-amber-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length} onClick={openReview}>
+                  <button className="w-full rounded-lg bg-amber-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length || businessUnitsLoading || Boolean(businessUnitsError) || (businessUnits.length > 1 && !businessUnitId)} onClick={openReview}>
                     Checkout and payment <kbd className="ml-1 rounded border border-slate-950/20 px-1.5 py-0.5">F8</kbd>
                   </button>
                   <p className="text-right text-xs text-slate-400">Press Enter with the search field empty to continue to checkout.</p>

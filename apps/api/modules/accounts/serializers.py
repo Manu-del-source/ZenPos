@@ -9,6 +9,7 @@ from modules.branches.models import Branch
 from modules.core.audit import record_audit, snapshot
 from modules.core.models import AuditLog
 from modules.core.serializers import OrganizationScopedSerializerMixin
+from modules.organizations.models import Organization
 
 from .models import Employee, Permission, Role, User, UserBranchAccess, UserRole
 from .permissions import permission_codes_for
@@ -103,6 +104,7 @@ class SetRolePermissionsSerializer(serializers.Serializer):
 class UserSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(read_only=True, format="hex_verbose")
     organization = serializers.SerializerMethodField()
+    business_type = serializers.SerializerMethodField()
     default_branch = serializers.SerializerMethodField()
     roles = serializers.SerializerMethodField()
     branch_ids = serializers.SerializerMethodField()
@@ -112,13 +114,16 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = (
             "id", "username", "email", "first_name", "last_name",
-            "organization", "default_branch", "roles", "branch_ids",
+            "organization", "business_type", "default_branch", "roles", "branch_ids",
             "permissions", "is_active", "is_superuser", "email_verified",
         )
         read_only_fields = fields
 
     def get_organization(self, obj):
         return str(obj.organization_id) if obj.organization_id else None
+
+    def get_business_type(self, obj):
+        return obj.organization.business_type if obj.organization_id else None
 
     def get_default_branch(self, obj):
         return str(obj.default_branch_id) if obj.default_branch_id else None
@@ -192,6 +197,22 @@ class RoleAssignmentSerializer(serializers.Serializer):
             ):
                 raise serializers.ValidationError("You cannot assign another organization's role.")
 
+            if (
+                role.is_system
+                and name in {"WAITER", "KITCHEN_STAFF"}
+                and not caller.is_superuser
+                and (
+                    caller.organization_id is None
+                    or caller.organization.business_type not in {
+                        Organization.BusinessType.RESTAURANT,
+                        Organization.BusinessType.HYBRID,
+                    }
+                )
+            ):
+                raise serializers.ValidationError(
+                    "Restaurant staff roles require a restaurant or hybrid business."
+                )
+
             branch_id = entry["branch"]
             if branch_id is not None:
                 in_organization = Branch.objects.filter(
@@ -226,7 +247,7 @@ class RoleAssignmentSerializer(serializers.Serializer):
             )
             hr_assignable_roles = {
                 "MANAGER", "CASHIER", "SUPERVISOR",
-                "INVENTORY_MANAGER", "ACCOUNTANT",
+                "INVENTORY_MANAGER", "ACCOUNTANT", "WAITER", "KITCHEN_STAFF",
             }
             if is_limited_hr:
                 if role.organization_id is not None or name not in hr_assignable_roles:
@@ -401,6 +422,10 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             )
 
         if attrs.get("create_login"):
+            if self.instance is not None:
+                raise serializers.ValidationError(
+                    {"create_login": "Invite during new employee creation only."}
+                )
             email = attrs.get("email") or getattr(self.instance, "email", "")
             if not email:
                 raise serializers.ValidationError(
@@ -414,6 +439,22 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
                 raise serializers.ValidationError(
                     {"role": "Assign a role before sending an employee login invitation."}
                 )
+            branch = attrs.get("branch")
+            if branch is not None and not branch.is_active:
+                raise serializers.ValidationError({"branch": "Choose an active branch."})
+            if not getattr(caller, "is_superuser", False) and (
+                role.name == "SUPER_ADMIN" or getattr(caller, "organization_id", None) is None
+            ):
+                raise serializers.ValidationError({"role": "This role cannot be invited."})
+            # The invitation creates an actual UserRole, so it must enforce the
+            # same delegation rules as set-roles, including HR and business mode.
+            assignment = RoleAssignmentSerializer(
+                data={"roles": [{"role": role.name, "branch": branch.pk if branch else None}]},
+                context=self.context,
+            )
+            assignment.is_valid(raise_exception=True)
+            if assignment.validated_data["roles"][0]["role"].pk != role.pk:
+                raise serializers.ValidationError({"role": "Choose an unambiguous role."})
         return attrs
 
     def create(self, validated_data):
@@ -474,3 +515,5 @@ class AuditedTokenObtainPairSerializer(TokenObtainPairSerializer):
             actor=self.user, request=self.context.get("request"),
         )
         return data
+
+

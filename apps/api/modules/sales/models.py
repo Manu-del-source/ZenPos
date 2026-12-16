@@ -1,5 +1,8 @@
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
+
+from modules.core.models import BaseModel
 
 
 class Sale(models.Model):
@@ -53,6 +56,14 @@ class Sale(models.Model):
     # no open session still sells — the session is simply not stamped. When a
     # session is stamped, cash flows through the drawer are recorded as
     # movements on it, which is what makes shift reconciliation add up.
+    business_unit = models.ForeignKey(
+        "organizations.BusinessUnit",
+        null=True,
+        blank=True,
+        related_name="sales",
+        on_delete=models.PROTECT,
+        help_text="The department that owns this sale; null for legacy/unattributed sales.",
+    )
     till = models.ForeignKey(
         "branches.Till",
         null=True,
@@ -159,6 +170,8 @@ class SaleItem(models.Model):
         null=True,
         blank=True,
     )
+    # A cooked dish already consumed its ingredients before billing.
+    prepared_meal = models.BooleanField(default=False)
     quantity_returned = models.IntegerField(
         default=0,
         help_text="Cumulative quantity posted through completed returns.",
@@ -288,12 +301,8 @@ class SaleReturn(models.Model):
 
 
 class SaleReturnLine(models.Model):
-    sale_return = models.ForeignKey(
-        SaleReturn, related_name="lines", on_delete=models.CASCADE
-    )
-    sale_item = models.ForeignKey(
-        SaleItem, related_name="return_lines", on_delete=models.PROTECT
-    )
+    sale_return = models.ForeignKey(SaleReturn, related_name="lines", on_delete=models.CASCADE)
+    sale_item = models.ForeignKey(SaleItem, related_name="return_lines", on_delete=models.PROTECT)
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)
     original_quantity = models.IntegerField()
     already_returned = models.IntegerField(default=0)
@@ -317,3 +326,322 @@ class SaleReturnLine(models.Model):
     def __str__(self):
         return f"{self.sale_return_id}: {self.product_id} x {self.quantity}"
 
+
+class RestaurantTable(BaseModel):
+    """A named physical table at a restaurant department."""
+
+    business_unit = models.ForeignKey(
+        "organizations.BusinessUnit", related_name="restaurant_tables", on_delete=models.PROTECT
+    )
+    name = models.CharField(max_length=40)
+    # Unknown for migrated legacy references until a manager supplies capacity.
+    capacity = models.PositiveSmallIntegerField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"), "business_unit", name="uniq_restaurant_table_name"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(capacity__isnull=True) | models.Q(capacity__gt=0),
+                name="chk_rest_table_capacity",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class RestaurantMenuEntry(BaseModel):
+    """Explicit department membership, without duplicating catalogue prices or stock."""
+
+    business_unit = models.ForeignKey(
+        "organizations.BusinessUnit", related_name="restaurant_menu", on_delete=models.PROTECT
+    )
+    product = models.ForeignKey(
+        "catalog.Product", related_name="restaurant_menu_entries", on_delete=models.PROTECT
+    )
+    section = models.CharField(max_length=64, default="Menu")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["section", "product__name", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["business_unit", "product"], name="uniq_restaurant_menu_product"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.business_unit_id}: {self.product_id}"
+
+
+class RestaurantRecipeIngredient(BaseModel):
+    """Quantity of an inventory product needed for one serving of a menu item."""
+
+    menu_entry = models.ForeignKey(
+        RestaurantMenuEntry, related_name="ingredients", on_delete=models.CASCADE
+    )
+    ingredient = models.ForeignKey(
+        "catalog.Product", related_name="restaurant_recipe_uses", on_delete=models.PROTECT
+    )
+    # Persist the stock unit used to define the recipe; changing the product's
+    # unit requires reconfiguring the recipe rather than silently converting it.
+    unit = models.ForeignKey("catalog.Unit", on_delete=models.PROTECT)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+
+    class Meta:
+        ordering = ["ingredient__name", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["menu_entry", "ingredient"], name="uniq_rest_recipe_ingredient"
+            ),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name="chk_recipe_qty"),
+        ]
+
+    def __str__(self):
+        return f"{self.menu_entry_id}: {self.ingredient_id} x {self.quantity}"
+
+
+class RestaurantOrder(BaseModel):
+    """A waiter-entered restaurant order before payment is taken.
+
+    Orders use the shared product catalogue but are operationally attributed to
+    a restaurant business unit. Recipe ingredients are committed when sent to
+    the kitchen; ordinary stocked products still move when checkout creates
+    a sale (M-Pesa reserves those products until settlement).
+    """
+
+    class OrderType(models.TextChoices):
+        DINE_IN = "DINE_IN", "Dine in"
+        TAKEAWAY = "TAKEAWAY", "Takeaway"
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Open"
+        SENT = "SENT", "Sent to kitchen"
+        READY = "READY", "Ready"
+        SERVED = "SERVED", "Served"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    ALLOWED_TRANSITIONS = {
+        Status.OPEN: {Status.SENT, Status.CANCELLED},
+        Status.SENT: {Status.READY, Status.CANCELLED},
+        Status.READY: {Status.SERVED, Status.CANCELLED},
+        Status.SERVED: set(),
+        Status.CANCELLED: set(),
+    }
+
+    organization = models.ForeignKey(
+        "organizations.Organization",
+        related_name="restaurant_orders",
+        on_delete=models.PROTECT,
+    )
+    branch = models.ForeignKey(
+        "branches.Branch",
+        related_name="restaurant_orders",
+        on_delete=models.PROTECT,
+    )
+    business_unit = models.ForeignKey(
+        "organizations.BusinessUnit",
+        related_name="restaurant_orders",
+        on_delete=models.PROTECT,
+    )
+    table = models.ForeignKey(
+        RestaurantTable, related_name="orders", on_delete=models.PROTECT, null=True, blank=True
+    )
+    sale = models.OneToOneField(
+        Sale,
+        related_name="restaurant_order",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    order_number = models.CharField(max_length=40)
+    client_reference = models.CharField(max_length=64, blank=True, default="")
+    order_type = models.CharField(max_length=12, choices=OrderType.choices)
+    table_reference = models.CharField(max_length=40, blank=True, default="")
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.OPEN, db_index=True
+    )
+    # Changes only when lines are appended. A stale ready/serve/bill request
+    # cannot acknowledge a later round it has not seen.
+    revision = models.PositiveIntegerField(default=0)
+    subtotal_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        related_name="restaurant_orders_created",
+        on_delete=models.PROTECT,
+    )
+    sent_at = models.DateTimeField(null=True, blank=True)
+    ready_at = models.DateTimeField(null=True, blank=True)
+    served_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "order_number"],
+                name="uniq_rest_order_org_number",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "client_reference"],
+                condition=~models.Q(client_reference=""),
+                name="uniq_rest_order_org_client_ref",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["branch", "status", "created_at"],
+                name="idx_rest_order_branch_status",
+            ),
+            models.Index(
+                fields=["business_unit", "created_at"],
+                name="idx_rest_order_unit_created",
+            ),
+        ]
+
+    def can_transition_to(self, new_status):
+        return new_status in self.ALLOWED_TRANSITIONS[self.status]
+
+    def __str__(self):
+        return self.order_number
+
+
+class RestaurantOrderAddition(BaseModel):
+    """One idempotent request to append lines to an existing order."""
+
+    order = models.ForeignKey(RestaurantOrder, related_name="additions", on_delete=models.CASCADE)
+    client_reference = models.CharField(max_length=64)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order", "client_reference"], name="uniq_rest_order_add_ref"
+            )
+        ]
+
+
+class RestaurantOrderItem(models.Model):
+    """A priced snapshot of one shared catalogue product on an order."""
+
+    order = models.ForeignKey(RestaurantOrder, related_name="items", on_delete=models.CASCADE)
+    addition = models.ForeignKey(
+        RestaurantOrderAddition,
+        related_name="items",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+    )
+    preparation_status = models.CharField(
+        max_length=12, choices=RestaurantOrder.Status.choices, default=RestaurantOrder.Status.OPEN
+    )
+    product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)
+    quantity = models.PositiveIntegerField()
+    notes = models.CharField(max_length=255, blank=True, default="")
+    # Server-only snapshot at kitchen dispatch. Existing and non-recipe
+    # orders have an empty list. Each quantity is per serving, in stock units.
+    recipe_snapshot = models.JSONField(default=list, blank=True)
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2)
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    tax_rate_name = models.CharField(max_length=64, blank=True, default="")
+    tax_rate_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    # Per-line kitchen/service timestamps. The order keeps its own round-level
+    # timestamps; these record when this exact line was prepared, served or
+    # cancelled so partial acknowledgement is auditable and measurable.
+    ready_at = models.DateTimeField(null=True, blank=True)
+    served_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_rest_order_item_qty_positive",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.order.order_number}: {self.product_id} x {self.quantity}"
+
+
+class RestaurantBill(BaseModel):
+    """One guest's share of a restaurant order, split by items or amount.
+
+    A bill is a priced snapshot carved out of the order's lines. It can be
+    settled independently — creating its own sale, receipt and payment ledger
+    — while the order and its table remain open until every bill is paid.
+    """
+
+    order = models.ForeignKey(
+        RestaurantOrder, related_name="bills", on_delete=models.CASCADE
+    )
+    position = models.PositiveSmallIntegerField()
+    customer_name = models.CharField(max_length=80, blank=True, default="")
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2)
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    sale = models.OneToOneField(
+        Sale,
+        related_name="restaurant_bill",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        related_name="restaurant_bills_created",
+        on_delete=models.PROTECT,
+    )
+
+    class Meta:
+        ordering = ["position", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order", "position"], name="uniq_restaurant_bill_position"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0), name="chk_restaurant_bill_amount"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.order_id} bill {self.position}"
+
+
+class RestaurantBillItem(models.Model):
+    """Quantity and money allocated from one order line to one split bill."""
+
+    bill = models.ForeignKey(
+        RestaurantBill, related_name="lines", on_delete=models.CASCADE
+    )
+    order_item = models.ForeignKey(
+        RestaurantOrderItem, related_name="bill_allocations", on_delete=models.PROTECT
+    )
+    quantity = models.PositiveIntegerField()
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2)
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bill", "order_item"], name="uniq_restaurant_bill_line"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0), name="chk_restaurant_bill_line_qty"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.bill_id}: {self.order_item_id} x {self.quantity}"

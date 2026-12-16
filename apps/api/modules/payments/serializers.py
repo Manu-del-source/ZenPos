@@ -116,6 +116,18 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
             )
 
         sale = attrs["sale"]
+        # A restaurant bill (whole order, split bill or split tender) keeps its
+        # declared settlement shape. A plain CASH/MPESA bill accepts only its
+        # own method; a SPLIT restaurant bill accepts both legs, each checked
+        # against the outstanding balance by the server below.
+        is_restaurant_bill = hasattr(sale, "restaurant_order") or hasattr(
+            sale, "restaurant_bill"
+        )
+        if is_restaurant_bill and sale.payment_method != Sale.PaymentMethod.SPLIT:
+            if method != sale.payment_method:
+                raise serializers.ValidationError(
+                    {"method": "Use the restaurant bill's original payment method."}
+                )
 
         if attrs.get("amount") is not None and method != Payment.Method.CASH:
             raise serializers.ValidationError(
@@ -131,19 +143,12 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
         # legs count as unpaid — the money is not in yet.
         outstanding = outstanding_for(sale)
         if outstanding <= 0:
-            raise serializers.ValidationError(
-                {"sale": "This sale is already fully paid."}
-            )
+            raise serializers.ValidationError({"sale": "This sale is already fully paid."})
 
         leg_amount = attrs.get("amount") or outstanding
         if leg_amount > outstanding:
             raise serializers.ValidationError(
-                {
-                    "amount": (
-                        f"That amount exceeds the outstanding balance of "
-                        f"{outstanding}."
-                    )
-                }
+                {"amount": (f"That amount exceeds the outstanding balance of {outstanding}.")}
             )
 
         # A split is declared at sale time. A sale that is not a split keeps
@@ -168,9 +173,7 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
             payment.method == Payment.Method.MPESA for payment in live
         ):
             raise serializers.ValidationError(
-                {
-                    "sale": "This sale already has an M-Pesa payment in flight or completed."
-                }
+                {"sale": "This sale already has an M-Pesa payment in flight or completed."}
             )
 
         return attrs

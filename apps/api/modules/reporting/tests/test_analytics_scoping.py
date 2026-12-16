@@ -1,5 +1,7 @@
 import pytest
 
+from modules.organizations.models import BusinessUnit
+from modules.payments.models import Payment
 from modules.sales.models import Sale
 
 ANALYTICS_URL = "/api/v2/analytics/"
@@ -53,12 +55,16 @@ class TestAnalyticsScoping:
     def test_the_sales_trend_excludes_another_organizations_sales(
         self, manager_client, rival_user
     ):
-        Sale.objects.create(
+        sale = Sale.objects.create(
             sale_number="RIVAL-1",
             cashier=rival_user,
             total_amount="999.00",
             tax_amount="0.00",
             payment_method=Sale.PaymentMethod.CASH,
+        )
+        Payment.objects.create(
+            sale=sale, method=Payment.Method.CASH, amount=sale.total_amount,
+            status=Payment.Status.COMPLETED,
         )
 
         response = manager_client.get(f"{ANALYTICS_URL}daily_sales_trend/")
@@ -69,15 +75,68 @@ class TestAnalyticsScoping:
     def test_the_sales_trend_includes_the_caller_organizations_sales(
         self, manager_client, manager
     ):
-        Sale.objects.create(
+        sale = Sale.objects.create(
             sale_number="MINE-1",
             cashier=manager,
             total_amount="250.00",
             tax_amount="0.00",
             payment_method=Sale.PaymentMethod.CASH,
         )
+        Payment.objects.create(
+            sale=sale, method=Payment.Method.CASH, amount=sale.total_amount,
+            status=Payment.Status.COMPLETED,
+        )
 
         response = manager_client.get(f"{ANALYTICS_URL}daily_sales_trend/")
+
+        assert response.status_code == 200, response.data
+        assert len(response.data) == 1
+        assert float(response.data[0]["revenue"]) == 250.0
+
+
+    def test_sales_trend_can_be_filtered_to_one_business_unit(
+        self, manager_client, manager, branch, organization
+    ):
+        retail = branch.business_units.get(code="retail")
+        restaurant = BusinessUnit.objects.create(
+            organization=organization,
+            branch=branch,
+            name="Restaurant",
+            code="restaurant",
+            unit_type=BusinessUnit.UnitType.RESTAURANT,
+        )
+        sale = Sale.objects.create(
+            sale_number="RETAIL-UNIT-1",
+            cashier=manager,
+            organization=organization,
+            branch=branch,
+            business_unit=retail,
+            total_amount="100.00",
+            tax_amount="0.00",
+            payment_method=Sale.PaymentMethod.CASH,
+        )
+        Payment.objects.create(
+            sale=sale, method=Payment.Method.CASH, amount=sale.total_amount,
+            status=Payment.Status.COMPLETED,
+        )
+        sale = Sale.objects.create(
+            sale_number="RESTAURANT-UNIT-1",
+            cashier=manager,
+            organization=organization,
+            branch=branch,
+            business_unit=restaurant,
+            total_amount="250.00",
+            tax_amount="0.00",
+            payment_method=Sale.PaymentMethod.CASH,
+        )
+        Payment.objects.create(
+            sale=sale, method=Payment.Method.CASH, amount=sale.total_amount,
+            status=Payment.Status.COMPLETED,
+        )
+
+        response = manager_client.get(
+            f"{ANALYTICS_URL}daily_sales_trend/?business_unit={restaurant.pk}"
+        )
 
         assert response.status_code == 200, response.data
         assert len(response.data) == 1
