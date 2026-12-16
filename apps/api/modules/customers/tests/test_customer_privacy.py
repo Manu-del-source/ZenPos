@@ -2,6 +2,7 @@
 
 import json
 import stat
+from decimal import Decimal
 from io import StringIO
 from uuid import uuid4
 
@@ -39,8 +40,8 @@ def make_sale(customer, cashier, organization=None):
         cashier=cashier,
         customer=customer,
         sale_number=str(uuid4()),
-        total_amount="100.00",
-        tax_amount="0.00",
+        total_amount=Decimal("100.00"),
+        tax_amount=Decimal("0.00"),
         payment_method=Sale.PaymentMethod.CASH,
     )
 
@@ -69,7 +70,7 @@ def test_export_is_private_and_isolated(customer, make_user, other_organization,
     data = json.loads(target.read_text())
     assert data["customer"]["name"] == customer.name
     assert data["customer"]["phone"] == customer.phone
-    assert [item["id"] for item in data["sales"]] == [sale.pk]
+    assert [item["id"] for item in data["sales"]] == [str(sale.pk)]
     assert "Foreign Person" not in target.read_text()
     assert rival.name not in output
     assert customer.phone not in output
@@ -112,7 +113,7 @@ def test_redaction_refuses_unresolved_payment_and_loyalty(customer, make_user):
     cashier = make_user("privacy-cashier")
     sale = make_sale(customer, cashier)
     payment = Payment.objects.create(
-        sale=sale, method=Payment.Method.MPESA, amount="100", status=Payment.Status.PENDING
+        sale=sale, method=Payment.Method.MPESA, amount=Decimal("100"), status=Payment.Status.PENDING
     )
     customer.soft_delete()
     with pytest.raises(CommandError, match="pending payments"):
