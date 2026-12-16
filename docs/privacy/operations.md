@@ -20,7 +20,41 @@ For an approved erasure case:
 4. Verify on synthetic staging data: scoped access and denial across tenants; idempotent retries; no clear phone/name in audit of the erasure itself; no accidental transaction deletion or loyalty imbalance; explicit legal holds; report only case reference/counts; fail safely on partial failure. Review old raw payment phone numbers and legacy stores separately.
 5. Integrate approved backup expiration and safe restore/reapply procedure; instruct processors to delete/restrict relevant copies; record completion, residual legal holds and contact the individual through the controller.
 
-This operation is not yet implemented. Do not run broad DB deletion scripts or alter live financial/audit history based on this runbook alone.
+A **limited** directory redaction and structured export command are available in the Django API source. This does not erase audit text, provider payloads, tax documents, receipt history, offline devices, legacy systems or backups. Those stores still require controller-approved review. Do not run broad DB deletion scripts or alter live financial/audit history based on this runbook alone.
+
+### Privileged command (Django API, staging first)
+
+The command is not an API endpoint and does not grant a user role. Use a restricted administrative shell, the correct client database, and the approved controller case procedure. Confirm that the organization UUID and customer integer ID refer to the verified subject; use a random case UUID, never a name, phone or ID document number as a CLI argument. `--authorized` is an operator attestation, not identity verification or authorization technology. Record who approved and ran the operation in the secure case record.
+
+Read-only plan (counts only):
+
+```bash
+cd apps/api
+python manage.py customer_privacy plan \
+  --organization "$ORG_UUID" --customer "$CUSTOMER_ID" \
+  --case-id "$CASE_UUID" --authorized
+```
+
+Reviewed structured access export (only the specified directory customer and linked, tenant-attributed structured retail records; raw audit and payment payloads, credentials, other payer information, staff identifiers and arbitrary free text are omitted):
+
+```bash
+python manage.py customer_privacy export \
+  --organization "$ORG_UUID" --customer "$CUSTOMER_ID" \
+  --case-id "$CASE_UUID" --authorized --output "$PRIVATE_ABSOLUTE_JSON_PATH"
+```
+
+The new file is created with owner-only permissions and never overwrites an existing file. The command records an export audit event without personal details. Review every exported field and omitted evidence before release to the requester, encrypt the transfer, keep it in an access-controlled location (not the repository or a shared folder), and securely dispose of the working copy when the case permits. If related data is missing tenant attribution, the command fails closed; review legacy records manually. For a redacted directory that is no longer reliably linked to a verified person, manual review is required.
+
+Directory-only de-identification: run only with written controller authorization, a second reviewer, no legal/evidence hold, resolved payments/returns/loyalty and an approved maintenance window (no concurrent sales, updates or offline sync for the target). The customer must already be archived. Migration adds a marker and database constraint; existing customers are not changed.
+
+```bash
+python manage.py customer_privacy redact-directory \
+  --organization "$ORG_UUID" --customer "$CUSTOMER_ID" \
+  --case-id "$CASE_UUID" --authorized --no-legal-hold \
+  --confirm-target "$ORG_UUID:$CUSTOMER_ID"
+```
+
+This clears the directory name/phone, prevents normal restore, and records a case-reference-only audit event in the same transaction. It preserves linked sales, returns, payments and loyalty records; it refuses active customers, inconsistent links, pending payments/returns or nonzero loyalty balances. It does not confirm full anonymization, does not clear prior audit rows or other copies, and must never be scheduled for bulk or automatic use. Document residual records and their legal basis; complete authorized manual review of other stores before reporting the case closed.
 
 ## Retention register (complete with client)
 

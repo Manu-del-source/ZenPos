@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
 
@@ -34,6 +35,7 @@ class Customer(models.Model):
     phone = models.CharField(max_length=15, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    privacy_redacted_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     objects = SoftDeleteManager()
     all_objects = AllObjectsManager()
@@ -47,6 +49,11 @@ class Customer(models.Model):
                 fields=["organization", "phone"],
                 condition=models.Q(deleted_at__isnull=True),
                 name="uniq_customer_org_phone",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(privacy_redacted_at__isnull=True)
+                | models.Q(deleted_at__isnull=False, name="Redacted customer", phone=""),
+                name="customer_privacy_redacted_archived",
             ),
         ]
 
@@ -74,5 +81,7 @@ class Customer(models.Model):
         self.save(update_fields=["deleted_at"])
 
     def restore(self):
+        if self.privacy_redacted_at is not None:
+            raise ValidationError("A privacy-redacted customer cannot be restored.")
         self.deleted_at = None
         self.save(update_fields=["deleted_at"])
