@@ -33,6 +33,7 @@ export const orderActions = (status, user) => {
 
 export const lineActions = (order, item, user) => {
   if (order.status === 'CANCELLED' || item.preparation_status === 'CANCELLED') return [];
+  if (order.billing?.split) return [];
   const actions = [];
   if (item.preparation_status === 'SENT' && hasPermission(user, 'restaurant.kitchen.ready')) {
     actions.push({ key: 'ready', label: 'Ready' });

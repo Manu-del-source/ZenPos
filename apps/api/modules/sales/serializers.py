@@ -18,6 +18,8 @@ from modules.payments.serializers import PaymentSerializer
 from modules.payments.services import complete_cash_payment
 
 from .models import (
+    RestaurantBill,
+    RestaurantBillItem,
     RestaurantMenuEntry,
     RestaurantOrder,
     RestaurantOrderAddition,
@@ -31,6 +33,11 @@ from .models import (
 )
 from .recipes import consume_recipe_ingredients, recipe_unit_cost
 from .restaurant import active_order_items, occupied_orders, restaurant_departments
+from .restaurant_bills import (
+    bill_settlement_status,
+    order_split_billing,
+    sale_settlement_status,
+)
 
 # Money is handled to the cent everywhere. ROUND_HALF_UP is what a cashier's
 # till and every Kenyan tax invoice expect; Python's default (banker's
@@ -814,29 +821,77 @@ class RestaurantCheckoutSaleSerializer(SaleSerializer):
     accounting. The order's quoted price and tax do not change at checkout.
     """
 
-    def _price_lines(self, items_data):
+    def _bill_lines(self):
+        """The order lines (or split-bill allocations) this sale is billing.
+
+        Each entry is (order line, billed quantity, priced line, recipe snapshot).
+        For a split bill the money columns come from the bill allocation, while
+        unit price and tax metadata come from the original order line snapshot.
+        """
+        if "bill" in self.context:
+            bill = self.context["bill"]
+            entries = []
+            for row in bill.lines.select_related("order_item__product").order_by(
+                "order_item_id"
+            ):
+                line = row.order_item
+                entries.append(
+                    (
+                        line,
+                        row.quantity,
+                        {
+                            "unit_price": line.unit_price,
+                            "subtotal": row.subtotal,
+                            "tax_amount": row.tax_amount,
+                            "tax_rate_name": line.tax_rate_name,
+                            "tax_rate_percent": line.tax_rate_percent,
+                        },
+                        line.recipe_snapshot,
+                    )
+                )
+            return entries
         order = self.context["restaurant_order"]
-        lines = list(active_order_items(order).select_related("product").order_by("id"))
+        return [
+            (line, line.quantity, line, line.recipe_snapshot)
+            for line in active_order_items(order).select_related("product").order_by("id")
+        ]
+
+    def _price_lines(self, items_data):
+        lines = self._bill_lines()
         if len(lines) != len(items_data):
             raise serializers.ValidationError("The order lines do not match the bill.")
         priced = []
-        for line, item in zip(lines, items_data, strict=True):
-            if line.product_id != item["product"].pk or line.quantity != item["quantity"]:
+        for (line, expected_quantity, money_line, recipe_snapshot), item in zip(
+            lines, items_data, strict=True
+        ):
+            if line.product_id != item["product"].pk or expected_quantity != item["quantity"]:
                 raise serializers.ValidationError("The order lines do not match the bill.")
+            if isinstance(money_line, dict):
+                unit_price = money_line["unit_price"]
+                subtotal = money_line["subtotal"]
+                tax_amount = money_line["tax_amount"]
+                tax_rate_name = money_line["tax_rate_name"]
+                tax_rate_percent = money_line["tax_rate_percent"]
+            else:
+                unit_price = money_line.unit_price
+                subtotal = money_line.subtotal
+                tax_amount = money_line.tax_amount
+                tax_rate_name = money_line.tax_rate_name
+                tax_rate_percent = money_line.tax_rate_percent
             priced.append(
                 {
-                    "unit_price": line.unit_price,
+                    "unit_price": unit_price,
                     "unit_cost": (
-                        recipe_unit_cost(line.recipe_snapshot)
-                        if line.recipe_snapshot
+                        recipe_unit_cost(recipe_snapshot)
+                        if recipe_snapshot
                         else _money(item["product"].cost_price)
                     ),
-                    "prepared_meal": bool(line.recipe_snapshot),
-                    "quantity": line.quantity,
-                    "subtotal": line.subtotal,
-                    "tax_amount": line.tax_amount,
-                    "tax_rate_name": line.tax_rate_name,
-                    "tax_rate_percent": line.tax_rate_percent,
+                    "prepared_meal": bool(recipe_snapshot),
+                    "quantity": expected_quantity,
+                    "subtotal": subtotal,
+                    "tax_amount": tax_amount,
+                    "tax_rate_name": tax_rate_name,
+                    "tax_rate_percent": tax_rate_percent,
                 }
             )
         return priced
@@ -844,7 +899,7 @@ class RestaurantCheckoutSaleSerializer(SaleSerializer):
 
 class RestaurantCheckoutSerializer(serializers.Serializer):
     payment_method = serializers.ChoiceField(
-        choices=(Sale.PaymentMethod.CASH, Sale.PaymentMethod.MPESA)
+        choices=(Sale.PaymentMethod.CASH, Sale.PaymentMethod.MPESA, Sale.PaymentMethod.SPLIT)
     )
     cash_received = serializers.DecimalField(
         max_digits=14, decimal_places=2, min_value=Decimal("0"), required=False
@@ -853,6 +908,8 @@ class RestaurantCheckoutSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         order = self.context["restaurant_order"]
+        bill = self.context.get("bill")
+        total = bill.amount if bill is not None else order.total_amount
         till = attrs["till"]
         if (
             till.organization_id != order.organization_id
@@ -861,15 +918,106 @@ class RestaurantCheckoutSerializer(serializers.Serializer):
         ):
             raise serializers.ValidationError({"till": "Choose an active till at this branch."})
         if attrs["payment_method"] == Sale.PaymentMethod.CASH:
-            if attrs.get("cash_received", Decimal("-1")) < order.total_amount:
+            if attrs.get("cash_received", Decimal("-1")) < total:
                 raise serializers.ValidationError(
                     {"cash_received": "Enter sufficient cash received."}
                 )
+        elif attrs["payment_method"] == Sale.PaymentMethod.SPLIT:
+            if "cash_received" in attrs:
+                raise serializers.ValidationError(
+                    {"cash_received": "Record split-leg cash on the payment ledger, not here."}
+                )
         elif "cash_received" in attrs:
             raise serializers.ValidationError({"cash_received": "Do not enter cash for M-Pesa."})
-        elif order.total_amount != order.total_amount.to_integral_value():
+        elif total != total.to_integral_value():
             raise serializers.ValidationError(
                 {"payment_method": "M-Pesa requires a whole-shilling total. Use cash."}
+            )
+        return attrs
+
+
+class RestaurantBillLineSerializer(serializers.ModelSerializer):
+    order_item = serializers.IntegerField(source="order_item_id", read_only=True)
+    product_name = serializers.CharField(source="order_item.product.name", read_only=True)
+
+    class Meta:
+        model = RestaurantBillItem
+        fields = (
+            "id",
+            "order_item",
+            "product_name",
+            "quantity",
+            "subtotal",
+            "tax_amount",
+            "amount",
+        )
+        read_only_fields = fields
+
+
+class RestaurantBillSerializer(serializers.ModelSerializer):
+    lines = RestaurantBillLineSerializer(many=True, read_only=True)
+    billing = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RestaurantBill
+        fields = (
+            "id",
+            "order",
+            "position",
+            "customer_name",
+            "subtotal",
+            "tax_amount",
+            "amount",
+            "lines",
+            "billing",
+            "created_by",
+            "created_at",
+        )
+        read_only_fields = fields
+
+    def get_billing(self, bill):
+        status, pending = bill_settlement_status(bill)
+        result = {"status": status}
+        if bill.sale_id is not None:
+            sale = bill.sale
+            result.update(sale_id=str(sale.pk), sale_number=sale.sale_number)
+            result["payment_method"] = sale.payment_method
+            result["pending_payment_id"] = str(pending.pk) if pending else None
+        return result
+
+
+class RestaurantBillLineInputSerializer(serializers.Serializer):
+    item = serializers.IntegerField(min_value=1)
+    quantity = serializers.IntegerField(min_value=1, max_value=2147483647)
+
+
+class RestaurantBillInputSerializer(serializers.Serializer):
+    customer_name = serializers.CharField(
+        max_length=80, allow_blank=True, required=False, default=""
+    )
+    lines = RestaurantBillLineInputSerializer(many=True, allow_empty=False)
+
+
+class RestaurantSplitBillSerializer(serializers.Serializer):
+    """Create the split bills for a served, unbilled order.
+
+    ``mode=ITEMS`` allocates explicit whole quantities to named bills;
+    ``mode=EVEN`` spreads every active line across ``count`` bills.
+    """
+
+    mode = serializers.ChoiceField(choices=("ITEMS", "EVEN"), default="ITEMS")
+    bills = RestaurantBillInputSerializer(many=True, required=False)
+    count = serializers.IntegerField(min_value=2, max_value=20, required=False)
+
+    def validate(self, attrs):
+        mode = attrs["mode"]
+        if mode == "ITEMS" and not attrs.get("bills"):
+            raise serializers.ValidationError(
+                {"bills": "Add at least one bill to split this order."}
+            )
+        if mode == "EVEN" and attrs.get("count") is None:
+            raise serializers.ValidationError(
+                {"count": "How many bills should the order be split into?"}
             )
         return attrs
 
@@ -934,27 +1082,23 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         )
 
     def get_billing(self, order):
+        split = order_split_billing(order)
+        if split is not None:
+            if not user_has_permission_at_branch(
+                self.request_user, "sales.view", order.branch_id
+            ):
+                return {"status": split["status"], "split": True}
+            return {
+                "status": split["status"],
+                "split": True,
+                "bills": RestaurantBillSerializer(
+                    split["bills"], many=True, context=self.context
+                ).data,
+            }
         if order.sale_id is None:
             return {"status": "UNBILLED"}
         sale = order.sale
-        payments = list(sale.payments.all())
-        paid = sum(
-            (p.amount for p in payments if p.status == Payment.Status.COMPLETED),
-            Decimal("0.00"),
-        )
-        pending = next((p for p in payments if p.status == Payment.Status.PENDING), None)
-        if sale.status == Sale.Status.VOIDED:
-            status = "VOIDED"
-        elif paid >= sale.total_amount:
-            status = "PAID"
-        elif pending:
-            status = "PENDING"
-        elif paid:
-            status = "PARTIAL"
-        elif any(p.status == Payment.Status.FAILED for p in payments):
-            status = "FAILED"
-        else:
-            status = "UNPAID"
+        status, pending = sale_settlement_status(sale)
         result = {"status": status}
         if user_has_permission_at_branch(self.request_user, "sales.view", order.branch_id):
             result.update(
@@ -1193,6 +1337,10 @@ class RestaurantOrderAdditionSerializer(serializers.Serializer):
 
         if order.sale_id is not None or order.status == RestaurantOrder.Status.CANCELLED:
             raise serializers.ValidationError({"detail": "This order is billed or cancelled."})
+        if order.bills.exists():
+            raise serializers.ValidationError(
+                {"detail": "Clear the split bills before adding items to this order."}
+            )
         if data["revision"] != order.revision or data["expected_status"] != order.status:
             raise serializers.ValidationError(
                 {"revision": "Order changed. Refresh and reopen the order before adding items."}

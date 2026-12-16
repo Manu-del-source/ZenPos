@@ -349,11 +349,11 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
           })}</ul>
           <div className="flex flex-wrap gap-2">
             {hasPermission(user, 'restaurant.orders.create') && order.billing?.status === 'UNBILLED' &&
-              ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
+              !order.billing?.split && ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
               <button type="button" className="btn-secondary" disabled={composerLocked || Boolean(busyId) || Boolean(feed.error) || feed.loading}
                 onClick={() => onAddItems(order)}><Plus size={16} /> Add items</button>}
             {hasPermission(user, 'restaurant.orders.create') && order.order_type === 'DINE_IN' &&
-              order.table && order.billing?.status === 'UNBILLED' && ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
+              order.table && order.billing?.status === 'UNBILLED' && !order.billing?.split && ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
               <button type="button" className="btn-secondary" disabled={composerLocked || Boolean(busyId) || Boolean(feed.error) || feed.loading}
                 onClick={() => setTransferring(transferring === order.id ? '' : order.id)}>Transfer table</button>}
             {orderActions(order.status, user).filter((action) => action.key !== 'cancel' ||

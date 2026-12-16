@@ -572,3 +572,76 @@ class RestaurantOrderItem(models.Model):
 
     def __str__(self):
         return f"{self.order.order_number}: {self.product_id} x {self.quantity}"
+
+
+class RestaurantBill(BaseModel):
+    """One guest's share of a restaurant order, split by items or amount.
+
+    A bill is a priced snapshot carved out of the order's lines. It can be
+    settled independently — creating its own sale, receipt and payment ledger
+    — while the order and its table remain open until every bill is paid.
+    """
+
+    order = models.ForeignKey(
+        RestaurantOrder, related_name="bills", on_delete=models.CASCADE
+    )
+    position = models.PositiveSmallIntegerField()
+    customer_name = models.CharField(max_length=80, blank=True, default="")
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2)
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    sale = models.OneToOneField(
+        Sale,
+        related_name="restaurant_bill",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        related_name="restaurant_bills_created",
+        on_delete=models.PROTECT,
+    )
+
+    class Meta:
+        ordering = ["position", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order", "position"], name="uniq_restaurant_bill_position"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0), name="chk_restaurant_bill_amount"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.order_id} bill {self.position}"
+
+
+class RestaurantBillItem(models.Model):
+    """Quantity and money allocated from one order line to one split bill."""
+
+    bill = models.ForeignKey(
+        RestaurantBill, related_name="lines", on_delete=models.CASCADE
+    )
+    order_item = models.ForeignKey(
+        RestaurantOrderItem, related_name="bill_allocations", on_delete=models.PROTECT
+    )
+    quantity = models.PositiveIntegerField()
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2)
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bill", "order_item"], name="uniq_restaurant_bill_line"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0), name="chk_restaurant_bill_line_qty"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.bill_id}: {self.order_item_id} x {self.quantity}"

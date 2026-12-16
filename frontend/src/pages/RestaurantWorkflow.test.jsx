@@ -313,3 +313,161 @@ it('waiter cancels one line with a mandatory reason and transfers a table', asyn
   await act(async () => { await transferForm.props.onSubmit({ preventDefault() {} }); });
   expect(api.post).toHaveBeenCalledWith('/restaurant-orders/order-1/transfer/', { table: 'table-2', revision: 4 });
 });
+
+it('cashier splits a served order into two item bills and settles each separately', async () => {
+  const cashier = { ...user, username: 'cashier', permissions: ['restaurant.orders.view', 'sales.create', 'sales.view'] };
+  let order = {
+    id: 'order-1', order_number: 'R-1', branch: branch.id, status: 'SERVED', revision: 5,
+    total_amount: '250.00',
+    items: [
+      { id: 1, product_name: 'Tea', quantity: 1, notes: '', preparation_status: 'SERVED' },
+      { id: 2, product_name: 'Cake', quantity: 1, notes: '', preparation_status: 'SERVED' },
+    ],
+    billing: { status: 'UNBILLED' },
+  };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/tills/') return paginated([{ id: 'till-1', branch: branch.id, name: 'Restaurant till', is_active: true, open_session: { opened_by: 'cashier' } }]);
+    if (path === '/restaurant-orders/') return paginated([order]);
+    throw new Error(`Unexpected endpoint: ${path}`);
+  });
+  api.post.mockImplementation(async (url, payload) => {
+    if (url === '/restaurant-orders/order-1/split-bills/') {
+      order = {
+        ...order, revision: 6,
+        billing: {
+          status: 'UNBILLED', split: true, bills: [
+            { id: 'bill-a', position: 1, customer_name: 'Alice', amount: '100.00', lines: [],
+              billing: { status: 'UNBILLED' } },
+            { id: 'bill-b', position: 2, customer_name: 'Bob', amount: '150.00', lines: [],
+              billing: { status: 'UNBILLED' } },
+          ],
+        },
+      };
+      return { data: order, status: 201 };
+    }
+    if (url === '/restaurant-orders/order-1/bills/bill-a/checkout/') {
+      order = {
+        ...order,
+        billing: {
+          ...order.billing, status: 'PARTIAL',
+          bills: order.billing.bills.map((bill) => (bill.id === 'bill-a'
+            ? { ...bill, billing: { status: 'PAID', sale_id: 'sale-a', sale_number: 'SALE-A', payment_method: 'CASH' } }
+            : bill)),
+        },
+      };
+      return { data: order, status: 201 };
+    }
+    return { data: order };
+  });
+  await act(async () => { view = create(<RestaurantOrders user={cashier} />); });
+  const splitButton = view.root.findAllByType('button').find((button) => button.children.includes('Split bill'));
+  await act(async () => { splitButton.props.onClick(); });
+  // Item split is initialized from the order lines: Tea to bill 1, Cake to bill 1.
+  await act(async () => {
+    view.root.findByProps({ 'aria-label': 'Guest name for bill 1' }).props.onChange({ target: { value: 'Alice' } });
+    view.root.findByProps({ 'aria-label': 'Guest name for bill 2' }).props.onChange({ target: { value: 'Bob' } });
+    view.root.findByProps({ 'aria-label': 'Bill 1 quantity for Tea' }).props.onChange({ target: { value: '1' } });
+    view.root.findByProps({ 'aria-label': 'Bill 1 quantity for Cake' }).props.onChange({ target: { value: '0' } });
+    view.root.findByProps({ 'aria-label': 'Bill 2 quantity for Tea' }).props.onChange({ target: { value: '0' } });
+    view.root.findByProps({ 'aria-label': 'Bill 2 quantity for Cake' }).props.onChange({ target: { value: '1' } });
+  });
+  const splitForm = view.root.findAllByType('form').find((form) => form.findAllByType('button')
+    .some((button) => button.children.includes('Split into bills')));
+  await act(async () => { await splitForm.props.onSubmit({ preventDefault() {} }); });
+  expect(api.post).toHaveBeenCalledWith('/restaurant-orders/order-1/split-bills/', {
+    revision: 5, mode: 'ITEMS',
+    bills: [
+      { customer_name: 'Alice', lines: [{ item: 1, quantity: 1 }] },
+      { customer_name: 'Bob', lines: [{ item: 2, quantity: 1 }] },
+    ],
+  });
+  expect(view.root.findAllByType('button').some((button) => button.children.includes('Clear split'))).toBe(true);
+  expect(view.root.findAllByProps({ 'aria-label': 'Checkout bill 2' })).toHaveLength(1);
+
+  const checkoutButtons = view.root.findAllByType('button').filter((button) => button.props['aria-label'] === 'Checkout bill 1');
+  expect(checkoutButtons).toHaveLength(1);
+  await act(async () => { checkoutButtons[0].props.onClick(); });
+  const cashField = view.root.findByProps({ 'aria-label': 'Bill 1 cash received' });
+  await act(async () => { cashField.props.onChange({ target: { value: '100.00' } }); });
+  const billForm = view.root.findAllByType('form').find((form) => form.findAllByType('button')
+    .some((button) => button.children.includes('Record payment')));
+  await act(async () => { await billForm.props.onSubmit({ preventDefault() {} }); });
+  expect(api.post).toHaveBeenCalledWith('/restaurant-orders/order-1/bills/bill-a/checkout/', {
+    revision: 6, payment_method: 'CASH', cash_received: '100.00', till: 'till-1',
+  });
+  expect(JSON.stringify(view.toJSON())).toContain('Paid');
+});
+
+it('records a split-tender cash leg and sends the M-Pesa prompt for a bill remainder', async () => {
+  const cashier = { ...user, username: 'cashier', permissions: ['restaurant.orders.view', 'sales.create', 'sales.view'] };
+  let bill = {
+    id: 'bill-a', position: 1, customer_name: 'Alice', amount: '150.00', lines: [],
+    billing: { status: 'UNPAID', sale_id: 'sale-a', sale_number: 'SALE-A', payment_method: 'SPLIT' },
+  };
+  let legs = [];
+  let order = {
+    id: 'order-1', order_number: 'R-1', branch: branch.id, status: 'SERVED', revision: 4,
+    total_amount: '150.00', items: [{ id: 1, product_name: 'Tea', quantity: 3, preparation_status: 'SERVED' }],
+    billing: { status: 'UNPAID', split: true, bills: [bill] },
+  };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/tills/') return paginated([{ id: 'till-1', branch: branch.id, name: 'Restaurant till', is_active: true, open_session: { opened_by: 'cashier' } }]);
+    if (path === '/restaurant-orders/') return paginated([order]);
+    if (path === '/payments/') return paginated(legs);
+    throw new Error(`Unexpected endpoint: ${path}`);
+  });
+  api.post.mockImplementation(async (url, payload) => {
+    if (url === '/payments/') {
+      if (payload.method === 'CASH') {
+        legs = [...legs, { id: 'leg-1', sale: 'sale-a', method: 'CASH', amount: payload.amount, status: 'COMPLETED' }];
+        bill = { ...bill, billing: { ...bill.billing, status: 'PARTIAL' } };
+      } else {
+        legs = [...legs, { id: 'leg-2', sale: 'sale-a', method: 'MPESA', amount: '100.00', status: 'PENDING' }];
+        bill = { ...bill, billing: { ...bill.billing, status: 'PENDING', pending_payment_id: 'leg-2' } };
+      }
+      order = { ...order, billing: { ...order.billing, status: bill.billing.status, bills: [bill] } };
+      return { data: legs[legs.length - 1], status: 201 };
+    }
+    throw new Error(`Unexpected post: ${url}`);
+  });
+  await act(async () => { view = create(<RestaurantOrders user={cashier} />); });
+  expect(view.root.findAllByProps({ 'aria-label': 'Checkout bill 1' })).toHaveLength(0);
+  // 150.00 bill: a 50.00 cash leg leaves a whole-shilling 100.00 for M-Pesa.
+  await act(async () => {
+    view.root.findByProps({ 'aria-label': 'Bill 1 cash leg amount' }).props.onChange({ target: { value: '50.00' } });
+  });
+  const cashForm = view.root.findAllByType('form').find((form) => form.findAllByType('button')
+    .some((button) => button.children.join('').includes('Record cash leg')));
+  await act(async () => { await cashForm.props.onSubmit({ preventDefault() {} }); });
+  expect(api.post).toHaveBeenCalledWith('/payments/', { sale: 'sale-a', method: 'CASH', amount: '50.00' });
+  expect(view.root.findAllByType('button').some((button) => button.children.join('').includes('Record cash leg (Ksh\u00a0100.00)'))).toBe(true);
+  await act(async () => {
+    view.root.findByProps({ 'aria-label': 'Bill 1 M-Pesa phone' }).props.onChange({ target: { value: '0722000000' } });
+  });
+  const mpesaForm = view.root.findAllByType('form').find((form) => form.findAllByType('button')
+    .some((button) => button.children.join('').includes('Send M-Pesa prompt')));
+  await act(async () => { await mpesaForm.props.onSubmit({ preventDefault() {} }); });
+  expect(api.post).toHaveBeenCalledWith('/payments/', { sale: 'sale-a', method: 'MPESA', phone: '0722000000' });
+});
+
+it('waiter sees a redacted split bill summary without per-bill amounts or controls', async () => {
+  const waiter = { ...user, username: 'waiter', permissions: ['restaurant.orders.view'] };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/restaurant-orders/') return paginated([{
+      id: 'order-1', order_number: 'R-1', branch: branch.id, status: 'SERVED', revision: 2,
+      total_amount: '250.00', items: [{ id: 1, product_name: 'Tea', quantity: 1, preparation_status: 'SERVED' }],
+      billing: { status: 'PARTIAL', split: true },
+    }]);
+    throw new Error(`Unexpected endpoint: ${path}`);
+  });
+  await act(async () => { view = create(<RestaurantOrders user={waiter} />); });
+  expect(view.root.findAllByProps({ 'aria-label': 'Checkout bill 1' })).toHaveLength(0);
+  expect(view.root.findAllByType('button').some((button) => button.children.includes('Split bill'))).toBe(false);
+  expect(JSON.stringify(view.toJSON())).toContain('Split into separate bills');
+});
