@@ -269,7 +269,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
             <Route path="/loyalty" element={<ProtectedRoute><PermissionRoute user={user} permission="customers.manage"><Loyalty /></PermissionRoute></ProtectedRoute>} />
             <Route path="/staff" element={<ProtectedRoute><PermissionRoute user={user} permission="users.manage"><Staff user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/access" element={<ProtectedRoute><PermissionRoute user={user} permission="users.manage"><AccessManagement /></PermissionRoute></ProtectedRoute>} />
-            <Route path="/reports" element={<ProtectedRoute><PermissionRoute user={user} permission="reports.view"><Reports /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/reports" element={<ProtectedRoute><PermissionRoute user={user} permission="reports.view"><Reports user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/etims" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.view" excludeRoles={["CASHIER"]}><Etims /></PermissionRoute></ProtectedRoute>} />
             <Route path="/orders" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.view"><Orders /></PermissionRoute></ProtectedRoute>} />
             <Route path="/restaurant-orders" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.orders.view" restaurantOnly><RestaurantOrders user={user} /></PermissionRoute></ProtectedRoute>} />
@@ -319,5 +319,6 @@ function App() {
 }
 
 export default App;
+
 
 

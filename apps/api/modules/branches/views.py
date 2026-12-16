@@ -1,12 +1,23 @@
 from django.db import transaction
-from rest_framework import viewsets
+from django.db.models import Q
+from django.http import StreamingHttpResponse
+from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed, PermissionDenied
+from rest_framework.exceptions import MethodNotAllowed, PermissionDenied, ValidationError
+from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
 from modules.core.audit import record_audit, snapshot
 from modules.core.mixins import BranchScopedMixin
 
+from .closeout import (
+    annotate_movements,
+    csv_rows,
+    day_bounds,
+    organization_zone,
+    report_summary,
+    session_row,
+)
 from .models import Branch, CashSession, Till
 from .serializers import (
     BranchSerializer,
@@ -215,6 +226,8 @@ class CashSessionViewSet(
         "movements": ("cash.adjust",),
         "reconciliation": ("cash.review",),
         "review": ("cash.review",),
+        "daily_closeout": ("cash.review",),
+        "own_closeout": ("cash.close",),
     }
 
     @action(detail=False, methods=["post"], url_path="open")
@@ -302,6 +315,61 @@ class CashSessionViewSet(
         """The full drawer story: float, movements by kind, expected, count, variance."""
         return Response(reconciliation_for(self._session(pk)))
 
+    @staticmethod
+    def _closeout_csv(sessions, filename):
+        response = StreamingHttpResponse(csv_rows(sessions), content_type="text/csv")
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    @action(detail=False, methods=["get"], url_path="daily-closeout")
+    def daily_closeout(self, request):
+        """A branch's closed shifts on its organization's local business day."""
+        organization = self.get_organization()
+        if organization is None:
+            raise PermissionDenied("An organization is required.")
+        branch_id = serializers.UUIDField().run_validation(request.query_params.get("branch"))
+        day = serializers.DateField().run_validation(request.query_params.get("date"))
+        branch = get_object_or_404(Branch, pk=branch_id, organization=organization)
+        self.assert_branch_access(branch.pk)
+        self.assert_branch_permissions(branch.pk)
+        zone = organization_zone(organization)
+        start, end = day_bounds(day, zone)
+        sessions = annotate_movements(
+            self.get_queryset().filter(
+                branch=branch, status=CashSession.Status.CLOSED,
+                closed_at__gte=start, closed_at__lt=end,
+            )
+        ).order_by("closed_at", "pk")
+        if request.query_params.get("download") == "csv":
+            return self._closeout_csv(sessions, f"zenpos-closeout-{day.isoformat()}.csv")
+        summary = report_summary(sessions)
+        page = self.paginate_queryset(sessions)
+        response = self.get_paginated_response([session_row(session) for session in page])
+        response.data.update(
+            date=day.isoformat(), timezone=organization.timezone, branch=branch.name,
+            currency=organization.currency, totals=summary,
+            incomplete_sessions=sessions.filter(
+                Q(expected_cash__isnull=True) | Q(counted_cash__isnull=True)
+                | Q(cash_variance__isnull=True)
+            ).count(),
+        )
+        return response
+
+    @action(detail=True, methods=["get"], url_path="own-closeout")
+    def own_closeout(self, request, pk=None):
+        """Cashiers can export their own closed shifts, not coworkers' shifts."""
+        sessions = self.get_queryset().filter(
+            opened_by=request.user, status=CashSession.Status.CLOSED
+        )
+        session = get_object_or_404(sessions, pk=pk)
+        if session.closed_at is None:
+            raise ValidationError({"detail": "This shift has no closing timestamp."})
+        organization_zone(session.organization)
+        return self._closeout_csv(
+            annotate_movements(sessions.filter(pk=session.pk)), f"zenpos-shift-{session.pk}.csv"
+        )
+
     @action(detail=True, methods=["post"])
     def review(self, request, pk=None):
         """A supervisor's annotation on a closed session's discrepancy."""
@@ -316,3 +384,4 @@ class CashSessionViewSet(
             request=request,
         )
         return Response(CashSessionSerializer(session).data)
+
