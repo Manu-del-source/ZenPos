@@ -99,8 +99,10 @@ enforced on every new endpoint.
       POS cart, stock movements and receipts.
 - [ ] Pricing controls: price history already recorded; add bulk price updates
       and discount rules with approvals.
-- [ ] Stock management review: adjustments, transfers, counts exist; add
-      low-stock alert surfacing/notifications and reorder thresholds in UI.
+- [x] In-app branch-specific low-stock alerts and reorder thresholds; missing
+      branch balances distinctly flagged; catalogue and alerts paginated.
+- [ ] Proactive low-stock notifications (email/SMS) and branch-specific
+      reorder thresholds, if required by client.
 - [x] Purchase orders, suppliers, goods receiving (purchasing module).
 - [x] Returns/refunds/exchanges workflow (request → authorise → complete,
       restock flag, shift cash movement).
@@ -110,7 +112,9 @@ enforced on every new endpoint.
 - [ ] End-of-day (Z) report and shift closeout report export.
 - [ ] Receipt and barcode label printing (thermal receipts exist; label
       layouts/printing pending; USB direct printing tracked separately).
-- [ ] Bulk product import/export (CSV) with validation report and dry-run.
+- [x] Create-only bulk product CSV import/export with dry-run, per-row
+      validation, atomic commit and duplicate barcode protection.
+      Existing products are never overwritten. Stock is initialized separately.
 
 ---
 
@@ -212,3 +216,4 @@ enforced on every new endpoint.
 | Barcode scanner verification | Physical scanner hardware |
 | Kitchen display verification | Physical display/tablet |
 | Final acceptance | Client data, UAT sessions, sign-off |
+

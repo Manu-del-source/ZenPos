@@ -1,5 +1,9 @@
+from decimal import Decimal
+
 from django.db import models
-from rest_framework import status, viewsets
+from django.db.models.functions import Coalesce
+from django.http import StreamingHttpResponse
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.generics import get_object_or_404
@@ -8,8 +12,10 @@ from rest_framework.response import Response
 from modules.accounts.permissions import user_has_permission_at_branch
 from modules.branches.models import Branch
 from modules.core.mixins import OrganizationScopedMixin
+from modules.inventory.models import BranchStock
 from modules.inventory.services import available_for_sale
 
+from .bulk import ImportRequestSerializer, export_rows, import_catalogue
 from .models import Brand, Category, PriceHistory, Product, ProductBarcode, TaxRate, Unit
 from .serializers import (
     BrandSerializer,
@@ -40,7 +46,108 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     serializer_class = ProductSerializer
 
     required_permissions = CATALOGUE_VIEW
-    required_permissions_by_action = CATALOGUE_WRITE_PERMISSIONS
+    required_permissions_by_action = {
+        **CATALOGUE_WRITE_PERMISSIONS,
+        "import_csv": ("products.view", "products.create"),
+        "export_csv": ("products.view", "products.update"),
+        "low_stock": ("products.view", "inventory.view"),
+    }
+
+    def _catalogue_batch_organization(self, request, permissions):
+        organization = self.get_organization()
+        if organization is None or not all(
+            user_has_permission_at_branch(request.user, code, None) for code in permissions
+        ):
+            raise PermissionDenied("Organization-wide catalogue permissions are required.")
+        return organization
+
+    @action(detail=False, methods=["post"], url_path="import-csv")
+    def import_csv(self, request):
+        organization = self._catalogue_batch_organization(
+            request, ("products.view", "products.create")
+        )
+        serializer = ImportRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        result = import_catalogue(
+            serializer.validated_data["csv"],
+            organization=organization,
+            request=request,
+            dry_run=serializer.validated_data["dry_run"],
+        )
+        return Response(
+            result,
+            status=status.HTTP_400_BAD_REQUEST if result["errors"] else status.HTTP_200_OK,
+        )
+
+    @action(detail=False, methods=["get"], url_path="export-csv")
+    def export_csv(self, request):
+        organization = self._catalogue_batch_organization(
+            request, ("products.view", "products.update")
+        )
+        response = StreamingHttpResponse(export_rows(organization), content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="zenpos-catalogue.csv"'
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    @action(detail=False, methods=["get"], url_path="low-stock")
+    def low_stock(self, request):
+        organization = self.get_organization()
+        if organization is None:
+            raise PermissionDenied("An organization is required.")
+        branch_id = serializers.UUIDField().run_validation(
+            request.query_params.get("branch")
+        )
+        branch = get_object_or_404(
+            Branch, pk=branch_id, organization=organization, is_active=True
+        )
+        allowed = set(request.user.branch_access.values_list("branch_id", flat=True))
+        if not request.user.is_superuser and allowed and branch.pk not in allowed:
+            raise PermissionDenied("You are not posted to this branch.")
+        for code in ("products.view", "inventory.view"):
+            if not user_has_permission_at_branch(request.user, code, branch.pk):
+                raise PermissionDenied(f"Permission {code} is required at this branch.")
+
+        balance = BranchStock.objects.filter(
+            branch=branch, organization=organization, product_id=models.OuterRef("pk")
+        )
+        quantity_field = models.DecimalField(max_digits=12, decimal_places=3)
+        products = (
+            Product.objects.filter(
+                organization=organization, is_active=True, track_inventory=True
+            )
+            .select_related("unit")
+            .annotate(
+                branch_quantity=Coalesce(
+                    models.Subquery(balance.values("quantity")[:1]),
+                    models.Value(Decimal("0")),
+                    output_field=quantity_field,
+                ),
+                has_branch_balance=models.Exists(balance),
+            )
+            .filter(branch_quantity__lte=models.F("low_stock_threshold"))
+            .order_by("branch_quantity", "name", "pk")
+        )
+        search = request.query_params.get("search", "").strip()
+        if search:
+            products = products.filter(
+                models.Q(name__icontains=search) | models.Q(sku__icontains=search)
+                | models.Q(barcodes__barcode=search)
+            ).distinct()
+        page = self.paginate_queryset(products)
+        rows = [
+            {
+                "id": str(product.pk),
+                "name": product.name,
+                "sku": product.sku,
+                "price": str(product.price),
+                "branch_quantity": str(product.branch_quantity),
+                "has_branch_balance": product.has_branch_balance,
+                "low_stock_threshold": product.low_stock_threshold,
+                "unit_abbreviation": product.unit.abbreviation if product.unit_id else "",
+            }
+            for product in page
+        ]
+        return self.get_paginated_response(rows)
 
     def get_queryset(self):
         queryset = (
@@ -165,3 +272,4 @@ class PriceHistoryViewSet(OrganizationScopedMixin, viewsets.ReadOnlyModelViewSet
     organization_field = "product__organization"
 
     required_permissions = CATALOGUE_VIEW
+
