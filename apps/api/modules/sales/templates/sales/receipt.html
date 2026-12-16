@@ -8,7 +8,7 @@
     <title>Receipt {{ context.sale_number }}</title>
     <style>
         * { box-sizing: border-box; }
-        {% if paper == "80mm" %}@page { size: 80mm auto; margin: 0; }{% endif %}
+        {% if paper == "58mm" or paper == "80mm" %}@page { size: {{ paper }} auto; margin: 0; }{% endif %}
         body {
             font-family: "Courier New", monospace;
             color: #111;
@@ -21,7 +21,12 @@
             margin: 0 auto;
             padding: 4mm;
             border: 1px solid #ccc;
-            {% if paper == "80mm" %}
+            {% if paper == "58mm" %}
+            width: 58mm;
+            max-width: 100%;
+            padding: 2mm;
+            font-size: 10px;
+            {% elif paper == "80mm" %}
             width: 80mm;
             max-width: 100%;
             {% else %}
