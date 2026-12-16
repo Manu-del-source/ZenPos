@@ -70,7 +70,7 @@ def test_export_is_private_and_isolated(customer, make_user, other_organization,
     data = json.loads(target.read_text())
     assert data["customer"]["name"] == customer.name
     assert data["customer"]["phone"] == customer.phone
-    assert [item["id"] for item in data["sales"]] == [str(sale.pk)]
+    assert [item["id"] for item in data["sales"]] == [sale.pk]
     assert "Foreign Person" not in target.read_text()
     assert rival.name not in output
     assert customer.phone not in output
