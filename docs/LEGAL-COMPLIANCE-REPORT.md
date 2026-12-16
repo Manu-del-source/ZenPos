@@ -9,8 +9,8 @@ Updated 16 December 2026. This report replaces the earlier checklist asserting t
 | Public privacy notice | Implemented at `/privacy`; linked from public footer, login and workspace. Operator name/contact and deployment details require confirmation before production use. |
 | Tenant-scoped access and role controls | Implemented in the Django API; continue cross-tenant authorization regression tests and verify deployment. |
 | M-Pesa minimization | Current Django payment persistence path minimizes new diagnostic and callback data; inspect legacy backend, proxies, backups, historic rows and actual provider configuration before go-live. |
-| Account/customer erasure | NOT complete. Customer DELETE archives the row, retaining name/phone and linked history. Do not label this as permanent deletion; see privacy operations runbook. |
-| Rights requests | Manual procedure proposed; no automated export/erasure endpoint claimed. |
+| Account/customer erasure | Limited privileged directory redaction implemented; regular DELETE only archives. Historical data and all other copies require separately authorized review; no whole-system erasure claim. |
+| Rights requests | Privileged tenant-scoped structured export and count-only plan implemented. Identity verification, omitted-store review, secure delivery and other rights remain manual; no public endpoint. |
 | Vendor contracts, data location and transfers | Pending per-installation review, including all cloud providers, authentication, communications, payment, tax and support services. |
 | Client processing agreement | Draft template in `docs/privacy/data-processing-agreement.md`. Complete and obtain appropriate legal review and signatures before accessing client production personal data. |
 | ODPC registration | Determine for each legal entity and role and actual sector; do not claim exemption or registration until verified. |
