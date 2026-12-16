@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Clock3, Wallet, RefreshCw, CheckCircle2, AlertTriangle, Store } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
+import { saveCsv } from '../lib/csvDownload';
 
 const money = (value) => Number(value || 0).toLocaleString('en-KE', {
   minimumFractionDigits: 2,
@@ -17,6 +18,7 @@ export default function Shift({ user = {} }) {
   const [lastClosed, setLastClosed] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   const selectedTill = useMemo(
     () => tills.find((till) => String(till.id) === String(selectedTillId)) || null,
@@ -114,6 +116,17 @@ export default function Shift({ user = {} }) {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const exportShift = async () => {
+    if (!lastClosed || downloading) return;
+    setDownloading(true);
+    try {
+      const { data } = await api.get(`/cash-sessions/${lastClosed.id}/own-closeout/`, { responseType: 'blob' });
+      saveCsv(data, `zenpos-shift-${lastClosed.id}.csv`);
+    } catch (error) {
+      toast.error(apiError(error, 'Could not download the closed shift.'));
+    } finally { setDownloading(false); }
   };
 
   return (
@@ -227,9 +240,11 @@ export default function Shift({ user = {} }) {
             <div className="rounded-xl bg-slate-950 p-4"><p className="text-xs text-slate-500">Counted cash</p><p className="mt-1 text-lg font-bold text-white">KES {money(lastClosed.counted_cash)}</p></div>
             <div className="rounded-xl bg-slate-950 p-4"><p className="text-xs text-slate-500">Variance</p><p className={`mt-1 text-lg font-black ${Number(lastClosed.cash_variance) < 0 ? 'text-red-400' : Number(lastClosed.cash_variance) > 0 ? 'text-amber-300' : 'text-emerald-400'}`}>KES {money(lastClosed.cash_variance)}</p></div>
           </div>
+          <button type="button" className="btn-secondary" disabled={downloading} onClick={exportShift}>Download shift CSV</button>
           <p className="text-sm text-slate-400">{Number(lastClosed.cash_variance) < 0 ? 'The drawer is short. Notify your supervisor and explain the difference.' : Number(lastClosed.cash_variance) > 0 ? 'The drawer is over. Notify your supervisor and explain the difference.' : 'The physical count matches the expected drawer balance.'}</p>
         </section>
       )}
     </div>
   );
 }
+

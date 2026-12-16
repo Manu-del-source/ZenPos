@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BarChart3, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
+import DailyCloseout from './DailyCloseout';
 
 const money = (v) => `KES ${Number(v || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -14,7 +15,7 @@ const Card = ({ title, children }) => (
   </section>
 );
 
-export default function Reports() {
+export default function Reports({ user = {} }) {
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState(null);
   const [movements, setMovements] = useState([]);
@@ -65,6 +66,7 @@ export default function Reports() {
         </div>
       </div>
 
+      {(user.is_superuser || user.permissions?.includes("cash.review")) && <DailyCloseout />}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Purchasing">
           {!purchasing ? <p className="text-slate-500 text-sm">No data</p> : (
@@ -155,3 +157,4 @@ export default function Reports() {
     </div>
   );
 }
+
