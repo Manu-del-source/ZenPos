@@ -17,3 +17,11 @@ __pycache__/
 .cache/
 .pytest_cache/
 .ruff_cache/
+
+
+# Client deployments and sensitive backup/certificate files
+!.env.production.example
+/backups/
+/deploy/tls/
+*.dump
+*.pem

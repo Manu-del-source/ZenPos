@@ -1,0 +1,53 @@
+# Only the configured public hostname is served or redirected.
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+}
+server {
+    listen 80;
+    server_name ${ZENPOS_HOST};
+    return 308 https://${ZENPOS_HOST}$request_uri;
+}
+server {
+    listen 443 ssl default_server;
+    server_name _;
+    ssl_certificate /etc/zenpos/tls/fullchain.pem;
+    ssl_certificate_key /etc/zenpos/tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    return 444;
+}
+server {
+    listen 443 ssl;
+    server_name ${ZENPOS_HOST};
+    ssl_certificate /etc/zenpos/tls/fullchain.pem;
+    ssl_certificate_key /etc/zenpos/tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    client_max_body_size 10m;
+    root /usr/share/nginx/html;
+    index index.html;
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    # Docker DNS lookup on each cache expiry survives API container replacement.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $api_upstream http://api:8000;
+    location ~ ^/(api|admin|static|healthz)(/|$) {
+        include /etc/nginx/proxy.inc;
+    }
+    location ^~ /callbacks/ {
+        # Callback path includes a credential: never write it to access logs.
+        access_log off;
+        error_log /dev/null;
+        include /etc/nginx/proxy.inc;
+    }
+    location / {
+        # Avoid stale cached frontend entry points after an upgrade.
+        expires -1;
+        try_files $uri $uri/ /index.html;
+    }
+}
