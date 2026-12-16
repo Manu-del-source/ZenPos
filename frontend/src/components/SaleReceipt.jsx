@@ -8,13 +8,14 @@ export default function SaleReceipt({ saleId, onClose }) {
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [paper, setPaper] = useState('80mm');
 
   useEffect(() => {
     let active = true;
     setHtml('');
     setError('');
     setLoaded(false);
-    api.get(`/sales/${saleId}/receipt/?paper=80mm`, { responseType: 'text' })
+    api.get(`/sales/${saleId}/receipt/?paper=${paper}`, { responseType: 'text' })
       .then(({ data }) => {
         if (typeof data !== 'string' || !data.trim()) throw new Error('Empty receipt response.');
         if (active) setHtml(data);
@@ -23,21 +24,21 @@ export default function SaleReceipt({ saleId, onClose }) {
         if (active) setError(apiError(err, 'Could not retrieve the saved receipt.'));
       });
     return () => { active = false; };
-  }, [saleId, retry]);
+  }, [saleId, paper, retry]);
 
   const print = () => {
     try {
       frame.current.contentWindow.focus();
       frame.current.contentWindow.print();
     } catch {
-      setError('Browser printing is unavailable. Check your browser print permissions or use the direct printer.');
+      setError('Browser printing is unavailable. Check your browser print permissions and printer setup.');
     }
   };
 
   return (
     <section className="panel my-4 p-4" aria-label="Saved sales receipt">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-bold text-white">Saved receipt · 80 mm</h2>
+        <div className="flex items-center gap-3"><h2 className="font-bold text-white">Saved receipt</h2><label className="flex items-center gap-2 text-sm text-slate-300">Paper<select className="input" value={paper} onChange={(event) => setPaper(event.target.value)}><option value="58mm">58 mm</option><option value="80mm">80 mm</option></select></label></div>
         <div className="flex gap-2">
           <button className="btn-primary" disabled={!loaded} onClick={print}>Print receipt</button>
           {onClose && <button className="btn-secondary" onClick={onClose}>Close receipt</button>}
@@ -47,13 +48,13 @@ export default function SaleReceipt({ saleId, onClose }) {
       {!html && !error && <p role="status">Loading saved receipt…</p>}
       {html && <iframe
         ref={frame}
-        title="80 mm sales receipt"
+        title={`${paper} sales receipt`}
         srcDoc={html}
         sandbox="allow-same-origin allow-modals"
         onLoad={() => setLoaded(true)}
-        className="mx-auto h-[560px] w-full max-w-[340px] border-0 bg-white"
+        className={`mx-auto h-[560px] w-full ${paper === "58mm" ? "max-w-[250px]" : "max-w-[340px]"} border-0 bg-white`}
       />}
-      <p className="mt-3 text-xs text-slate-400">Choose 80 mm paper and no margins in the print dialog. This sales receipt does not by itself establish fiscal compliance.</p>
+      <p className="mt-3 text-xs text-slate-400">Choose the matching paper width and no margins in the print dialog. This sales receipt does not by itself establish fiscal compliance.</p>
     </section>
   );
 }

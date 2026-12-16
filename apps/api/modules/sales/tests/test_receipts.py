@@ -44,6 +44,21 @@ class TestReceiptHtml:
         assert "200.00" in body  # 2 x 100.00, no tax band
         assert "TOTAL" in body
 
+    def test_receipt_supports_58mm_thermal_paper(self, authenticated_client, product):
+        created = create_sale_via_api(authenticated_client, product)
+        assert created.status_code == 201, created.data
+        sale = Sale.objects.get()
+
+        response = authenticated_client.get(
+            RECEIPT_URL.format(id=sale.id) + "?paper=58mm"
+        )
+
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert "@page { size: 58mm auto; margin: 0; }" in body
+        assert "width: 58mm;" in body
+        assert sale.sale_number in body
+
     def test_receipt_groups_tax_per_rate(
         self, authenticated_client, organization, make_product
     ):
