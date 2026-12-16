@@ -1,13 +1,16 @@
 from decimal import Decimal
+from functools import cached_property
 
 from django.db import models
-from django.db.models import Count, F, Sum
-from django.db.models.functions import TruncDate
+from django.db.models import Count, F, Q, Sum
+from django.db.models.functions import Coalesce, TruncDate
 from django.utils.dateparse import parse_date
 from rest_framework import viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from modules.accounts.models import UserRole
 from modules.branches.models import CashMovement, CashSession
 from modules.catalog.models import Product
 from modules.core.pagination import StandardPagination
@@ -24,7 +27,42 @@ TWO_PLACES = Decimal("0.01")
 HUNDRED = Decimal("100")
 
 
-class AnalyticsViewSet(viewsets.ViewSet):
+class ReportScopeMixin:
+    """Both operational and finance reports use the same branch grant boundary."""
+
+    def _tenant_id(self):
+        user = self.request.user
+        if user.is_superuser:
+            return None
+        if user.organization_id is None:
+            raise PermissionDenied("An organization is required for reports.")
+        return user.organization_id
+
+    @cached_property
+    def report_branch_ids(self):
+        user = self.request.user
+        if user.is_superuser:
+            return None
+        self._tenant_id()
+        postings = set(user.branch_access.values_list("branch_id", flat=True))
+        grants = UserRole.objects.filter(user=user, role__permissions__code="reports.view")
+        if grants.filter(branch__isnull=True).exists():
+            return postings or None
+        branch_ids = set(grants.exclude(branch__isnull=True).values_list("branch_id", flat=True))
+        return branch_ids & postings if postings else branch_ids
+
+    def _branch_ids(self):
+        return self.report_branch_ids
+
+    def _scope_branches(self, queryset, *branch_paths):
+        ids = self._branch_ids()
+        if ids is not None:
+            for path in branch_paths:
+                queryset = queryset.filter(**{f"{path}__in": ids})
+        return queryset
+
+
+class AnalyticsViewSet(ReportScopeMixin, viewsets.ViewSet):
     """Read-only aggregates. Reporting owns no models.
 
     Every query is organization-scoped. Before phase 4 these aggregates were
@@ -40,18 +78,12 @@ class AnalyticsViewSet(viewsets.ViewSet):
 
     required_permissions = ("reports.view",)
 
-    def _scoped(self, queryset, organization_path):
-        """Narrow to the caller's organization, the same way viewsets do."""
-        user = self.request.user
-
-        if getattr(user, "is_superuser", False):
-            return queryset
-
-        organization_id = getattr(user, "organization_id", None)
-        if organization_id is None:
-            return queryset.none()
-
-        return queryset.filter(**{organization_path: organization_id})
+    def _scoped(self, queryset, organization_path, *branch_paths):
+        """Narrow to the tenant and all required branch paths."""
+        tenant_id = self._tenant_id()
+        if tenant_id is not None:
+            queryset = queryset.filter(**{organization_path: tenant_id})
+        return self._scope_branches(queryset, *branch_paths)
 
     @property
     def _sales(self):
@@ -63,16 +95,8 @@ class AnalyticsViewSet(viewsets.ViewSet):
         # Scoped through the cashier rather than the denormalised column so
         # rows written before sales carried a tenant are still counted.
         queryset = fully_paid_sales(
-            self._scoped(Sale.objects.all(), "cashier__organization_id")
+            self._scoped(Sale.objects.all(), "cashier__organization_id", "branch_id")
         )
-
-        user = self.request.user
-        if getattr(user, "is_superuser", False):
-            return queryset
-
-        branch_ids = list(user.branch_access.values_list("branch_id", flat=True))
-        if branch_ids:
-            queryset = queryset.filter(branch_id__in=branch_ids)
 
         business_unit = self.request.query_params.get("business_unit")
         if business_unit:
@@ -81,7 +105,23 @@ class AnalyticsViewSet(viewsets.ViewSet):
 
     @property
     def _products(self):
-        return self._scoped(Product.objects.all(), "organization_id")
+        products = self._scoped(Product.objects.all(), "organization_id")
+        branch_ids = self._branch_ids()
+        if branch_ids is None:
+            return products.annotate(report_stock=F("stock_level"))
+        # The organization-wide legacy balance must not disclose stock held
+        # outside the caller's permitted branches. Missing branch balances are
+        # zero in this aggregate, not a confirmed physical count.
+        return products.annotate(
+            report_stock=Coalesce(
+                Sum(
+                    "branch_stocks__quantity",
+                    filter=Q(branch_stocks__branch_id__in=branch_ids),
+                ),
+                models.Value(Decimal("0")),
+                output_field=models.DecimalField(max_digits=18, decimal_places=3),
+            )
+        )
 
     @action(detail=False, methods=["get"])
     def daily_sales_trend(self, request):
@@ -99,7 +139,7 @@ class AnalyticsViewSet(viewsets.ViewSet):
     @action(detail=False, methods=["get"])
     def stock_value(self, request):
         return Response(
-            self._products.aggregate(total=Sum(F("stock_level") * F("cost_price")))
+            self._products.aggregate(total=Sum(F("report_stock") * F("cost_price")))
         )
 
     @action(detail=False, methods=["get"])
@@ -108,12 +148,14 @@ class AnalyticsViewSet(viewsets.ViewSet):
         rows = list(
             self._products.filter(
                 track_inventory=True,
-                stock_level__lte=F("low_stock_threshold"),
+                report_stock__lte=F("low_stock_threshold"),
                 is_active=True,
             )
-            .values("id", "name", "sku", "stock_level", "low_stock_threshold")
-            .order_by("stock_level", "name")[:50]
+            .values("id", "name", "sku", "report_stock", "low_stock_threshold")
+            .order_by("report_stock", "name")[:50]
         )
+        for row in rows:
+            row["stock_level"] = row.pop("report_stock")
         return Response(rows)
 
     @action(detail=False, methods=["get"])
@@ -123,7 +165,7 @@ class AnalyticsViewSet(viewsets.ViewSet):
             {
                 "low_stock_count": products.filter(
                     track_inventory=True,
-                    stock_level__lte=F("low_stock_threshold"),
+                    report_stock__lte=F("low_stock_threshold"),
                     is_active=True,
                 ).count(),
                 "total_products": products.count(),
@@ -149,7 +191,9 @@ class AnalyticsViewSet(viewsets.ViewSet):
 
     @action(detail=False, methods=["get"])
     def purchasing(self, request):
-        orders = self._date_filtered(self._scoped(PurchaseOrder.objects.all(), "organization_id"))
+        orders = self._date_filtered(
+            self._scoped(PurchaseOrder.objects.all(), "organization_id", "branch_id")
+        )
         status_param = request.query_params.get("status")
         if status_param:
             orders = orders.filter(status=status_param.upper())
@@ -161,7 +205,9 @@ class AnalyticsViewSet(viewsets.ViewSet):
             "received": orders.filter(status="RECEIVED").count(),
         }
         receipts = self._date_filtered(
-            self._scoped(GoodsReceivedNote.objects.filter(status="POSTED"), "organization_id"),
+            self._scoped(
+                GoodsReceivedNote.objects.filter(status="POSTED"), "organization_id", "branch_id"
+            ),
             "posted_at",
         )
         summary["posted_grns"] = receipts.count()
@@ -172,7 +218,7 @@ class AnalyticsViewSet(viewsets.ViewSet):
         rows = self._date_filtered(
             self._scoped(
                 InventoryMovement.objects.select_related("product", "branch"),
-                "organization_id",
+                "organization_id", "branch_id",
             )
         )
         business_unit = request.query_params.get("business_unit")
@@ -191,7 +237,10 @@ class AnalyticsViewSet(viewsets.ViewSet):
     @action(detail=False, methods=["get"])
     def transfers(self, request):
         rows = self._date_filtered(
-            self._scoped(StockTransfer.objects.all(), "organization_id")
+            self._scoped(
+                StockTransfer.objects.all(), "organization_id",
+                "source_branch_id", "destination_branch_id",
+            )
         )
         data = list(
             rows.values("status").annotate(count=Count("id")).order_by("status")
@@ -201,7 +250,9 @@ class AnalyticsViewSet(viewsets.ViewSet):
     @action(detail=False, methods=["get"])
     def returns(self, request):
         rows = self._date_filtered(
-            self._scoped(SaleReturn.objects.filter(status="COMPLETED"), "organization_id")
+            self._scoped(
+                SaleReturn.objects.filter(status="COMPLETED"), "organization_id", "branch_id"
+            )
         )
         business_unit = request.query_params.get("business_unit")
         if business_unit:
@@ -232,13 +283,16 @@ class AnalyticsViewSet(viewsets.ViewSet):
     @action(detail=False, methods=["get"])
     def loyalty(self, request):
         rows = self._date_filtered(
-            self._scoped(LoyaltyLedger.objects.all(), "organization_id")
+            self._scoped(LoyaltyLedger.objects.all(), "organization_id", "branch_id")
         )
         earned = rows.filter(action="EARN").aggregate(Sum("points"))["points__sum"] or 0
         redeemed = rows.filter(action="REDEEM").aggregate(Sum("points"))["points__sum"] or 0
-        outstanding = self._scoped(
-            LoyaltyAccount.objects.all(), "organization_id"
-        ).aggregate(Sum("points_balance"))["points_balance__sum"] or 0
+        # Loyalty balances are organization-wide, not attributable to a branch.
+        outstanding = None
+        if self._branch_ids() is None:
+            outstanding = self._scoped(
+                LoyaltyAccount.objects.all(), "organization_id"
+            ).aggregate(Sum("points_balance"))["points_balance__sum"] or 0
         return Response(
             {
                 "points_earned": earned,
@@ -263,7 +317,7 @@ class AnalyticsViewSet(viewsets.ViewSet):
 
 
 
-class FinanceViewSet(viewsets.ViewSet):
+class FinanceViewSet(ReportScopeMixin, viewsets.ViewSet):
     """Financial statements: profit & loss, cash reconciliation, margins.
 
     ``AnalyticsViewSet`` is operational dashboards (trends, stock, purchasing).
@@ -282,25 +336,6 @@ class FinanceViewSet(viewsets.ViewSet):
     # ------------------------------------------------------------------ #
     # Scoping helpers
     # ------------------------------------------------------------------ #
-    def _tenant_id(self):
-        user = self.request.user
-        if getattr(user, "is_superuser", False):
-            return None
-        return getattr(user, "organization_id", None)
-
-    def _branch_ids(self):
-        """Branch ids the caller may read, or ``None`` for all of them.
-
-        ``None`` means organisation-wide (head office / platform). A user with
-        postings is narrowed to exactly those, so a branch manager's P&L never
-        contains another branch's takings.
-        """
-        user = self.request.user
-        if getattr(user, "is_superuser", False):
-            return None
-        ids = list(user.branch_access.values_list("branch_id", flat=True))
-        return ids or None
-
     def _period(self):
         """Inclusive calendar-date window from the query params, or all time."""
         params = self.request.query_params
@@ -318,7 +353,7 @@ class FinanceViewSet(viewsets.ViewSet):
         for part in parts[:-1]:
             model = model._meta.get_field(part).related_model
         terminal = model._meta.get_field(parts[-1])
-        suffix = "" if isinstance(terminal, models.DateField) else "__date"
+        suffix = "__date" if isinstance(terminal, models.DateTimeField) else ""
         if date_from:
             queryset = queryset.filter(**{f"{timestamp_field}{suffix}__gte": date_from})
         if date_to:
@@ -565,3 +600,4 @@ class FinanceViewSet(viewsets.ViewSet):
                 }
             )
         return Response(data)
+

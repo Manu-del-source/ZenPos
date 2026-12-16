@@ -115,7 +115,7 @@ export default function Reports({ user = {} }) {
             <dl className="grid grid-cols-3 gap-3 text-sm">
               <div><dt className="text-slate-500">Earned</dt><dd className="text-white font-bold text-lg">{loyalty.points_earned}</dd></div>
               <div><dt className="text-slate-500">Redeemed</dt><dd className="text-white font-bold text-lg">{loyalty.points_redeemed}</dd></div>
-              <div><dt className="text-slate-500">Outstanding</dt><dd className="text-white font-bold text-lg">{loyalty.outstanding_balances}</dd></div>
+              <div><dt className="text-slate-500">Outstanding</dt><dd className="text-white font-bold text-lg">{loyalty.outstanding_balances == null ? "Head office only" : loyalty.outstanding_balances}</dd></div>
             </dl>
           )}
         </Card>
