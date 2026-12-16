@@ -121,7 +121,7 @@ if DATABASE_URL:
         "default": dj_database_url.parse(
             DATABASE_URL,
             conn_max_age=_env_int("POSTGRES_CONN_MAX_AGE", 60),
-            ssl_require=_env_bool("POSTGRES_SSL_REQUIRE", False),
+            ssl_require=_env_bool("POSTGRES_SSL_REQUIRE", True),
         )
     }
 else:
