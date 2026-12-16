@@ -1,0 +1,85 @@
+# Single-client, single-VPS installation. Run with --env-file .env.production.
+name: zenpos
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zenpos
+      POSTGRES_USER: zenpos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a strong database password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U zenpos -d zenpos"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+  api:
+    build: ./apps/api
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      DJANGO_DEBUG: "false"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set a random Django secret key}
+      DJANGO_ALLOWED_HOSTS: ${ZENPOS_HOST:?Set the DNS hostname},localhost
+      DATABASE_URL: ""
+      POSTGRES_DB: zenpos
+      POSTGRES_USER: zenpos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a strong database password}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      CORS_ALLOWED_ORIGINS: https://${ZENPOS_HOST}
+      CSRF_TRUSTED_ORIGINS: https://${ZENPOS_HOST}
+      FRONTEND_URL: https://${ZENPOS_HOST}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [database, frontend]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; r=urllib.request.Request('http://localhost:8000/healthz/', headers={'X-Forwarded-Proto':'https'}); assert urllib.request.urlopen(r, timeout=4).status == 200"]
+      interval: 10s
+      timeout: 5s
+      start_period: 120s
+      retries: 6
+    logging: *logging
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_PRIVACY_OPERATOR_NAME: ${VITE_PRIVACY_OPERATOR_NAME:?Set the client privacy operator}
+        VITE_PRIVACY_CONTACT_EMAIL: ${VITE_PRIVACY_CONTACT_EMAIL:?Set the client privacy contact email}
+        VITE_GOOGLE_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+    restart: unless-stopped
+    environment:
+      ZENPOS_HOST: ${ZENPOS_HOST:?Set the DNS hostname}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [frontend]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/nginx/proxy.inc:/etc/nginx/proxy.inc:ro
+      - ${ZENPOS_TLS_DIR:?Set the directory containing fullchain.pem and privkey.pem}:/etc/zenpos/tls:ro
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q --no-check-certificate --header="Host: $$ZENPOS_HOST" -O /dev/null https://127.0.0.1/healthz/']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging: *logging
+networks:
+  database:
+    internal: true
+  frontend: {}
+volumes:
+  pgdata: {}

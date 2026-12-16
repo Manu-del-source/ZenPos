@@ -1,0 +1,172 @@
+# Single-client VPS deployment and recovery
+
+This is the Docker Compose path for a client-owned server; it does not use
+Vercel, Render or Neon. Only Nginx publishes ports. PostgreSQL persists in the
+`pgdata` named volume, and Django listens only inside Docker. One API process
+with four threads is deliberate: Django's default rate-limit cache is local to
+one process. Do not replicate the API without a shared throttle/cache design.
+
+## Before installation
+
+- Obtain the client's VPS console, SSH access (key-based, restricted to the
+  operator), a domain or dedicated subdomain pointing to the VPS, and a trusted
+  TLS certificate for that exact hostname. Start with 2 vCPU, 4 GB RAM and at
+  least 40 GB SSD for a small installation; measure concurrent tills and disk
+  usage before increasing load. This sizing is a starting estimate, not a
+  performance guarantee. Use a supported Linux OS with Docker Engine, the
+  Compose v2 plugin, Git, Bash, OpenSSL and curl installed.
+- Open TCP 80 and 443 in the cloud firewall. Restrict SSH to authorized sources;
+  do not publish 5432 or 8000. Avoid exposing the Docker socket or Docker API.
+- Select the reviewed, green commit to install. Keep the source checkout and
+  deployment credentials restricted to the operator. Give the customer web
+  accounts, not GitHub, Docker or server credentials for normal use.
+- Obtain client-approved privacy operator/contact, verified SMTP sender and
+  credentials, branch/till details, staff emails, catalogue and menu. Do not
+  enable live M-Pesa or represent local eTIMS records as accepted KRA invoices
+  before provider onboarding and acceptance testing.
+
+## First install
+
+Clone the approved revision onto the VPS (use a read-only deploy key for a
+private repository), then run from its root:
+
+```bash
+umask 077
+cp .env.production.example .env.production
+chmod 600 .env.production
+openssl rand -hex 32  # use the output as POSTGRES_PASSWORD
+openssl rand -hex 48  # separate output as DJANGO_SECRET_KEY
+openssl rand -hex 32  # separate MPESA_CALLBACK_SECRET, when enabled
+openssl rand -hex 32  # separate MPESA_C2B_CALLBACK_SECRET, when enabled
+```
+
+Edit `.env.production` with those independent values and a real `ZENPOS_HOST`
+(hostname only; e.g. `pos.client.example`). Never copy credentials into the
+frontend or pass them on command lines. Compose explicitly derives the
+frontend URL, allowed host, trusted origins and internal DB host from this
+configuration. Only `VITE_*` build args and the optional public Google OAuth
+client ID enter the frontend build. Use real privacy-contact values, not
+placeholders. Set verified SMTP settings and sender before onboarding staff.
+
+Provision a certificate using the VPS/domain owner's certificate automation,
+for example Certbot with DNS validation or standalone HTTP validation before
+starting Nginx. Copy the full chain and private key into the directory specified
+by `ZENPOS_TLS_DIR`; use actual files, not Certbot symlinks to inaccessible
+paths. Restrict access to the key and its directory. A self-signed certificate
+is only for isolated test environments, never real cashier browsers. Arrange an
+automatic renewal hook to replace both files and run
+`docker compose --env-file .env.production exec -T web nginx -s reload`.
+Verify the certificate expiry periodically. HTTP standalone renewal needs
+port 80 temporarily available; plan a maintenance window or use DNS validation.
+
+```bash
+docker compose --env-file .env.production config --quiet
+docker compose --env-file .env.production up -d --build --wait --wait-timeout 300
+docker compose --env-file .env.production ps
+curl --fail https://pos.client.example/healthz/
+docker compose --env-file .env.production exec api python manage.py createsuperuser
+```
+
+Replace the example hostname. The API starts by applying migrations and
+collecting static files; it does not insert demo data or create a default
+password. Store the platform administrator credentials in a password manager.
+Log into the SPA using that operator, onboard the business as HYBRID and invite
+its owner (platform onboarding sends a password setup email). Test delivery of
+that email. The owner configures branches, retail and restaurant departments,
+tills, staff roles, tax, menu and stock. Assign branch access and least
+privilege, and verify a cashier cannot open management reports. Never share the
+platform administrator account with cashier staff. Confirm opening quantities
+and prices before trading. Use the existing product CSV dry-run before import.
+
+## Backups and recovery (required before live use)
+
+```bash
+bash scripts/backup.sh
+```
+
+The script uses `pg_dump` custom format, validates the archive with `pg_restore
+--list`, and publishes a complete private file in `backups/`; it removes only
+its own dumps older than 14 days. Schedule it daily (example cron, replacing
+`/opt/zenpos` with the actual checkout):
+
+```cron
+15 2 * * * cd /opt/zenpos && /bin/bash scripts/backup.sh
+```
+
+The cron user must have authorized Docker access. Capture and alert on cron
+failures, monitor backup size and free disk space, and configure encrypted
+copy to independent off-VPS storage with retention approved by the client.
+Local backups alone do not protect against VPS loss. Securely back up the
+.env.production file separately, along with the matching release commit and
+certificate recovery instructions. Never publish either backups or secrets.
+
+**Restore rehearsals** must run on a separate clean test installation with
+trusted operator access, copied configuration and a new PostgreSQL volume.
+Start only its DB, then restore from an authorized copy of the archive:
+
+```bash
+docker compose --env-file .env.production up -d --wait db
+bash scripts/restore.sh /absolute/path/to/backup.dump --confirm-empty-database
+docker compose --env-file .env.production up -d --build --wait --wait-timeout 300
+```
+
+The restore refuses a database containing user relations or a running API/web.
+It does not drop tables or volumes. Reconcile order counts, sales, stock,
+receipts and login against the backup timestamp. On real recovery, choose the
+correct release for the backup, preserve the damaged installation and switch
+DNS only after verification. Do not run `docker compose down -v`, volume prune,
+or delete the database volume in a production checkout. The smoke workflow uses
+`down -v` exclusively for its disposable synthetic test database.
+
+## Updates and rollback
+
+Do not deploy automatically from every commit. Arrange a quiet maintenance
+window, end active shifts safely and check pending payments. Record the
+currently deployed commit. Stop the web and API, take a complete backup and
+copy it off-host, then check out the reviewed release and rebuild:
+
+```bash
+docker compose --env-file .env.production stop web api
+bash scripts/backup.sh
+# git checkout <reviewed-commit>
+docker compose --env-file .env.production up -d --build --wait --wait-timeout 300
+```
+
+Verify HTTPS, health, login, cashier and restaurant flow before reopening tills.
+If an upgrade fails, keep the site closed and preserve logs and database. If no
+migration or business write occurred, the previous image/revision may be
+restarted. Otherwise restore the pre-upgrade backup into a new installation on
+the previous release, verify, and switch traffic. Do not blindly downgrade a
+migrated database or erase newer transactions. Database dumps are sensitive.
+
+## Operations and delivery gates
+
+```bash
+docker compose --env-file .env.production ps
+docker compose --env-file .env.production logs --tail 100 api web
+```
+
+Restrict logs to authorized operators and redact identifiers, callback paths
+and credentials before sharing. The proxy disables callback access logging;
+application and provider logs still require review. Use an external HTTPS
+health monitor and disk-space/backup-failure alerts. Review pending payment
+reconciliation and expiry on a documented schedule using the existing payment
+runbook. For outages, pause sales or follow the approved offline/recovery
+process; do not manually mark an unverified M-Pesa transaction as paid.
+
+Before handing over a live shop:
+
+- Rehearse install and restore on a separate test instance using synthetic data.
+- On site: barcode scanner, thermal receipt print via browser, cash drawer,
+  cashier keyboard, tablet/kitchen screen, internet outage and reconnection.
+- Check opening stock, retail cash sale and return, shift closeout, restaurant
+  order/round/ready/serve/transfer/split/payment receipt, branch-scoped reports.
+- Verify SMTP invitations and reset, role assignments and privacy notice.
+- Verify live payment approval and reconciliation with the client if using
+  M-Pesa; verify required eTIMS integration with the client before invoicing.
+- Record client acceptance and which optional functions remain disabled.
+
+CI installs the containers with a short-lived test certificate, checks HTTPS
+routing and authenticated login, and restores a synthetic dump into an empty
+PostgreSQL volume. It does not replace physical printer/scanner tests, provider
+credentials, production backup monitoring, or client acceptance.

@@ -1,0 +1,73 @@
+name: Self-hosted VPS smoke test
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create isolated test configuration and TLS certificate
+        run: |
+          mkdir -p deploy/tls
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj '/CN=zenpos.test' -addext 'subjectAltName=DNS:zenpos.test' \
+            -keyout deploy/tls/privkey.pem -out deploy/tls/fullchain.pem
+          cat > .env.production <<EOF_ENV
+          ZENPOS_HOST=zenpos.test
+          ZENPOS_TLS_DIR=${PWD}/deploy/tls
+          POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          DJANGO_SECRET_KEY=$(openssl rand -hex 48)
+          VITE_PRIVACY_OPERATOR_NAME=Smoke Test
+          VITE_PRIVACY_CONTACT_EMAIL=privacy@zenpos.test
+          EMAIL_BACKEND=django.core.mail.backends.locmem.EmailBackend
+          EOF_ENV
+          chmod 600 .env.production
+          docker compose --env-file .env.production config --quiet
+      - name: Build and start production-mode containers
+        run: docker compose --env-file .env.production up -d --build --wait --wait-timeout 300
+      - name: Verify HTTPS proxy, SPA fallback, and private database/API
+        run: |
+          set -eu
+          c=(docker compose --env-file .env.production)
+          request=(curl --silent --show-error --cacert deploy/tls/fullchain.pem --resolve zenpos.test:443:127.0.0.1)
+          "${request[@]}" --fail https://zenpos.test/healthz/ | jq -e '.status == "ok" and .database == "ok"'
+          "${request[@]}" --fail https://zenpos.test/login | grep -q '<div id="root"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' --resolve zenpos.test:80:127.0.0.1 http://zenpos.test/login)" = 308
+          test "$("${request[@]}" -o /dev/null -w '%{http_code}' https://zenpos.test/api/v2/auth/me/)" = 401
+          test -z "$(docker port "$("${c[@]}" ps -q db)")"
+          test -z "$(docker port "$("${c[@]}" ps -q api)")"
+          "${c[@]}" exec -T api python manage.py check --deploy --fail-level ERROR
+      - name: Seed synthetic operator and verify login through proxy
+        run: |
+          c=(docker compose --env-file .env.production)
+          "${c[@]}" exec -T api python manage.py shell -c 'from modules.accounts.models import User; User.objects.create_superuser(username="smoke", email="smoke@zenpos.test", password="Smoke-test-only-937!", email_verified=True)'
+          curl --fail --silent --show-error --cacert deploy/tls/fullchain.pem --resolve zenpos.test:443:127.0.0.1 \
+            -H 'Content-Type: application/json' -d '{"username":"smoke","password":"Smoke-test-only-937!"}' \
+            https://zenpos.test/api/v2/auth/login/ | jq -e '.access | type == "string"' >/dev/null
+      - name: Verify backup and restore into a new synthetic database
+        run: |
+          c=(docker compose --env-file .env.production)
+          dump=$(bash scripts/backup.sh)
+          # The following down -v is ONLY for this disposable CI project. Never run it against client data.
+          "${c[@]}" down -v
+          "${c[@]}" up -d --wait db
+          bash scripts/restore.sh "$dump" --confirm-empty-database
+          if bash scripts/restore.sh "$dump" --confirm-empty-database; then
+            echo 'Restore should refuse a nonempty database' >&2; exit 1
+          fi
+          "${c[@]}" up -d --wait --wait-timeout 300
+          curl --fail --silent --show-error --cacert deploy/tls/fullchain.pem --resolve zenpos.test:443:127.0.0.1 \
+            -H 'Content-Type: application/json' -d '{"username":"smoke","password":"Smoke-test-only-937!"}' \
+            https://zenpos.test/api/v2/auth/login/ | jq -e '.access | type == "string"' >/dev/null
+      - name: Diagnostics on failure
+        if: failure()
+        run: docker compose --env-file .env.production logs --tail 100
+      - name: Remove CI containers and volumes
+        if: always()
+        run: docker compose --env-file .env.production down -v
