@@ -7,6 +7,11 @@ Vercel/Render/Neon). It records what is **done**, what is **pending**, and
 what is **blocked** on physical hardware, live payment credentials, client
 configuration or manual acceptance testing.
 
+Status is based on repository implementation and automated checks as of
+2026-12-16. A checked item is not a substitute for client-environment
+acceptance. The final GO decision remains conditional on the handover checklist
+and successful rehearsal on the client's own VPS, data and hardware.
+
 Status legend:
 
 - `[x]` implemented and covered by automated regression tests (or verified
@@ -164,25 +169,28 @@ enforced on every new endpoint.
 
 ## Phase 5 — Self-hosted deployment (Docker Compose on a VPS)
 
-- [ ] `Dockerfile` for the API (gunicorn, collectstatic, non-root user,
-      healthcheck).
-- [ ] `Dockerfile` for the frontend (Vite build served by Nginx, `/api/v2/`
-      and `/callbacks/` proxied to the API container).
-- [ ] `docker-compose.yml`: `postgres` (persistent volume), `api`, `web`
-      (Nginx + TLS), optional `redis` only if required (currently not required),
-      restart policies, health checks, log rotation.
-- [ ] Nginx reverse proxy config with HTTPS (Let's Encrypt/certbot or supplied
-      certificates), security headers, gzip, upload limits, proxy timeouts.
-- [ ] Environment templates: `.env.production.example` (secrets, hosts, DB,
-      M-Pesa, eTIMS) and generation instructions for `DJANGO_SECRET_KEY` and
-      `MPESA_CALLBACK_SECRET`.
-- [ ] Automated PostgreSQL backups (daily dump + retention + off-host copy
-      hook) and a **tested restore procedure** (`scripts/backup.sh`,
-      `scripts/restore.sh`).
-- [ ] Migrations run on deploy (`migrate --noinput`), initial admin setup via
-      management command or documented onboarding flow.
-- [ ] Install, upgrade, rollback and incident runbooks in
+The repository now contains the Docker Compose self-hosted deployment path.
+The checked items below mean the implementation and automated smoke coverage
+exist; they do not mean the client's VPS, domain, certificates, off-host backup
+destination or monitoring have been configured.
+
+- [x] API `Dockerfile` (Gunicorn, migrations/static collection, non-root
+      runtime and health check).
+- [x] Frontend `Dockerfile` (Vite build served by Nginx, API/callback proxy).
+- [x] `docker-compose.yml`: PostgreSQL persistent volume, API and Nginx
+      services, restart policies, health checks and log rotation.
+- [x] Nginx reverse proxy with HTTPS configuration, security headers, gzip,
+      upload limits and proxy timeouts.
+- [x] `.env.production.example` and instructions for independent production
+      secrets, host configuration and provider credentials.
+- [x] PostgreSQL backup and restore scripts; Compose smoke workflow creates a
+      backup and restores it into an isolated empty database.
+- [x] Deployment migrations and documented initial operator onboarding.
+- [x] Installation, upgrade, rollback, backup, restore and recovery runbook in
       `docs/SELF-HOSTED-DEPLOYMENT.md`.
+- [!] Client-specific VPS provisioning, DNS, trusted TLS certificate,
+      encrypted off-host backup destination, backup schedule/alerts, monitoring
+      and recovery rehearsal remain external handover tasks.
 
 ---
 
