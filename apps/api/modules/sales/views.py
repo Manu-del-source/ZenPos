@@ -253,7 +253,7 @@ class SaleViewSet(
             return response
 
         paper = request.query_params.get("paper", "80mm")
-        if paper not in {"80mm", "a4"}:
+        if paper not in {"58mm", "80mm", "a4"}:
             raise Http404("Unknown paper size.")
         context["paper"] = paper
         return render(request, "sales/receipt.html", context)
