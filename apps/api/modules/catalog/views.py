@@ -273,6 +273,9 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
                             Decimal(10) ** fmt.quantity_decimal_places
                         )
                         if quantity > 0:
+                            quantity = quantity.quantize(
+                                Decimal(1).scaleb(-fmt.quantity_decimal_places)
+                            )
                             branch = None
                             branch_id = request.query_params.get("branch")
                             if branch_id:
@@ -295,7 +298,7 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
                                         "You cannot view products at this branch."
                                     )
                             data = ProductSerializer(product).data
-                            data["scan_quantity"] = str(quantity)
+                            data["scan_quantity"] = format(quantity, "f")
                             if product.track_inventory:
                                 data["stock_level"] = str(available_for_sale(product, branch))
                             return Response(data)
