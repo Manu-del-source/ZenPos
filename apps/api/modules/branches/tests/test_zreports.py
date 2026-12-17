@@ -51,9 +51,9 @@ def test_x_report_is_live_and_includes_open_drawer_movements(
 
 
 def test_z_report_finalizes_once_is_immutable_and_blocks_branch_trading(
-    manager_client, authenticated_client, organization, branch, till, cashier, product
+    manager_client, authenticated_client, manager, organization, branch, till, cashier, product
 ):
-    assert user_has_permission(manager_client.handler._force_user, "cash.review")
+    assert user_has_permission(manager, "cash.review")
     day = business_date_for(branch)
     now = timezone.now()
     CashSession.objects.create(
