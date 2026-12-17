@@ -7,6 +7,8 @@ invoice and its printed receipt can never disagree, and both read persisted
 rows only.
 """
 
+from decimal import Decimal
+
 from django.db import transaction
 from django.utils import timezone
 
@@ -37,7 +39,13 @@ def invoice_line_items(sale) -> list[dict]:
     return [
         {
             "name": item.product.name,
-            "quantity": item.quantity,
+            # Keep legacy whole-unit documents numeric while representing
+            # fractional quantities as exact decimal strings for JSON safety.
+            "quantity": (
+                int(item.quantity)
+                if item.quantity == item.quantity.to_integral_value()
+                else format(Decimal(item.quantity), "f")
+            ),
             "unit_price": str(item.unit_price),
             "subtotal": str(item.subtotal),
             "tax_rate_name": item.tax_rate_name,
