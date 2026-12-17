@@ -1,4 +1,4 @@
-"""Reject UPDATE, DELETE, and TRUNCATE against audit rows in PostgreSQL."""
+"""Reject UPDATE and DELETE against audit rows in PostgreSQL."""
 
 from django.db import migrations
 
@@ -21,12 +21,6 @@ BEFORE UPDATE OR DELETE ON core_auditlog
 FOR EACH ROW EXECUTE FUNCTION core_reject_auditlog_mutation();
 """
 
-CREATE_TRUNCATE_TRIGGER = """
-CREATE TRIGGER core_auditlog_no_truncate
-BEFORE TRUNCATE ON core_auditlog
-FOR EACH STATEMENT EXECUTE FUNCTION core_reject_auditlog_mutation();
-"""
-
 
 def install_protection(apps, schema_editor):
     if schema_editor.connection.vendor != "postgresql":
@@ -35,8 +29,6 @@ def install_protection(apps, schema_editor):
         cursor.execute(CREATE_FUNCTION)
         cursor.execute("DROP TRIGGER IF EXISTS core_auditlog_append_only ON core_auditlog")
         cursor.execute(CREATE_TRIGGER)
-        cursor.execute("DROP TRIGGER IF EXISTS core_auditlog_no_truncate ON core_auditlog")
-        cursor.execute(CREATE_TRUNCATE_TRIGGER)
 
 
 def remove_protection(apps, schema_editor):
@@ -44,7 +36,6 @@ def remove_protection(apps, schema_editor):
         return
     with schema_editor.connection.cursor() as cursor:
         cursor.execute("DROP TRIGGER IF EXISTS core_auditlog_append_only ON core_auditlog")
-        cursor.execute("DROP TRIGGER IF EXISTS core_auditlog_no_truncate ON core_auditlog")
         cursor.execute("DROP FUNCTION IF EXISTS core_reject_auditlog_mutation()")
 
 
