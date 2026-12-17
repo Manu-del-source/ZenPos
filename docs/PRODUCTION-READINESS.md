@@ -8,7 +8,7 @@ what is **blocked** on physical hardware, live payment credentials, client
 configuration or manual acceptance testing.
 
 Status is based on repository implementation and automated checks as of
-2026-12-16. A checked item is not a substitute for client-environment
+2026-12-17. A checked item is not a substitute for client-environment
 acceptance. The final GO decision remains conditional on the handover checklist
 and successful rehearsal on the client's own VPS, data and hardware.
 
@@ -114,7 +114,10 @@ enforced on every new endpoint.
 - [ ] Discounts and loyalty integration at POS (loyalty accrual/reversal
       already implemented; discount entry and approval pending).
 - [x] Cashier shifts, cash sessions, drawer movements, variance review.
-- [ ] End-of-day (Z) report and shift closeout report export.
+- [x] X live preview and one-time immutable branch-day Z report, with CSV
+      export and browser print/Save as PDF (PR #72). The Z report is an
+      operational closeout, not a statutory receipt or KRA/eTIMS submission.
+- [ ] Shift closeout report export.
 - [ ] Receipt and barcode label printing (thermal receipts exist; label
       layouts/printing pending; USB direct printing tracked separately).
 - [x] Create-only bulk product CSV import/export with dry-run, per-row
