@@ -402,6 +402,8 @@ export default function Orders({ user: userProp }) {
                           product_name: item.product_name,
                           original: item.quantity,
                           already: item.quantity_returned || 0,
+                          unit_abbreviation: item.unit_abbreviation || '',
+                          unit_allows_fraction: Boolean(item.unit_allows_fraction),
                           quantity: 0,
                           prepared_meal: Boolean(item.prepared_meal),
                           unit_price: item.unit_price,
@@ -455,7 +457,7 @@ export default function Orders({ user: userProp }) {
                 <tbody>
                   {returning.lines.map((line, i) => (
                     <tr key={line.sale_item} className="border-t border-slate-800">
-                      <td className="py-2 text-white">{line.product_name}
+                      <td className="py-2 text-white">{line.product_name}{line.unit_abbreviation ? <span className="ml-1 text-slate-400">({line.unit_abbreviation})</span> : null}
                         {line.prepared_meal && <p className="text-xs text-slate-400">Refund only · no restock</p>}
                       </td>
                       <td className="py-2 text-right text-slate-400">{line.original}</td>
@@ -465,6 +467,7 @@ export default function Orders({ user: userProp }) {
                         <input
                           type="number"
                           min="0"
+                          step={line.unit_allows_fraction ? '0.001' : '1'}
                           max={line.original - line.already}
                           className="w-20 bg-slate-950 border border-slate-800 p-2 rounded-lg text-white text-right"
                           value={line.quantity}

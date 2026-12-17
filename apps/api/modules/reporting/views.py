@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from functools import cached_property
 
 from django.db import models
@@ -25,6 +25,11 @@ from modules.sales.settlement import fully_paid_sales
 ZERO = Decimal("0.00")
 TWO_PLACES = Decimal("0.01")
 HUNDRED = Decimal("100")
+
+
+def money(value):
+    """Normalize aggregate money to the currency's two decimal places."""
+    return (value or ZERO).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
 class ReportScopeMixin:
@@ -415,16 +420,16 @@ class FinanceViewSet(ReportScopeMixin, viewsets.ViewSet):
         # COGS: cost of units sold, minus the cost of units returned. Returned
         # units are no longer "sold", so their cost comes back out of COGS; a
         # damaged write-off is an expense the accountant books separately.
-        cogs_sales = self._sum(
+        cogs_sales = money(self._sum(
             SaleItem.objects.filter(sale__in=sales, unit_cost__isnull=False),
             Sum(F("unit_cost") * F("quantity")),
-        )
-        cogs_returns = self._sum(
+        ))
+        cogs_returns = money(self._sum(
             SaleReturnLine.objects.filter(
                 sale_return__in=returns, sale_item__unit_cost__isnull=False
             ),
             Sum(F("sale_item__unit_cost") * F("quantity")),
-        )
+        ))
         cogs = cogs_sales - cogs_returns
         gross_profit = net_revenue - cogs
 
@@ -580,8 +585,10 @@ class FinanceViewSet(ReportScopeMixin, viewsets.ViewSet):
             returned_row = returned_map.get(product_id) or {}
             units_returned = returned_row.get("units_returned") or 0
             net_units = units_sold - units_returned
-            revenue = (row["revenue"] or ZERO) - (returned_row.get("revenue_returned") or ZERO)
-            cogs = (row["cogs"] or ZERO) - (returned_row.get("cogs_returned") or ZERO)
+            revenue = money(
+                (row["revenue"] or ZERO) - (returned_row.get("revenue_returned") or ZERO)
+            )
+            cogs = money((row["cogs"] or ZERO) - (returned_row.get("cogs_returned") or ZERO))
             gross = revenue - cogs
             margin_percent = (
                 (gross / revenue * HUNDRED).quantize(TWO_PLACES) if revenue else None

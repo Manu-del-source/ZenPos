@@ -145,7 +145,9 @@ class SaleItem(models.Model):
 
     sale = models.ForeignKey(Sale, related_name="items", on_delete=models.CASCADE)
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)
-    quantity = models.IntegerField()
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+    unit_abbreviation = models.CharField(max_length=16, blank=True, default="")
+    unit_allows_fraction = models.BooleanField(default=False)
     # The listed unit price at sale time, resolved from the product.
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
     # Landed cost at sale time. Historical margin needs this once the product's
@@ -172,10 +174,8 @@ class SaleItem(models.Model):
     )
     # A cooked dish already consumed its ingredients before billing.
     prepared_meal = models.BooleanField(default=False)
-    quantity_returned = models.IntegerField(
-        default=0,
-        help_text="Cumulative quantity posted through completed returns.",
-    )
+    quantity_returned = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    # Cumulative quantity posted through completed returns.
 
     def __str__(self):
         return f"{self.quantity} x {self.product_id}"
@@ -304,9 +304,9 @@ class SaleReturnLine(models.Model):
     sale_return = models.ForeignKey(SaleReturn, related_name="lines", on_delete=models.CASCADE)
     sale_item = models.ForeignKey(SaleItem, related_name="return_lines", on_delete=models.PROTECT)
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)
-    original_quantity = models.IntegerField()
-    already_returned = models.IntegerField(default=0)
-    quantity = models.IntegerField()
+    original_quantity = models.DecimalField(max_digits=12, decimal_places=3)
+    already_returned = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
     line_amount = models.DecimalField(max_digits=10, decimal_places=2)
     restock = models.BooleanField(
@@ -582,9 +582,7 @@ class RestaurantBill(BaseModel):
     — while the order and its table remain open until every bill is paid.
     """
 
-    order = models.ForeignKey(
-        RestaurantOrder, related_name="bills", on_delete=models.CASCADE
-    )
+    order = models.ForeignKey(RestaurantOrder, related_name="bills", on_delete=models.CASCADE)
     position = models.PositiveSmallIntegerField()
     customer_name = models.CharField(max_length=80, blank=True, default="")
     subtotal = models.DecimalField(max_digits=14, decimal_places=2)
@@ -621,9 +619,7 @@ class RestaurantBill(BaseModel):
 class RestaurantBillItem(models.Model):
     """Quantity and money allocated from one order line to one split bill."""
 
-    bill = models.ForeignKey(
-        RestaurantBill, related_name="lines", on_delete=models.CASCADE
-    )
+    bill = models.ForeignKey(RestaurantBill, related_name="lines", on_delete=models.CASCADE)
     order_item = models.ForeignKey(
         RestaurantOrderItem, related_name="bill_allocations", on_delete=models.PROTECT
     )

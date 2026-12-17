@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 from django.db import IntegrityError, transaction
 
-from modules.catalog.models import Product, TaxRate
+from modules.catalog.models import Product, TaxRate, Unit
 from modules.core.models import AuditLog
 from modules.etims.base import EtimsAdapter
 from modules.etims.models import EtimsDevice, EtimsInvoice
@@ -67,6 +67,34 @@ class TestIssueInvoice:
         assert again.pk == first.pk
         assert EtimsInvoice.objects.filter(sale=sale).count() == 1
         assert AuditLog.objects.filter(action="etims.invoice_issued").count() == 1
+
+    def test_weighted_invoice_keeps_fractional_quantity_json_safe(
+        self, authenticated_client, organization
+    ):
+        unit = Unit.objects.create(
+            organization=organization,
+            name="Kilogram",
+            abbreviation="kg",
+            allows_fraction=True,
+        )
+        weighted = Product.objects.create(
+            organization=organization,
+            name="Apples",
+            sku="APPLES-KG",
+            price="250.00",
+            cost_price="150.00",
+            unit=unit,
+            sale_by_weight=True,
+            weighted_barcode_code="00042",
+            stock_level=10,
+        )
+        sale = _cash_sale(
+            authenticated_client, [{"product": weighted.id, "quantity": "1.250"}]
+        )
+
+        invoice = issue_invoice_for_sale(sale=sale)
+
+        assert invoice.line_items[0]["quantity"] == "1.250"
 
     def test_invoice_snapshots_the_sale_as_rung(self, authenticated_client, product, organization):
         """Lines and per-rate tax come from the persisted snapshots, not the

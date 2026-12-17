@@ -2,10 +2,10 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import api from '../services/api';
-import { CatalogueImport, LowStockAlerts } from './CatalogueTools';
+import { CatalogueImport, LowStockAlerts, WeightedBarcodeSettings } from './CatalogueTools';
 
 vi.mock('../services/api', () => ({
-  default: { get: vi.fn(), post: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
   apiError: (_error, fallback) => fallback,
 }));
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
@@ -71,4 +71,19 @@ it('loads branch-specific stock alerts and labels uninitialized stock', async ()
     view.root.findByProps({ 'aria-label': 'Low-stock branch' }).props.onChange({ target: { value: 'b' } });
   });
   expect(api.get).toHaveBeenCalledWith('/products/low-stock/', { params: { branch: 'b', page: 1, page_size: 50 } });
+});
+
+it('loads and saves the organization weighted-barcode layout', async () => {
+  const initial = {
+    name: 'Scale A', barcode_length: 13, prefix: '20',
+    product_code_start: 2, product_code_length: 5,
+    quantity_start: 7, quantity_length: 5, quantity_decimal_places: 3,
+    verify_ean13_check_digit: true, is_active: true,
+  };
+  api.get.mockResolvedValue({ data: initial });
+  api.put.mockImplementation(async (_path, data) => ({ data }));
+  await act(async () => { view = create(<WeightedBarcodeSettings />); });
+  expect(api.get).toHaveBeenCalledWith('/products/weighted-barcode-format/');
+  await act(async () => { await view.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }); });
+  expect(api.put).toHaveBeenCalledWith('/products/weighted-barcode-format/', initial);
 });
