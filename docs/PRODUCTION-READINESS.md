@@ -165,6 +165,8 @@ enforced on every new endpoint.
       and idempotent bill-retry, but load/race testing still pending; line
       cancellation covered by revision-guard tests).
 - [x] Audit logging on state changes with sensitive-field redaction.
+- [x] API runtime dependency audit with `pip-audit` and frontend high-severity
+      dependency audit with `npm audit` in CI.
 - [x] Read-only `check_inventory_integrity` command verifies branch stock
       balances against movement continuity, before/delta/after equations and
       organization scope.
