@@ -46,6 +46,8 @@ def test_x_report_is_live_and_includes_open_drawer_movements(
     assert response.data["cash"]["opening"] == "20.00"
     assert response.data["cash"]["expected_closing"] == "30.00"
     assert response.data["cash"]["actual_closing"] == ""
+    assert response.data["cash"]["shortage"] == ""
+    assert response.data["cash"]["overage"] == ""
 
 
 def test_z_report_finalizes_once_is_immutable_and_blocks_branch_trading(

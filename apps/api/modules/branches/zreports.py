@@ -226,6 +226,11 @@ def build_x_snapshot(branch, business_date):
                     Decimal(snapshot["cash"][report_key]) + live[live_key]
                 )
             snapshot["cash"]["actual_closing"] = ""
+            # The X totals now include open-shift expectations, so the
+            # closed-shift variance is no longer a complete branch-day figure.
+            snapshot["cash"]["variance"] = ""
+            snapshot["cash"]["shortage"] = ""
+            snapshot["cash"]["overage"] = ""
             snapshot["sessions"].append(
                 {
                     "session_id": str(session.pk),
