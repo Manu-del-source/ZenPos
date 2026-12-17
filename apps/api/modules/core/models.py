@@ -76,7 +76,7 @@ class AuditLog(BaseModel):
         null=True,
         blank=True,
         related_name="audit_logs",
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         help_text="Null for events without a session: failed logins record the "
         "attempted username instead.",
     )
@@ -88,7 +88,7 @@ class AuditLog(BaseModel):
         null=True,
         blank=True,
         related_name="audit_logs",
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
     )
     before = models.JSONField(null=True, blank=True)
     after = models.JSONField(null=True, blank=True)

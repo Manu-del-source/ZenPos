@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Deliberately refuses to overwrite an existing database. Use a clean DB volume.
 set -euo pipefail
+umask 077
 if [[ $# != 2 || $2 != --confirm-empty-database ]]; then
     echo 'Usage: bash scripts/restore.sh /absolute/path/to/backup.dump --confirm-empty-database' >&2
     exit 2
@@ -9,6 +10,8 @@ file=$(realpath "$1")
 test -s "$file"
 cd "$(dirname "$0")/.."
 compose=(docker compose --env-file .env.production)
+archive_list=$(mktemp)
+trap 'rm -f -- "$archive_list"' EXIT
 restore_stream() {
     if [[ $file == *.age ]]; then
         if [[ -z ${BACKUP_AGE_IDENTITY:-} || ! -r $BACKUP_AGE_IDENTITY ]]; then
@@ -36,7 +39,39 @@ if [[ $count != 0 ]]; then
     echo 'Refusing to overwrite a nonempty database. Restore into a new installation.' >&2
     exit 1
 fi
-restore_stream | "${compose[@]}" exec -T db pg_restore --list > /dev/null
+restore_stream | "${compose[@]}" exec -T db pg_restore --list > "$archive_list"
+if ! grep -Eq 'TABLE public core_auditlog([[:space:]]|$)' "$archive_list" \
+    || ! grep -Eq 'TABLE DATA public core_auditlog([[:space:]]|$)' "$archive_list"; then
+    echo 'Archive is missing the audit log table or its data entry; refusing to restore it.' >&2
+    exit 1
+fi
 restore_stream | "${compose[@]}" exec -T db pg_restore --exit-on-error --single-transaction \
     --no-owner --no-privileges -U zenpos -d zenpos
-echo 'Restored. Start the application on the correct release and verify records before serving traffic.'
+
+echo 'Archive restored into the confirmed empty database; applying pending migrations.'
+"${compose[@]}" run --rm --no-deps --build -T api python manage.py migrate --noinput
+
+financial_status=0
+if "${compose[@]}" run --rm --no-deps -T api \
+    python manage.py check_financial_integrity --format=json; then
+    echo 'Financial integrity check: PASS.'
+else
+    financial_status=$?
+    echo "Financial integrity check: FAIL (exit $financial_status)." >&2
+fi
+
+split_status=0
+if "${compose[@]}" run --rm --no-deps -T api \
+    python manage.py check_split_bill_integrity --format=json; then
+    echo 'Split-bill integrity check: PASS.'
+else
+    split_status=$?
+    echo "Split-bill integrity check: FAIL (exit $split_status)." >&2
+fi
+
+if ((financial_status != 0 || split_status != 0)); then
+    echo 'RESTORE VERIFICATION FAILED. Keep the installation out of service and investigate the read-only reports; no financial records were repaired.' >&2
+    exit 1
+fi
+printf '%s\n' \
+    'RESTORE VERIFICATION PASSED: archive audit rows included, migrations applied, financial and split-bill checks passed.'

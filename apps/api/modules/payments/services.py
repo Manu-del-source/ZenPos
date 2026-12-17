@@ -360,6 +360,10 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
                     external_id=callback.external_id,
                     payload=summary,
                 )
+                # This is a deliberate duplicate decision, not an unfinished
+                # callback. Persist its completion marker so the integrity
+                # checker can distinguish it from an interrupted settlement.
+                _mark_processed(provider.provider_name, callback.external_id)
                 return {"processed": False, "duplicate": True, "status": settled.status}
 
             # Not a payment we asked for. Rejected, and never stored as a

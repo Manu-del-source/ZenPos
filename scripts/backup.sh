@@ -21,11 +21,17 @@ chmod 700 "$backup_dir"
 stamp="zenpos-$(date -u +%Y%m%dT%H%M%S)-$$"
 file="$backup_dir/$stamp.dump"
 partial=$(mktemp "$backup_dir/.zenpos-XXXXXX")
+archive_list=$(mktemp "$backup_dir/.zenpos-list-XXXXXX")
 encrypted_partial=""
-trap 'rm -f -- "$partial"; if [[ -n ${encrypted_partial:-} ]]; then rm -f -- "$encrypted_partial"; fi' EXIT
+trap 'rm -f -- "$partial" "$archive_list"; if [[ -n ${encrypted_partial:-} ]]; then rm -f -- "$encrypted_partial"; fi' EXIT
 "${compose[@]}" exec -T db pg_dump -U zenpos -d zenpos --format=custom > "$partial"
 test -s "$partial"
-"${compose[@]}" exec -T db pg_restore --list < "$partial" > /dev/null
+"${compose[@]}" exec -T db pg_restore --list < "$partial" > "$archive_list"
+if ! grep -Eq 'TABLE public core_auditlog([[:space:]]|$)' "$archive_list" \
+    || ! grep -Eq 'TABLE DATA public core_auditlog([[:space:]]|$)' "$archive_list"; then
+    echo 'Backup archive is missing the audit log table or its data entry; refusing to publish it.' >&2
+    exit 1
+fi
 if [[ -n $age_recipient ]]; then
     command -v age >/dev/null || {
         echo 'age is required when BACKUP_AGE_RECIPIENT is configured.' >&2

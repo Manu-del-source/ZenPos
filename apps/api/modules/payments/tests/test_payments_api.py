@@ -637,6 +637,8 @@ class TestCallbackAmountIsChecked:
         assert response.data["duplicate"] is True
         payment.refresh_from_db()
         assert payment.provider_reference == "QK-ALREADY"
+        event = WebhookEvent.objects.get(external_id="QK-SECOND-COPY")
+        assert event.processed_at is not None
 
 
 class TestPaymentLookupBySale:
