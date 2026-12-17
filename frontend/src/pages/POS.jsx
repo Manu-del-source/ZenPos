@@ -395,6 +395,11 @@ export default function POS() {
 
   // --- cart --------------------------------------------------------------
   const addProduct = useCallback((product, quantity = 1) => {
+    const requestedQuantity = Number(quantity);
+    if (!Number.isFinite(requestedQuantity) || requestedQuantity <= 0) {
+      toast.error('Enter a valid quantity above zero.');
+      return;
+    }
     const already = getQuantityFor(product.id);
     if (product.track_inventory) {
       const stock = Number(product.stock_level || 0);
@@ -402,20 +407,21 @@ export default function POS() {
         toast.error(`${product.name} is out of stock.`);
         return;
       }
-      if (already + quantity > stock) {
+      if (already + requestedQuantity > stock) {
         toast.error(`Only ${stock} of ${product.name} in stock.`);
         return;
       }
     }
-    addToCart(product, quantity);
+    addToCart(product, requestedQuantity);
   }, [addToCart, getQuantityFor]);
 
   const changeQuantity = (item, delta) => {
-    if (delta > 0 && item.track_inventory && item.quantity + delta > Number(item.stock_level)) {
+    const change = delta * (item.unit_allows_fraction ? 0.1 : 1);
+    if (delta > 0 && item.track_inventory && item.quantity + change > Number(item.stock_level)) {
       toast.error(`Only ${item.stock_level} of ${item.name} in stock.`);
       return;
     }
-    updateQuantity(item.id, delta);
+    updateQuantity(item.id, change);
   };
 
   const submitSearch = async () => {
@@ -432,7 +438,7 @@ export default function POS() {
         const params = scanQueue.current.shift();
         try {
           const { data } = await api.get('/products/search/', { params });
-          if (mounted.current) addProduct(data);
+          if (mounted.current) addProduct(data, data.scan_quantity || 1);
         } catch (error) {
           const message = error.response?.status === 404
             ? `Unknown barcode: ${params.barcode}. Check the label or ask a supervisor.`
@@ -1013,7 +1019,7 @@ export default function POS() {
           <div>
             <div className="eyebrow">Step 2 of 4 — Review sale</div>
             <h1 className="page-title">Review sale</h1>
-            <p className="page-subtitle">{lineCount} item{lineCount === 1 ? '' : 's'} · confirm before taking payment.</p>
+            <p className="page-subtitle">{lineCount} sale line{lineCount === 1 ? '' : 's'} · confirm before taking payment.</p>
           </div>
           <button className="btn-secondary" onClick={() => setStep('sale')}>
             <ChevronLeft size={16} /> Back <kbd className="kbd kbd--dark">Esc</kbd>
@@ -1336,7 +1342,7 @@ export default function POS() {
               </div>
               <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-300">
                 <Package size={16} className="text-amber-400" />
-                <span>{lineCount} item{lineCount === 1 ? '' : 's'} in cart</span>
+                <span>{lineCount} line{lineCount === 1 ? '' : 's'} in cart</span>
                 <span className="mx-1 h-4 w-px bg-slate-700" />
                 <span className="font-bold text-white">KES {money(total)}</span>
               </div>
@@ -1383,7 +1389,7 @@ export default function POS() {
             <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500"><Package size={15} /> Cart lines</div>
               <div className="mt-2 text-2xl font-black text-white">{lineCount}</div>
-              <p className="mt-1 text-xs text-slate-500">Units in this sale</p>
+              <p className="mt-1 text-xs text-slate-500">Separate product lines</p>
             </div>
             <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500"><Wallet size={15} /> Subtotal</div>
@@ -1434,11 +1440,11 @@ export default function POS() {
                         <td className="p-4">
                           <div className="inline-flex items-center rounded-lg border border-slate-600 bg-slate-950">
                             <button className="p-2 text-slate-300 hover:text-white" onClick={() => changeQuantity(item, -1)} aria-label={`Decrease quantity of ${item.name}`}><Minus size={14} /></button>
-                            <input type="number" min="1" max={item.track_inventory ? item.stock_level : undefined} className="w-12 border-0 bg-transparent text-center text-sm font-bold text-white outline-none" value={item.quantity} onChange={(event) => setQuantity(item.id, event.target.value)} aria-label={`Quantity for ${item.name}`} />
+                            <input type="number" min={item.unit_allows_fraction ? '0.001' : '1'} step={item.unit_allows_fraction ? '0.001' : '1'} max={item.track_inventory ? item.stock_level : undefined} className="w-20 border-0 bg-transparent text-center text-sm font-bold text-white outline-none" value={item.quantity} onChange={(event) => setQuantity(item.id, event.target.value)} aria-label={`Quantity for ${item.name}${item.unit_abbreviation ? ` in ${item.unit_abbreviation}` : ''}`} />
                             <button className="p-2 text-slate-300 hover:text-white" onClick={() => changeQuantity(item, 1)} aria-label={`Increase quantity of ${item.name}`}><Plus size={14} /></button>
                           </div>
                         </td>
-                        <td className="p-4 text-right tabular-nums text-slate-300">KES {money(item.price)}</td>
+                        <td className="p-4 text-right tabular-nums text-slate-300">KES {money(item.price)}{item.unit_abbreviation ? ` / ${item.unit_abbreviation}` : ''}</td>
                         <td className="p-4 text-right font-bold tabular-nums text-white">KES {money(getLineTotal(item))}</td>
                         <td className="p-4 text-right"><button className="text-slate-300 hover:text-red-400" onClick={() => removeFromCart(item.id)} aria-label={`Remove ${item.name} from cart`}><Trash2 size={17} /></button></td>
                       </tr>

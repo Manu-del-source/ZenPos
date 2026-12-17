@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Branch, CashMovement, CashSession, Till
+from .models import Branch, CashMovement, CashSession, Till, ZReport
 
 
 @admin.register(Branch)
@@ -58,3 +58,21 @@ class CashMovementAdmin(admin.ModelAdmin):
     list_select_related = ("session", "created_by")
     readonly_fields = [f.name for f in CashMovement._meta.concrete_fields if f.name != "id"]
     date_hierarchy = "created_at"
+
+
+@admin.register(ZReport)
+class ZReportAdmin(admin.ModelAdmin):
+    list_display = ("business_date", "branch", "finalized_by", "finalized_at", "checksum")
+    list_filter = ("organization", "branch", "business_date")
+    search_fields = ("branch__name", "finalized_by__username", "checksum")
+    readonly_fields = [field.name for field in ZReport._meta.concrete_fields]
+    date_hierarchy = "finalized_at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

@@ -9,6 +9,21 @@ file=$(realpath "$1")
 test -s "$file"
 cd "$(dirname "$0")/.."
 compose=(docker compose --env-file .env.production)
+restore_stream() {
+    if [[ $file == *.age ]]; then
+        if [[ -z ${BACKUP_AGE_IDENTITY:-} || ! -r $BACKUP_AGE_IDENTITY ]]; then
+            echo 'Set BACKUP_AGE_IDENTITY to a readable age identity file to restore this archive.' >&2
+            return 2
+        fi
+        command -v age >/dev/null || {
+            echo 'age is required to decrypt this backup.' >&2
+            return 2
+        }
+        age --decrypt --identity "$BACKUP_AGE_IDENTITY" "$file"
+    else
+        cat -- "$file"
+    fi
+}
 running=$("${compose[@]}" ps --status running --services)
 if grep -Eq '^(api|web)$' <<< "$running"; then
     echo 'Stop the API and web first. Refusing to restore while application services run.' >&2
@@ -21,7 +36,7 @@ if [[ $count != 0 ]]; then
     echo 'Refusing to overwrite a nonempty database. Restore into a new installation.' >&2
     exit 1
 fi
-"${compose[@]}" exec -T db pg_restore --list < "$file" > /dev/null
-"${compose[@]}" exec -T db pg_restore --exit-on-error --single-transaction \
-    --no-owner --no-privileges -U zenpos -d zenpos < "$file"
+restore_stream | "${compose[@]}" exec -T db pg_restore --list > /dev/null
+restore_stream | "${compose[@]}" exec -T db pg_restore --exit-on-error --single-transaction \
+    --no-owner --no-privileges -U zenpos -d zenpos
 echo 'Restored. Start the application on the correct release and verify records before serving traffic.'

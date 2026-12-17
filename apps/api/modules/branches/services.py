@@ -39,14 +39,17 @@ def open_cash_session(*, till: Till, actor, opening_cash: Decimal, request=None)
     even if the application check were bypassed.
     """
     till = Till.objects.select_for_update().get(pk=till.pk)
+    from .models import Branch
+    from .zreports import ensure_branch_day_not_finalized
+
+    branch = Branch.objects.select_for_update().get(pk=till.branch_id)
+    ensure_branch_day_not_finalized(branch)
 
     if not till.is_active:
         raise ValidationError({"detail": "This till is deactivated."})
 
     if CashSession.objects.filter(till_id=till.pk, status=CashSession.Status.OPEN).exists():
-        raise ValidationError(
-            {"detail": "This till already has an open cash session."}
-        )
+        raise ValidationError({"detail": "This till already has an open cash session."})
 
     session = CashSession.objects.create(
         till=till,
@@ -147,9 +150,7 @@ def session_cash_totals(session: CashSession) -> dict:
         "cash_drops": Decimal("0.00"),
     }
     for row in (
-        session.movements.values("movement_type", "source")
-        .annotate(total=Sum("amount"))
-        .order_by()
+        session.movements.values("movement_type", "source").annotate(total=Sum("amount")).order_by()
     ):
         movement_type = row["movement_type"]
         source = row["source"]

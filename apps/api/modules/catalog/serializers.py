@@ -11,6 +11,7 @@ from .models import (
     ProductBarcode,
     TaxRate,
     Unit,
+    WeightedBarcodeFormat,
 )
 
 
@@ -84,6 +85,7 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
     category_name = serializers.ReadOnlyField(source="category.name")
     brand_name = serializers.ReadOnlyField(source="brand.name")
     unit_abbreviation = serializers.ReadOnlyField(source="unit.abbreviation")
+    unit_allows_fraction = serializers.BooleanField(source="unit.allows_fraction", read_only=True)
     tax_rate_name = serializers.ReadOnlyField(source="tax_rate.name")
     tax_rate_rate = serializers.SerializerMethodField()
     tax_rate_is_inclusive = serializers.SerializerMethodField()
@@ -107,6 +109,7 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             "brand_name",
             "unit",
             "unit_abbreviation",
+            "unit_allows_fraction",
             "tax_rate",
             "tax_rate_name",
             "tax_rate_rate",
@@ -115,6 +118,8 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             "cost_price",
             "low_stock_threshold",
             "track_inventory",
+            "sale_by_weight",
+            "weighted_barcode_code",
             "is_active",
             "stock_level",
             "barcodes",
@@ -131,6 +136,29 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             "created_at",
             "updated_at",
         )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        unit = attrs.get("unit", getattr(self.instance, "unit", None))
+        sale_by_weight = attrs.get(
+            "sale_by_weight", getattr(self.instance, "sale_by_weight", False)
+        )
+        code = attrs.get(
+            "weighted_barcode_code", getattr(self.instance, "weighted_barcode_code", "")
+        )
+        if sale_by_weight and (unit is None or not unit.allows_fraction):
+            raise serializers.ValidationError(
+                {"unit": "Weighted products require a unit that allows fractional quantities."}
+            )
+        if sale_by_weight and not code:
+            raise serializers.ValidationError(
+                {"weighted_barcode_code": "A weighted barcode product code is required."}
+            )
+        if code and not code.isdigit():
+            raise serializers.ValidationError(
+                {"weighted_barcode_code": "Use digits only for the scale product code."}
+            )
+        return attrs
 
     def validate_barcode(self, value):
         organization_id = getattr(self.request_user, "organization_id", None)
@@ -191,3 +219,64 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             )
 
         return product
+
+
+class WeightedBarcodeFormatSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = WeightedBarcodeFormat
+        fields = (
+            "id",
+            "name",
+            "barcode_length",
+            "prefix",
+            "product_code_start",
+            "product_code_length",
+            "quantity_start",
+            "quantity_length",
+            "quantity_decimal_places",
+            "verify_ean13_check_digit",
+            "is_active",
+        )
+        read_only_fields = ("id",)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        defaults = {
+            "barcode_length": 13,
+            "prefix": "",
+            "product_code_start": 2,
+            "product_code_length": 5,
+            "quantity_start": 7,
+            "quantity_length": 5,
+            "quantity_decimal_places": 3,
+            "verify_ean13_check_digit": False,
+        }
+        values = {
+            key: attrs.get(key, getattr(self.instance, key, default))
+            for key, default in defaults.items()
+        }
+        code_end = values["product_code_start"] + values["product_code_length"]
+        quantity_end = values["quantity_start"] + values["quantity_length"]
+        if values["prefix"] and not values["prefix"].isdigit():
+            raise serializers.ValidationError(
+                {"prefix": "Scale barcode prefixes must contain digits only."}
+            )
+        if code_end > values["barcode_length"] or quantity_end > values["barcode_length"]:
+            raise serializers.ValidationError(
+                "Barcode fields must fit within the configured barcode length."
+            )
+        if set(range(values["product_code_start"], code_end)) & set(
+            range(values["quantity_start"], quantity_end)
+        ):
+            raise serializers.ValidationError("Product code and quantity positions cannot overlap.")
+        if values["product_code_start"] < len(values["prefix"]) or values["quantity_start"] < len(
+            values["prefix"]
+        ):
+            raise serializers.ValidationError(
+                "Product and quantity fields cannot overlap the barcode prefix."
+            )
+        if values["quantity_decimal_places"] > values["quantity_length"]:
+            raise serializers.ValidationError(
+                {"quantity_decimal_places": "Precision cannot exceed the quantity digits."}
+            )
+        return attrs

@@ -14,8 +14,17 @@ from .models import Product, ProductBarcode, Unit
 from .serializers import ProductSerializer
 
 COLUMNS = (
-    "name", "sku", "barcode", "price", "cost_price", "unit_abbreviation",
-    "low_stock_threshold", "track_inventory", "is_active",
+    "name",
+    "sku",
+    "barcode",
+    "price",
+    "cost_price",
+    "unit_abbreviation",
+    "low_stock_threshold",
+    "track_inventory",
+    "is_active",
+    "sale_by_weight",
+    "weighted_barcode_code",
 )
 REQUIRED_COLUMNS = {"name", "barcode", "price", "cost_price"}
 MAX_ROWS = 500
@@ -62,9 +71,7 @@ def validate_rows(rows, organization, request):
             organization=organization, barcode__in=[row["barcode"] for _, row in rows]
         ).values_list("barcode", flat=True)
     )
-    units = dict(
-        Unit.objects.filter(organization=organization).values_list("abbreviation", "pk")
-    )
+    units = dict(Unit.objects.filter(organization=organization).values_list("abbreviation", "pk"))
     errors = []
     valid = []
     seen = set()
@@ -140,6 +147,7 @@ def safe_cell(value):
 
 def export_rows(organization):
     """Stream the active (not archived) organization catalogue, not stock totals."""
+
     class Echo:
         def write(self, value):
             return value
@@ -154,14 +162,18 @@ def export_rows(organization):
     )
     for product in products.iterator(chunk_size=200):
         primary = next((code.barcode for code in product.barcodes.all() if code.is_primary), "")
-        yield writer.writerow([
-            safe_cell(product.name),
-            safe_cell(product.sku),
-            safe_cell(primary),
-            str(product.price),
-            str(product.cost_price),
-            safe_cell(product.unit.abbreviation if product.unit_id else ""),
-            product.low_stock_threshold,
-            str(product.track_inventory).lower(),
-            str(product.is_active).lower(),
-        ])
+        yield writer.writerow(
+            [
+                safe_cell(product.name),
+                safe_cell(product.sku),
+                safe_cell(primary),
+                str(product.price),
+                str(product.cost_price),
+                safe_cell(product.unit.abbreviation if product.unit_id else ""),
+                product.low_stock_threshold,
+                str(product.track_inventory).lower(),
+                str(product.is_active).lower(),
+                str(product.sale_by_weight).lower(),
+                safe_cell(product.weighted_barcode_code),
+            ]
+        )

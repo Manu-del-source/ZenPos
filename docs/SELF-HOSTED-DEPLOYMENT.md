@@ -94,18 +94,46 @@ bash scripts/backup.sh
 ```
 
 The script uses `pg_dump` custom format, validates the archive with `pg_restore
---list`, and publishes a complete private file in `backups/`; it removes only
-its own dumps older than 14 days. Schedule it daily (example cron, replacing
-`/opt/zenpos` with the actual checkout):
+--list`, and publishes a complete private file in `backups/`; local retention
+defaults to 14 days. `BACKUP_RETENTION_DAYS` makes local retention
+configurable, and `BACKUP_DIR` selects another private local directory. Install
+the open source `age` utility to encrypt before publish and `rclone` to upload
+encrypted archives off-host:
+
+```bash
+BACKUP_RETENTION_DAYS=30 \
+BACKUP_AGE_RECIPIENT='age1client-approved-public-recipient' \
+BACKUP_RCLONE_DESTINATION='client-remote:zenpos-backups' \
+bash scripts/backup.sh
+```
+
+When an off-host destination is set, encryption is required and the upload must
+succeed for the command to return success. A failed upload leaves the validated
+encrypted local archive in place and returns an error so the scheduler can
+alert the operator. Configure `rclone` for the same restricted service account
+that runs the job; protect its config file as a credential. The recipient is a
+public encryption key. Keep the matching private age identity separately in
+the client's password manager or recovery store, never on the VPS. Remote
+retention belongs to the chosen storage destination and is not deleted by this
+script.
+
+Schedule the job daily (replace `/opt/zenpos` and the values with the client's
+approved paths and keys). Configure local cron mail delivery before relying on
+`MAILTO` for failure alerts:
 
 ```cron
+MAILTO=ops@client.example
+BACKUP_RETENTION_DAYS=30
+BACKUP_AGE_RECIPIENT=age1client-approved-public-recipient
+BACKUP_RCLONE_DESTINATION=client-remote:zenpos-backups
 15 2 * * * cd /opt/zenpos && /bin/bash scripts/backup.sh
 ```
 
-The cron user must have authorized Docker access. Capture and alert on cron
-failures, monitor backup size and free disk space, and configure encrypted
-copy to independent off-VPS storage with retention approved by the client.
-Local backups alone do not protect against VPS loss. Securely back up the
+The cron user must have authorized Docker access, an age recipient, and the
+restricted rclone configuration. Confirm the cron host can deliver mail or
+connect a client-approved alerting hook; otherwise cron failures will not
+notify an operator. Monitor backup size and free disk space. A local archive
+alone does not protect against VPS loss. Securely back up the
 .env.production file separately, along with the matching release commit and
 certificate recovery instructions. Never publish either backups or secrets.
 
@@ -118,6 +146,16 @@ docker compose --env-file .env.production up -d --wait db
 bash scripts/restore.sh /absolute/path/to/backup.dump --confirm-empty-database
 docker compose --env-file .env.production up -d --build --wait --wait-timeout 300
 ```
+
+For an encrypted archive, install `age` and pass the separately stored
+identity-file path only for the restore command:
+
+```bash
+BACKUP_AGE_IDENTITY=/secure/recovery/zenpos-age-identity.txt \
+  bash scripts/restore.sh /absolute/path/to/backup.dump.age --confirm-empty-database
+```
+
+The script decrypts to a pipe and does not write a plaintext dump to disk.
 
 The restore refuses a database containing user relations or a running API/web.
 It does not drop tables or volumes. Reconcile order counts, sales, stock,
@@ -162,6 +200,22 @@ health monitor and disk-space/backup-failure alerts. Review pending payment
 reconciliation and expiry on a documented schedule using the existing payment
 runbook. For outages, pause sales or follow the approved offline/recovery
 process; do not manually mark an unverified M-Pesa transaction as paid.
+
+Schedule the read-only inventory ledger check daily after trading closes, and
+alert on a nonzero exit:
+
+```bash
+docker compose --env-file .env.production exec -T api \
+  python manage.py check_inventory_integrity
+```
+
+The command checks branch stock against movement-chain equations, balances and
+organization scope. Some balances predate the movement ledger, so it uses the
+first recorded movement's before-balance as the opening baseline and leaves
+balances with no movements untouched. It does not change stock or repair
+discrepancies. Investigate and correct an issue through an authorized stock
+count or reversing movement, then retain the command output with the incident
+record.
 
 Before handing over a live shop:
 

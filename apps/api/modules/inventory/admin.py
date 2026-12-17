@@ -65,6 +65,16 @@ class BranchStockAdmin(admin.ModelAdmin):
     list_filter = ("branch",)
     search_fields = ("product__name", "branch__name")
     list_select_related = ("branch", "product", "organization")
+    readonly_fields = ("branch", "product", "quantity", "organization")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class StockTransferLineInline(admin.TabularInline):

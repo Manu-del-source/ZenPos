@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import api, { apiError } from '../services/api';
 import toast from 'react-hot-toast';
 
-const TEMPLATE = 'name,sku,barcode,price,cost_price,unit_abbreviation,low_stock_threshold,track_inventory,is_active\r\n';
+const TEMPLATE = 'name,sku,barcode,price,cost_price,unit_abbreviation,low_stock_threshold,track_inventory,is_active,sale_by_weight,weighted_barcode_code\r\n';
 const MAX_FILE_BYTES = 500000;
 
 function downloadCsv(content, name) {
@@ -176,6 +176,60 @@ export function LowStockAlerts() {
   );
 }
 
+export function WeightedBarcodeSettings() {
+  const [format, setFormat] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    api.get('/products/weighted-barcode-format/')
+      .then(({ data }) => {
+        if (!cancelled) setFormat(data || {
+          name: 'Default scale label', barcode_length: 13, prefix: '',
+          product_code_start: 2, product_code_length: 5,
+          quantity_start: 7, quantity_length: 5, quantity_decimal_places: 3,
+          verify_ean13_check_digit: false, is_active: true,
+        });
+      })
+      .catch((err) => { if (!cancelled) setError(apiError(err, 'Could not load the scale barcode format.')); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  async function save(event) {
+    event.preventDefault();
+    if (!format || saving) return;
+    setSaving(true); setError('');
+    try {
+      const { data } = await api.put('/products/weighted-barcode-format/', format);
+      setFormat(data);
+      toast.success('Weighted barcode format saved');
+    } catch (err) { setError(apiError(err, 'Could not save the scale barcode format.')); }
+    finally { setSaving(false); }
+  }
+
+  if (loading) return <p role="status" className="text-sm text-slate-600">Loading scale barcode settings…</p>;
+  if (!format) return error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null;
+  const numberFields = [
+    ['barcode_length', 'Barcode length'], ['product_code_start', 'Product code start index'],
+    ['product_code_length', 'Product code digits'], ['quantity_start', 'Quantity start index'],
+    ['quantity_length', 'Quantity digits'], ['quantity_decimal_places', 'Quantity decimal places'],
+  ];
+  return <form onSubmit={save} className="space-y-3 rounded-xl border border-[#E4DED3] bg-white p-4">
+    <h3 className="font-bold">Weighted barcode format</h3>
+    <p className="text-xs text-slate-600">Match the scale label settings. Positions start at zero; product codes must match each weighted product’s scale code. This parser does not infer or guess other barcode layouts.</p>
+    <label className="block text-sm">Format name<input className="input mt-1 w-full" value={format.name} maxLength={80} onChange={(e) => setFormat({ ...format, name: e.target.value })} /></label>
+    <label className="block text-sm">Required prefix<input className="input mt-1 w-full" value={format.prefix} maxLength={8} onChange={(e) => setFormat({ ...format, prefix: e.target.value })} /></label>
+    <div className="grid gap-3 sm:grid-cols-2">{numberFields.map(([key, label]) => <label key={key} className="block text-sm">{label}<input className="input mt-1 w-full" type="number" min={key.endsWith('_start') || key === 'quantity_decimal_places' ? 0 : 1} max={key === 'quantity_decimal_places' ? 3 : undefined} value={format[key]} onChange={(e) => setFormat({ ...format, [key]: Number(e.target.value) })} /></label>)}</div>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={format.verify_ean13_check_digit} onChange={(e) => setFormat({ ...format, verify_ean13_check_digit: e.target.checked })} /> Verify EAN-13 check digit</label>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={format.is_active} onChange={(e) => setFormat({ ...format, is_active: e.target.checked })} /> Enable weighted barcode parsing</label>
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    <button className="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save barcode format'}</button>
+  </form>;
+}
+
 export default function CatalogueTools({ user, canCreate, canUpdate, onImported }) {
   const [panel, setPanel] = useState('');
   const permissions = user.permissions || [];
@@ -185,9 +239,11 @@ export default function CatalogueTools({ user, canCreate, canUpdate, onImported 
       <div className="mb-4 flex flex-wrap gap-2">
         {canCreate && <button className="btn-secondary" onClick={() => setPanel(panel === 'import' ? '' : 'import')}>CSV catalogue</button>}
         {canSeeAlerts && <button className="btn-secondary" onClick={() => setPanel(panel === 'alerts' ? '' : 'alerts')}>Low-stock alerts</button>}
+        {canUpdate && <button className="btn-secondary" onClick={() => setPanel(panel === 'weighted' ? '' : 'weighted')}>Weighted barcode format</button>}
       </div>
       {panel === 'import' && <CatalogueImport canExport={canUpdate} onImported={onImported} />}
       {panel === 'alerts' && <LowStockAlerts />}
+      {panel === 'weighted' && canUpdate && <WeightedBarcodeSettings />}
     </>
   );
 }

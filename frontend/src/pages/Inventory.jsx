@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import CatalogueTools from './CatalogueTools';
 import { Package, Plus, Pencil, Trash2, Search } from 'lucide-react';
 
-const emptyForm = { name: '', sku: '', barcode: '', price: '', cost_price: '', stock_level: '', unit: '', low_stock_threshold: 10, track_inventory: true, is_active: true };
+const emptyForm = { name: '', sku: '', barcode: '', price: '', cost_price: '', stock_level: '', unit: '', low_stock_threshold: 10, track_inventory: true, is_active: true, sale_by_weight: false, weighted_barcode_code: '' };
 
 const Inventory = ({ user = {} }) => {
   const permissions = Array.isArray(user.permissions) ? user.permissions : [];
@@ -29,6 +29,7 @@ const Inventory = ({ user = {} }) => {
   const [unitSaving, setUnitSaving] = useState(false);
   const [stockEdited, setStockEdited] = useState(false);
   const [saving, setSaving] = useState(false);
+  const selectedUnitAllowsFraction = Boolean(units.find((row) => row.id === formData.unit)?.allows_fraction);
 
   useEffect(() => {
     if (!showModal) return undefined;
@@ -94,6 +95,8 @@ const Inventory = ({ user = {} }) => {
       unit: product.unit || '',
       low_stock_threshold: product.low_stock_threshold ?? 10,
       track_inventory: product.track_inventory ?? true, is_active: product.is_active ?? true,
+      sale_by_weight: product.sale_by_weight ?? false,
+      weighted_barcode_code: product.weighted_barcode_code || '',
     } : { ...emptyForm });
     setShowModal(true);
   };
@@ -108,6 +111,8 @@ const Inventory = ({ user = {} }) => {
         price: Number(formData.price), cost_price: Number(formData.cost_price),
         low_stock_threshold: Number(formData.low_stock_threshold),
         track_inventory: formData.track_inventory, is_active: formData.is_active,
+        sale_by_weight: formData.sale_by_weight,
+        weighted_barcode_code: formData.weighted_barcode_code.trim(),
         unit: formData.unit || null,
       };
       if (!payload.name || payload.price <= 0 || payload.cost_price < 0) {
@@ -170,7 +175,7 @@ const Inventory = ({ user = {} }) => {
         </tr></thead><tbody className="divide-y divide-slate-800">
           {products.map((p) => <tr key={p.id} className="group border-t border-[#EEE9DF] transition-colors hover:bg-[#FFFCF7]">
             <td className="p-5"><div className="font-bold text-[#171715] group-hover:text-blue-600">{p.name}</div><div className="text-[10px] text-slate-500 font-mono mt-1 uppercase tracking-wider">{p.sku || 'NO SKU'}</div></td>
-            <td className="p-5 text-right font-black text-[#171715]">KES {Number(p.price).toLocaleString()}</td>
+            <td className="p-5 text-right font-black text-[#171715]">KES {Number(p.price).toLocaleString()}{p.unit_abbreviation ? <span className="ml-1 text-xs font-medium text-slate-500">/ {p.unit_abbreviation}</span> : null}</td>
             <td className="p-5 text-right"><span className={`inline-flex rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-wider ${Number(p.stock_level || 0) <= Number(p.low_stock_threshold || 0) ? "border-amber-200 bg-amber-50 text-amber-700" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>{p.stock_level} {p.unit_abbreviation || 'units'}</span></td>
             {canManageProducts && <td className="p-5 text-center"><div className="flex justify-center space-x-2">
               {canUpdateProducts && <button onClick={() => handleOpenModal(p)} aria-label={`Edit ${p.name}`} className="rounded-lg border border-[#E4DED3] bg-white p-2 text-[#756F66] transition hover:border-[#FF5938] hover:text-[#171715]"><Pencil size={16} /></button>}
@@ -234,6 +239,20 @@ const Inventory = ({ user = {} }) => {
             </div>}
             {unitError && <p role="alert" className="text-sm text-red-500">{unitError}</p>}
           </div>
+          {selectedUnitAllowsFraction && (canUpdateProducts || canCreateProducts) && <div className="space-y-3 rounded-xl border border-[#E4DED3] bg-white p-4">
+            <label className="flex items-center gap-3 text-sm font-semibold text-[#171715]">
+              <input type="checkbox" disabled={saving || unitSaving} checked={formData.sale_by_weight}
+                onChange={(e) => setFormData((prev) => ({ ...prev, sale_by_weight: e.target.checked }))} />
+              Sell by weight and accept scale barcodes
+            </label>
+            {formData.sale_by_weight && <label className="block text-xs font-bold text-slate-600">
+              Scale product code
+              <input className="input mt-1 w-full" inputMode="numeric" maxLength={16} value={formData.weighted_barcode_code}
+                disabled={saving || unitSaving}
+                onChange={(e) => setFormData((prev) => ({ ...prev, weighted_barcode_code: e.target.value.replace(/\D/g, '') }))} />
+              <span className="mt-1 block font-normal">Use the product code embedded in the configured scale label format.</span>
+            </label>}
+          </div>}
           <div className="flex space-x-3 pt-4"><button type="button" disabled={saving || unitSaving} onClick={() => setShowModal(false)} className="flex-1 bg-slate-800 text-slate-400 py-4 rounded-2xl font-bold uppercase">Discard</button>
             <button type="submit" disabled={saving || unitSaving || Boolean(newUnit)} className="flex-1 bg-blue-600 text-white py-4 rounded-2xl font-black uppercase">{saving ? 'Saving…' : 'Save Item'}</button></div>
           {(canUpdateProducts || canCreateProducts) && <label className="flex items-center gap-3 text-sm text-slate-300">

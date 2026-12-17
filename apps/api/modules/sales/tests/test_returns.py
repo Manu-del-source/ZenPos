@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 
+from modules.catalog.models import Unit
 from modules.core.models import AuditLog
 from modules.inventory.models import InventoryMovement
 from modules.payments.models import Payment
@@ -29,6 +30,37 @@ def _sell(client, product, quantity=2):
 
 
 class TestReturns:
+    def test_fractional_return_refunds_and_restock_the_exact_quantity(
+        self, authenticated_client, supervisor_client, product, organization
+    ):
+        unit = Unit.objects.create(
+            organization=organization, name="Kilogram", abbreviation="kg", allows_fraction=True
+        )
+        product.unit = unit
+        product.save(update_fields=["unit", "updated_at"])
+        sale = _sell(authenticated_client, product, "0.500")
+        item_id = sale["items"][0]["id"]
+
+        requested = authenticated_client.post(
+            f"{SALES_URL}{sale['id']}/returns/",
+            {
+                "reason": "CUSTOMER_CHANGE",
+                "refund_method": "CASH",
+                "lines": [{"sale_item": item_id, "quantity": "0.125", "restock": True}],
+            },
+            format="json",
+        )
+        assert requested.status_code == 200, requested.data
+        assert Decimal(requested.data["refund_amount"]) == Decimal("12.50")
+
+        completed = supervisor_client.post(f"{RETURNS_URL}{requested.data['id']}/complete/")
+        assert completed.status_code == 200, completed.data
+        movement = InventoryMovement.objects.get(
+            reference_id=str(requested.data["id"]),
+            movement_type=InventoryMovement.MovementType.RETURN,
+        )
+        assert movement.quantity == Decimal("0.125")
+
     def test_cannot_return_more_than_sold(self, authenticated_client, product):
         sale = _sell(authenticated_client, product, 2)
         item_id = sale["items"][0]["id"]
@@ -75,9 +107,7 @@ class TestReturns:
             reference_id=str(ret_id),
             movement_type=InventoryMovement.MovementType.RETURN,
         ).exists()
-        assert Payment.objects.filter(
-            sale_id=sale["id"], status=Payment.Status.REFUNDED
-        ).exists()
+        assert Payment.objects.filter(sale_id=sale["id"], status=Payment.Status.REFUNDED).exists()
         assert AuditLog.objects.filter(action="refund.completed", entity_id=str(ret_id)).exists()
 
         # Duplicate complete is a no-op on inventory.
@@ -91,7 +121,12 @@ class TestReturns:
         [("MPESA", "CASH"), ("CASH", "MPESA")],
     )
     def test_unpaid_sale_or_unverified_mpesa_refund_does_not_complete(
-        self, authenticated_client, supervisor_client, product, payment_method, refund_method,
+        self,
+        authenticated_client,
+        supervisor_client,
+        product,
+        payment_method,
+        refund_method,
     ):
         created = authenticated_client.post(
             SALES_URL,
@@ -105,7 +140,8 @@ class TestReturns:
         requested = authenticated_client.post(
             f"{SALES_URL}{sale['id']}/returns/",
             {
-                "reason": "OTHER", "refund_method": refund_method,
+                "reason": "OTHER",
+                "refund_method": refund_method,
                 "lines": [{"sale_item": sale["items"][0]["id"], "quantity": 1}],
             },
             format="json",
@@ -170,9 +206,7 @@ class TestReturns:
         response = authenticated_client.post(f"{RETURNS_URL}{requested.data['id']}/complete/")
         assert response.status_code == 403
 
-    def test_rival_cannot_see_return(
-        self, authenticated_client, rival_user, product
-    ):
+    def test_rival_cannot_see_return(self, authenticated_client, rival_user, product):
         sale = _sell(authenticated_client, product, 1)
         item_id = sale["items"][0]["id"]
         requested = authenticated_client.post(

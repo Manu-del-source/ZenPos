@@ -172,3 +172,15 @@ def test_hybrid_cash_trading_day(
     assert Decimal(totals["cash_refunds"]) == Decimal("100.00")
     assert Decimal(totals["expected_cash"]) == Decimal("850.00")
     assert Decimal(totals["cash_variance"]) == 0
+
+    finalized = post(
+        management,
+        SESSIONS + "z-report/",
+        201,
+        branch=str(branch.pk),
+        date=params["date"],
+    )
+    assert finalized["snapshot"]["report_type"] == "Z"
+    assert finalized["snapshot"]["sales"]["total"] == "450.00"
+    assert finalized["snapshot"]["returns"]["total"] == "100.00"
+    assert finalized["snapshot"]["cash"]["expected_closing"] == "850.00"

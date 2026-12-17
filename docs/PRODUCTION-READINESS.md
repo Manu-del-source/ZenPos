@@ -8,7 +8,7 @@ what is **blocked** on physical hardware, live payment credentials, client
 configuration or manual acceptance testing.
 
 Status is based on repository implementation and automated checks as of
-2026-12-16. A checked item is not a substitute for client-environment
+2026-12-17. A checked item is not a substitute for client-environment
 acceptance. The final GO decision remains conditional on the handover checklist
 and successful rehearsal on the client's own VPS, data and hardware.
 
@@ -114,7 +114,10 @@ enforced on every new endpoint.
 - [ ] Discounts and loyalty integration at POS (loyalty accrual/reversal
       already implemented; discount entry and approval pending).
 - [x] Cashier shifts, cash sessions, drawer movements, variance review.
-- [ ] End-of-day (Z) report and shift closeout report export.
+- [x] X live preview and one-time immutable branch-day Z report, with CSV
+      export and browser print/Save as PDF (PR #72). The Z report is an
+      operational closeout, not a statutory receipt or KRA/eTIMS submission.
+- [ ] Shift closeout report export.
 - [ ] Receipt and barcode label printing (thermal receipts exist; label
       layouts/printing pending; USB direct printing tracked separately).
 - [x] Create-only bulk product CSV import/export with dry-run, per-row
@@ -164,8 +167,14 @@ enforced on every new endpoint.
 - [x] Audit logging on state changes with sensitive-field redaction.
 - [x] API runtime dependency audit with `pip-audit` and frontend high-severity
       dependency audit with `npm audit` in CI.
-- [ ] Database integrity review: constraints for split bills/items, backup of
-      audit records, periodic integrity check command.
+- [x] Read-only `check_inventory_integrity` command verifies branch stock
+      balances against movement continuity, before/delta/after equations and
+      organization scope.
+- [x] Inventory movements reject model and queryset updates/deletes; branch
+      stock balances are read-only in Django admin.
+- [ ] Broader database integrity review: split-bill constraints, audit record
+      backup and checks for payment/sale reconciliation.
+- [ ] Configure and alert on the periodic integrity check in each client VPS.
 
 ---
 
@@ -187,22 +196,26 @@ destination or monitoring have been configured.
       secrets, host configuration and provider credentials.
 - [x] PostgreSQL backup and restore scripts; Compose smoke workflow creates a
       backup and restores it into an isolated empty database.
+- [x] Configurable local retention, optional age encryption and rclone upload
+      (off-host uploads require encryption); stubbed tooling regression tests.
 - [x] Deployment migrations and documented initial operator onboarding.
 - [x] Installation, upgrade, rollback, backup, restore and recovery runbook in
       `docs/SELF-HOSTED-DEPLOYMENT.md`.
 - [!] Client-specific VPS provisioning, DNS, trusted TLS certificate,
-      encrypted off-host backup destination, backup schedule/alerts, monitoring
-      and recovery rehearsal remain external handover tasks.
+      age/rclone recipient and destination setup, cron schedule/mail delivery,
+      monitoring and recovery rehearsal remain external handover tasks.
 
 ---
 
 ## Phase 6 — Acceptance testing
 
-- [ ] Automated acceptance tests: full supermarket sale → return → shift
-      closeout; full restaurant flow: table → order → kitchen rounds → partial
-      ready/serve → transfer → split bill → checkout → receipt.
-- [ ] Hybrid organisation smoke test (retail + restaurant departments on one
-      branch).
+- [ ] Full supermarket acceptance test including weighted sale, manual
+      M-Pesa, mixed tender, return, inventory reconciliation and Z closeout.
+- [ ] Full restaurant acceptance test including reservations/QR, kitchen
+      rounds, recipe stock, transfer, cancellations, split bills and closeout.
+- [x] Automated hybrid cash trading-day regression: retail sale/return,
+      restaurant kitchen rounds and split bills, receipts, shift reconciliation
+      and immutable Z snapshot (`test_hybrid_cash_trading_day`).
 - [ ] Mobile responsiveness pass on POS, restaurant orders, kitchen display.
 - [ ] Cashier terminal, kitchen display and manager report walkthroughs.
 - [ ] Permission matrix verification for all seeded roles.

@@ -45,6 +45,29 @@ def test_csv_validate_and_create(manager_client, organization):
     assert Product.objects.filter(organization=organization).count() == 1
 
 
+def test_csv_import_and_export_preserve_weighted_product_fields(manager_client, organization):
+    Unit.objects.create(
+        organization=organization, name="Kilogram", abbreviation="kg", allows_fraction=True
+    )
+    header = (
+        "name,sku,barcode,price,cost_price,unit_abbreviation,sale_by_weight,weighted_barcode_code\n"
+    )
+    response = submit(
+        manager_client,
+        header + "Apples,APPLES,000125,250,100,kg,true,12345\n",
+        dry_run=False,
+    )
+    assert response.status_code == 200, response.data
+    product = Product.objects.get(organization=organization)
+    assert product.sale_by_weight is True
+    assert product.weighted_barcode_code == "12345"
+
+    exported = manager_client.get(EXPORT)
+    rows = list(csv.DictReader(StringIO(b"".join(exported.streaming_content).decode())))
+    assert rows[0]["sale_by_weight"] == "true"
+    assert rows[0]["weighted_barcode_code"] == "12345"
+
+
 def test_csv_invalid_rows_are_atomic(manager_client, organization):
     source = HEADER + "Milk,MILK,001,100,70,,3\nBad,BAD,002,0,-2,kg,2\n"
     response = submit(manager_client, source, dry_run=False)
@@ -72,9 +95,7 @@ def test_csv_is_tenant_scoped_and_export_safe(
     ProductBarcode.objects.create(
         organization=other_organization, product=foreign_product, barcode="777", is_primary=True
     )
-    result = submit(
-        manager_client, "name,barcode,price,cost_price\n=1+1,777,10,5\n", dry_run=False
-    )
+    result = submit(manager_client, "name,barcode,price,cost_price\n=1+1,777,10,5\n", dry_run=False)
     assert result.status_code == 200, result.data
     archived = make_product(name="Archived")
     archived.soft_delete()
