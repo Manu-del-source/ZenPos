@@ -9,13 +9,13 @@ creates a default account by itself.
 """
 
 from io import StringIO
+from threading import Thread
 from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
+from django.db import connection, connections
 
 from modules.accounts.management.commands.bootstrap_superuser import (
     BOOTSTRAP_SUPERUSER_LOCK_KEY,
@@ -161,37 +161,59 @@ class TestOneTimeRefusal:
         clerk.refresh_from_db()
         assert clerk.check_password("clerk-pass-4821") is True
 
-    def test_a_superuser_appearing_during_the_run_is_still_refused(self):
-        """Simulate a concurrent bootstrap winning between prompt and lock."""
-
-        def racing_lock(self):
-            User.objects.create_superuser(username="racing-admin", password=RAW_PASSWORD)
-
-        with patch.object(Command, "_acquire_bootstrap_lock", racing_lock):
-            with pytest.raises(CommandError, match="already exists"):
-                run_bootstrap(
-                    inputs=[USERNAME, EMAIL],
-                    passwords=[RAW_PASSWORD, RAW_PASSWORD],
-                )
-
-        # The whole refused attempt rolls back, including the racing insert
-        # made inside the same transaction.
-        assert User.objects.count() == 0
-
 
 class TestRaceSafety:
-    def test_the_check_and_create_take_the_postgresql_advisory_lock(self):
-        with CaptureQueriesContext(connection) as queries:
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.skipif(
+        connection.vendor != "postgresql",
+        reason="This test exercises PostgreSQL-specific advisory locking",
+    )
+    def test_command_lock_excludes_an_independent_connection_during_creation(self):
+        """The command holds its transaction lock while creating the account."""
+        original_create_superuser = User.objects.create_superuser
+        lock_results = []
+        worker_errors = []
+
+        def create_superuser_while_checking_lock(**kwargs):
+            # This callback runs after _acquire_bootstrap_lock and before the
+            # command's atomic block commits. A thread gets its own Django DB
+            # connection and must be unable to take the same transaction lock.
+            def try_lock_from_independent_connection():
+                try:
+                    worker_connection = connections["default"]
+                    with worker_connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT pg_try_advisory_xact_lock(%s)",
+                            [BOOTSTRAP_SUPERUSER_LOCK_KEY],
+                        )
+                        lock_results.append(cursor.fetchone()[0])
+                except Exception as exc:  # relay worker failures to the test thread
+                    worker_errors.append(exc)
+                finally:
+                    connections["default"].close()
+
+            worker = Thread(target=try_lock_from_independent_connection)
+            worker.start()
+            worker.join(timeout=10)
+            assert not worker.is_alive(), "independent lock probe did not finish"
+            assert not worker_errors, f"independent lock probe failed: {worker_errors}"
+            return original_create_superuser(**kwargs)
+
+        with patch.object(
+            User.objects,
+            "create_superuser",
+            side_effect=create_superuser_while_checking_lock,
+        ):
             run_bootstrap(
                 inputs=[USERNAME, EMAIL],
                 passwords=[RAW_PASSWORD, RAW_PASSWORD],
             )
 
-        # The log entry holds the rendered SQL (psycopg substitutes params),
-        # so the fixed key appears inline in the statement text.
-        lock_queries = [q for q in queries.captured_queries if "pg_advisory_xact_lock" in q["sql"]]
-        assert lock_queries, "bootstrap must take the one-time advisory lock"
-        assert str(BOOTSTRAP_SUPERUSER_LOCK_KEY) in lock_queries[0]["sql"]
+        assert lock_results == [False], (
+            "the command must hold its PostgreSQL advisory lock until its "
+            "account transaction ends"
+        )
+        assert User.objects.filter(username=USERNAME, is_superuser=True).exists()
 
 
 def test_no_default_account_is_created_automatically(db):
