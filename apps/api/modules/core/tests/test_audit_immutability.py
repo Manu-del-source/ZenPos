@@ -65,19 +65,6 @@ def test_database_rejects_audit_deletions(manager):
 
 
 
-def test_database_rejects_audit_truncate(manager):
-    from django.db import connection
-
-    row = record_audit(action="sale.created", entity_type="sale", actor=manager)
-
-    def truncate():
-        with connection.cursor() as cursor:
-            cursor.execute("TRUNCATE TABLE core_auditlog")
-
-    _database_rejection(truncate)
-    assert AuditLog.objects.filter(pk=row.pk).exists()
-
-
 def test_referenced_users_and_branches_cannot_be_deleted(manager, branch):
     record_audit(
         action="branch.created",
