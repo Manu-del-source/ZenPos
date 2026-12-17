@@ -23,7 +23,7 @@ FUNCTIONS = (
         v_item_quantity integer;
         v_item_status varchar(12);
         v_allocated bigint;
-        v_excluded_id bigint;
+        v_excluded_id uuid;
     BEGIN
         IF TG_OP <> 'INSERT' THEN
             SELECT order_id INTO v_old_bill_order
