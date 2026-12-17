@@ -18,7 +18,7 @@ from .closeout import (
     report_summary,
     session_row,
 )
-from .models import Branch, CashSession, Till
+from .models import Branch, CashSession, Till, ZReport
 from .serializers import (
     BranchSerializer,
     CashSessionSerializer,
@@ -34,6 +34,13 @@ from .services import (
     reconciliation_for,
     record_cash_movement,
     review_cash_session,
+)
+from .zreports import (
+    build_x_snapshot,
+    business_date_for,
+    finalize_z_report,
+    report_payload,
+    z_csv_rows,
 )
 
 
@@ -187,9 +194,7 @@ class TillViewSet(BranchScopedMixin, viewsets.ModelViewSet):
             )
 
     def destroy(self, request, *args, **kwargs):
-        raise MethodNotAllowed(
-            "DELETE", detail="Tills are deactivated, not deleted."
-        )
+        raise MethodNotAllowed("DELETE", detail="Tills are deactivated, not deleted.")
 
 
 class CashSessionViewSet(
@@ -337,8 +342,10 @@ class CashSessionViewSet(
         start, end = day_bounds(day, zone)
         sessions = annotate_movements(
             self.get_queryset().filter(
-                branch=branch, status=CashSession.Status.CLOSED,
-                closed_at__gte=start, closed_at__lt=end,
+                branch=branch,
+                status=CashSession.Status.CLOSED,
+                closed_at__gte=start,
+                closed_at__lt=end,
             )
         ).order_by("closed_at", "pk")
         if request.query_params.get("download") == "csv":
@@ -347,14 +354,72 @@ class CashSessionViewSet(
         page = self.paginate_queryset(sessions)
         response = self.get_paginated_response([session_row(session) for session in page])
         response.data.update(
-            date=day.isoformat(), timezone=organization.timezone, branch=branch.name,
-            currency=organization.currency, totals=summary,
+            date=day.isoformat(),
+            timezone=organization.timezone,
+            branch=branch.name,
+            currency=organization.currency,
+            totals=summary,
             incomplete_sessions=sessions.filter(
-                Q(expected_cash__isnull=True) | Q(counted_cash__isnull=True)
+                Q(expected_cash__isnull=True)
+                | Q(counted_cash__isnull=True)
                 | Q(cash_variance__isnull=True)
             ).count(),
         )
         return response
+
+    def _report_scope(self, request, payload=None):
+        data = request.query_params if payload is None else payload
+        organization = self.get_organization()
+        if organization is None:
+            raise PermissionDenied("An organization is required.")
+        branch_id = serializers.UUIDField().run_validation(data.get("branch"))
+        day = serializers.DateField().run_validation(data.get("date"))
+        branch = get_object_or_404(
+            Branch.objects.select_related("organization"),
+            pk=branch_id,
+            organization=organization,
+        )
+        self.assert_branch_access(branch.pk)
+        self.assert_branch_permissions(branch.pk)
+        current_day = business_date_for(branch)
+        if day > current_day:
+            raise ValidationError({"date": "A report cannot be run for a future business date."})
+        return branch, day
+
+    @action(detail=False, methods=["get"], url_path="x-report")
+    def x_report(self, request):
+        """Live, non-final X preview for a branch and local business date."""
+        branch, day = self._report_scope(request)
+        if ZReport.objects.filter(branch=branch, business_date=day).exists():
+            raise ValidationError({"detail": "This business date is finalized; use the Z report."})
+        return Response(build_x_snapshot(branch, day))
+
+    @action(detail=False, methods=["get", "post"], url_path="z-report")
+    def z_report(self, request):
+        """Read the immutable Z snapshot or finalize today's branch report once."""
+        if request.method == "POST":
+            branch, day = self._report_scope(request, request.data)
+            report = finalize_z_report(
+                branch=branch,
+                business_date=day,
+                actor=request.user,
+                request=request,
+            )
+            return Response(report_payload(report), status=201)
+
+        branch, day = self._report_scope(request)
+        report = get_object_or_404(
+            ZReport.objects.select_related("finalized_by"), branch=branch, business_date=day
+        )
+        payload = report_payload(report)
+        if request.query_params.get("download") == "csv":
+            response = StreamingHttpResponse(z_csv_rows(report.snapshot), content_type="text/csv")
+            response["Content-Disposition"] = (
+                f'attachment; filename="zenpos-z-report-{branch.code}-{day.isoformat()}.csv"'
+            )
+            response["Cache-Control"] = "private, no-store"
+            return response
+        return Response(payload)
 
     @action(detail=True, methods=["get"], url_path="own-closeout")
     def own_closeout(self, request, pk=None):
@@ -384,4 +449,3 @@ class CashSessionViewSet(
             request=request,
         )
         return Response(CashSessionSerializer(session).data)
-

@@ -47,6 +47,7 @@ class Branch(BaseModel):
     def __str__(self):
         return f"{self.name} ({self.code})"
 
+
 class Till(BaseModel):
     """A physical cash register that belongs to one branch.
 
@@ -131,9 +132,7 @@ class CashSession(BaseModel):
         default=Status.OPEN,
         db_index=True,
     )
-    opening_cash = models.DecimalField(
-        max_digits=14, decimal_places=2, default=Decimal("0.00")
-    )
+    opening_cash = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
     # Written at close, by the server, from the recorded movements only. The
     # client supplies the physical count; the expected figure is never client
     # data.
@@ -255,3 +254,54 @@ class CashMovement(BaseModel):
 
     def __str__(self):
         return f"{self.movement_type} {self.amount} ({self.source}) at {self.session}"
+
+
+class ZReportQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise TypeError("Finalized Z reports are immutable.")
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise TypeError("Finalized Z reports are immutable.")
+
+    def delete(self):
+        raise TypeError("Finalized Z reports are immutable.")
+
+
+class ZReport(BaseModel):
+    """Immutable snapshot of a branch's finalized local business day."""
+
+    organization = models.ForeignKey(
+        "organizations.Organization", related_name="z_reports", on_delete=models.PROTECT
+    )
+    branch = models.ForeignKey(Branch, related_name="z_reports", on_delete=models.PROTECT)
+    business_date = models.DateField()
+    finalized_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, related_name="finalized_z_reports", on_delete=models.PROTECT
+    )
+    finalized_at = models.DateTimeField()
+    snapshot = models.JSONField()
+    checksum = models.CharField(max_length=64)
+
+    objects = ZReportQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-business_date", "branch__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["branch", "business_date"], name="uniq_zreport_branch_day"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "business_date"], name="idx_zreport_org_day")
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise TypeError("Finalized Z reports are immutable.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise TypeError("Finalized Z reports are immutable.")
+
+    def __str__(self):
+        return f"Z report {self.branch_id} / {self.business_date}"

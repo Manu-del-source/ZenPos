@@ -6,7 +6,7 @@ import api from '../services/api';
 import { saveCsv } from '../lib/csvDownload';
 
 vi.mock('../services/api', () => ({
-  default: { get: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn() },
   apiError: (_error, fallback) => fallback,
 }));
 vi.mock('../lib/csvDownload', () => ({ saveCsv: vi.fn() }));
@@ -27,6 +27,14 @@ it('runs the selected business date and downloads all shifts from the same query
   };
   api.get.mockImplementation(async (path, options) => {
     if (path === '/branches/') return { data: { results: [{ id: 'w', name: 'Westlands' }] } };
+    if (path === '/cash-sessions/z-report/') throw { response: { status: 404 } };
+    if (path === '/cash-sessions/x-report/') return { data: {
+      report_type: 'X', branch: 'Westlands', business_date: '2026-12-16', currency: 'KES',
+      sales: { total: '100', cash: '100', mpesa: '0', mixed: '0', discounts: '0' },
+      returns: { total: '0' }, expenses: '0',
+      cash: { expected_closing: '100', actual_closing: '100', shortage: '0', overage: '0' },
+      sessions: [], tax_breakdown: [],
+    } };
     return { data: options.params.download ? 'csv' : report };
   });
   await act(async () => { view = create(<DailyCloseout />); });
@@ -44,4 +52,8 @@ it('runs the selected business date and downloads all shifts from the same query
     params: { branch: 'w', date: '2026-12-16', download: 'csv' }, responseType: 'blob',
   });
   expect(saveCsv).toHaveBeenCalledWith('csv', 'zenpos-closeout-2026-12-16.csv');
+  const xButton = view.root.findAllByType('button').find((item) => item.children.includes('Run X report'));
+  await act(async () => { await xButton.props.onClick(); });
+  expect(api.get).toHaveBeenCalledWith('/cash-sessions/x-report/', { params: { branch: 'w', date: '2026-12-16' } });
+  expect(JSON.stringify(view.toJSON())).toContain('X report · Westlands · 2026-12-16');
 });

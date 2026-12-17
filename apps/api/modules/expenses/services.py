@@ -36,13 +36,16 @@ def reverse_expense(*, expense: Expense, actor, request=None) -> Expense:
     accountant has to explain.
     """
     if expense.reversal_of is not None:
-        raise ValidationError(
-            "Reversals cannot be reversed; correct the original expense instead."
-        )
+        raise ValidationError("Reversals cannot be reversed; correct the original expense instead.")
     if expense.reversals.exists():
         raise ValidationError(f"Expense {expense.expense_number} has already been reversed.")
 
     with transaction.atomic():
+        from modules.branches.models import Branch
+        from modules.branches.zreports import ensure_date_not_finalized
+
+        branch = Branch.objects.select_for_update().get(pk=expense.branch_id)
+        ensure_date_not_finalized(branch, expense.date)
         reversal = Expense.objects.create(
             organization=expense.organization,
             branch=expense.branch,

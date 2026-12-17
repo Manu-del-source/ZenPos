@@ -413,6 +413,13 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         sale_number = f"SALE-{timezone_now_stamp()}-{uuid.uuid4().hex[:8].upper()}"
 
         branch = self._resolve_branch(cashier)
+        if branch is not None:
+            branch = (
+                Branch.objects.select_for_update().select_related("organization").get(pk=branch.pk)
+            )
+            from modules.branches.zreports import ensure_branch_day_not_finalized
+
+            ensure_branch_day_not_finalized(branch)
 
         # A named register is the authority on where the sale happened and
         # which shift owns its cash. The session is resolved server-side — the
@@ -831,9 +838,7 @@ class RestaurantCheckoutSaleSerializer(SaleSerializer):
         if "bill" in self.context:
             bill = self.context["bill"]
             entries = []
-            for row in bill.lines.select_related("order_item__product").order_by(
-                "order_item_id"
-            ):
+            for row in bill.lines.select_related("order_item__product").order_by("order_item_id"):
                 line = row.order_item
                 entries.append(
                     (
@@ -1084,9 +1089,7 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
     def get_billing(self, order):
         split = order_split_billing(order)
         if split is not None:
-            if not user_has_permission_at_branch(
-                self.request_user, "sales.view", order.branch_id
-            ):
+            if not user_has_permission_at_branch(self.request_user, "sales.view", order.branch_id):
                 return {"status": split["status"], "split": True}
             return {
                 "status": split["status"],

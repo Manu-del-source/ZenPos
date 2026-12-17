@@ -216,6 +216,16 @@ def void_sale(*, sale, actor, reason: str = "", request=None) -> Sale:
     sale = Sale.objects.select_for_update().get(pk=sale.pk)
     if sale.status == Sale.Status.VOIDED:
         return sale
+    if sale.branch_id is not None:
+        from modules.branches.models import Branch
+        from modules.branches.zreports import ensure_sale_date_not_finalized
+
+        branch = (
+            Branch.objects.select_for_update()
+            .select_related("organization")
+            .get(pk=sale.branch_id)
+        )
+        ensure_sale_date_not_finalized(branch, sale)
 
     payments = Payment.objects.filter(sale=sale)
     if payments.filter(method=Payment.Method.MPESA, status=Payment.Status.PENDING).exists():
@@ -402,6 +412,16 @@ def complete_return(*, sale_return, actor, request=None):
     sale_return = (
         SaleReturn.objects.select_for_update().select_related("sale").get(pk=sale_return.pk)
     )
+    if sale_return.branch_id is not None:
+        from modules.branches.models import Branch
+        from modules.branches.zreports import ensure_sale_date_not_finalized
+
+        branch = (
+            Branch.objects.select_for_update()
+            .select_related("organization")
+            .get(pk=sale_return.branch_id)
+        )
+        ensure_sale_date_not_finalized(branch, sale_return.sale)
     if sale_return.status == SaleReturn.Status.COMPLETED:
         return sale_return
     if sale_return.status not in (
