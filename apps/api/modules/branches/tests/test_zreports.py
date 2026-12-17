@@ -3,6 +3,7 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+from rest_framework.test import APIClient
 
 from modules.accounts.permissions import user_has_permission
 from modules.branches.models import CashMovement, CashSession, ZReport
@@ -51,7 +52,7 @@ def test_x_report_is_live_and_includes_open_drawer_movements(
 
 
 def test_z_report_finalizes_once_is_immutable_and_blocks_branch_trading(
-    manager_client, authenticated_client, manager, organization, branch, till, cashier, product
+    manager_client, manager, organization, branch, till, cashier, product
 ):
     assert user_has_permission(manager, "cash.review")
     day = business_date_for(branch)
@@ -87,7 +88,9 @@ def test_z_report_finalizes_once_is_immutable_and_blocks_branch_trading(
     with pytest.raises(TypeError, match="immutable"):
         ZReport.objects.bulk_update([report], ["snapshot"])
 
-    sale = authenticated_client.post(
+    cashier_client = APIClient()
+    cashier_client.force_authenticate(user=cashier)
+    sale = cashier_client.post(
         "/api/v2/sales/",
         {"payment_method": "CASH", "items": [{"product": str(product.pk), "quantity": 1}]},
         format="json",
