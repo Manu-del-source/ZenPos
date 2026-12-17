@@ -50,7 +50,7 @@ def _money(value: Decimal) -> Decimal:
     return value.quantize(QUANTUM, rounding=ROUND_HALF_UP)
 
 
-def compute_line_money(product: Product, quantity: int) -> dict:
+def compute_line_money(product: Product, quantity: Decimal) -> dict:
     """Resolve one sale line's money from the catalogue."""
     gross = _money(product.price * quantity)
     tax_rate = product.tax_rate
@@ -87,6 +87,7 @@ def compute_line_money(product: Product, quantity: int) -> dict:
 
 class SaleItemSerializer(OrganizationScopedSerializerMixin, serializers.ModelSerializer):
     organization_bound_fields = ("product",)
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal("0.001"))
 
     product_name = serializers.ReadOnlyField(source="product.name")
     line_total = serializers.SerializerMethodField()
@@ -98,6 +99,8 @@ class SaleItemSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             "product",
             "product_name",
             "quantity",
+            "unit_abbreviation",
+            "unit_allows_fraction",
             "unit_price",
             "unit_cost",
             "subtotal",
@@ -117,6 +120,8 @@ class SaleItemSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             "tax_rate_percent",
             "quantity_returned",
             "prepared_meal",
+            "unit_abbreviation",
+            "unit_allows_fraction",
         )
 
     def get_line_total(self, obj) -> Decimal:
@@ -240,8 +245,14 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         if not value:
             raise serializers.ValidationError("A sale must contain at least one item.")
         for item in value:
-            if item["quantity"] < 1:
-                raise serializers.ValidationError({"quantity": "Quantity must be at least 1."})
+            product = item["product"]
+            quantity = item["quantity"]
+            if quantity < 1 and not (product.unit_id and product.unit.allows_fraction):
+                raise serializers.ValidationError(
+                    {"quantity": f"{product.name} must be sold in whole units."}
+                )
+            if quantity != quantity.quantize(Decimal("0.001")):
+                raise serializers.ValidationError({"quantity": "Use at most three decimal places."})
         return value
 
     def validate_branch(self, branch):
@@ -378,7 +389,15 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         return getattr(self, "_replayed", False)
 
     def _price_lines(self, items_data):
-        return [compute_line_money(item["product"], item["quantity"]) for item in items_data]
+        lines = [compute_line_money(item["product"], item["quantity"]) for item in items_data]
+        for item, line in zip(items_data, lines, strict=True):
+            line["unit_abbreviation"] = (
+                item["product"].unit.abbreviation if item["product"].unit_id else ""
+            )
+            line["unit_allows_fraction"] = bool(
+                item["product"].unit_id and item["product"].unit.allows_fraction
+            )
+        return lines
 
     @transaction.atomic
     def create(self, validated_data):
@@ -831,9 +850,7 @@ class RestaurantCheckoutSaleSerializer(SaleSerializer):
         if "bill" in self.context:
             bill = self.context["bill"]
             entries = []
-            for row in bill.lines.select_related("order_item__product").order_by(
-                "order_item_id"
-            ):
+            for row in bill.lines.select_related("order_item__product").order_by("order_item_id"):
                 line = row.order_item
                 entries.append(
                     (
@@ -1084,9 +1101,7 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
     def get_billing(self, order):
         split = order_split_billing(order)
         if split is not None:
-            if not user_has_permission_at_branch(
-                self.request_user, "sales.view", order.branch_id
-            ):
+            if not user_has_permission_at_branch(self.request_user, "sales.view", order.branch_id):
                 return {"status": split["status"], "split": True}
             return {
                 "status": split["status"],

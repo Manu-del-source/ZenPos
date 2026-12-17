@@ -16,7 +16,16 @@ from modules.inventory.models import BranchStock
 from modules.inventory.services import available_for_sale
 
 from .bulk import ImportRequestSerializer, export_rows, import_catalogue
-from .models import Brand, Category, PriceHistory, Product, ProductBarcode, TaxRate, Unit
+from .models import (
+    Brand,
+    Category,
+    PriceHistory,
+    Product,
+    ProductBarcode,
+    TaxRate,
+    Unit,
+    WeightedBarcodeFormat,
+)
 from .serializers import (
     BrandSerializer,
     CategorySerializer,
@@ -25,6 +34,7 @@ from .serializers import (
     ProductSerializer,
     TaxRateSerializer,
     UnitSerializer,
+    WeightedBarcodeFormatSerializer,
 )
 
 # Reading the catalogue needs products.view; adding to it needs products.create;
@@ -94,12 +104,8 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         organization = self.get_organization()
         if organization is None:
             raise PermissionDenied("An organization is required.")
-        branch_id = serializers.UUIDField().run_validation(
-            request.query_params.get("branch")
-        )
-        branch = get_object_or_404(
-            Branch, pk=branch_id, organization=organization, is_active=True
-        )
+        branch_id = serializers.UUIDField().run_validation(request.query_params.get("branch"))
+        branch = get_object_or_404(Branch, pk=branch_id, organization=organization, is_active=True)
         allowed = set(request.user.branch_access.values_list("branch_id", flat=True))
         if not request.user.is_superuser and allowed and branch.pk not in allowed:
             raise PermissionDenied("You are not posted to this branch.")
@@ -112,9 +118,7 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         )
         quantity_field = models.DecimalField(max_digits=12, decimal_places=3)
         products = (
-            Product.objects.filter(
-                organization=organization, is_active=True, track_inventory=True
-            )
+            Product.objects.filter(organization=organization, is_active=True, track_inventory=True)
             .select_related("unit")
             .annotate(
                 branch_quantity=Coalesce(
@@ -130,7 +134,8 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         search = request.query_params.get("search", "").strip()
         if search:
             products = products.filter(
-                models.Q(name__icontains=search) | models.Q(sku__icontains=search)
+                models.Q(name__icontains=search)
+                | models.Q(sku__icontains=search)
                 | models.Q(barcodes__barcode=search)
             ).distinct()
         page = self.paginate_queryset(products)
@@ -197,16 +202,20 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         """Resolve a scanned barcode to a single product."""
         barcode = request.query_params.get("barcode", "").strip()
         if barcode:
-            match = self._barcode_queryset().filter(
-                barcode=barcode, product__is_active=True, product__deleted_at__isnull=True
-            ).first()
+            match = (
+                self._barcode_queryset()
+                .filter(barcode=barcode, product__is_active=True, product__deleted_at__isnull=True)
+                .first()
+            )
             if match:
                 branch = None
                 branch_id = request.query_params.get("branch")
                 if branch_id:
                     branch = get_object_or_404(
-                        Branch, pk=branch_id,
-                        organization=match.product.organization, is_active=True
+                        Branch,
+                        pk=branch_id,
+                        organization=match.product.organization,
+                        is_active=True,
                     )
                     allowed = set(request.user.branch_access.values_list("branch_id", flat=True))
                     if not request.user.is_superuser and allowed and branch.pk not in allowed:
@@ -218,10 +227,104 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
                     data["stock_level"] = str(available_for_sale(match.product, branch))
                 return Response(data)
 
+            organization = self.get_organization()
+            fmt = (
+                WeightedBarcodeFormat.objects.filter(
+                    organization=organization, is_active=True
+                ).first()
+                if organization
+                else None
+            )
+            if fmt and (len(barcode) != fmt.barcode_length or not barcode.isdigit()):
+                fmt = None
+            if fmt and fmt.prefix and not barcode.startswith(fmt.prefix):
+                fmt = None
+            if fmt and fmt.verify_ean13_check_digit:
+                if len(barcode) != 13:
+                    fmt = None
+                else:
+                    body = [int(digit) for digit in barcode[:12]]
+                    expected = (10 - (sum(body[::2]) + 3 * sum(body[1::2])) % 10) % 10
+                    if expected != int(barcode[-1]):
+                        fmt = None
+            if fmt:
+                start = fmt.product_code_start
+                code = barcode[start : start + fmt.product_code_length]
+                qstart = fmt.quantity_start
+                raw_quantity = barcode[qstart : qstart + fmt.quantity_length]
+                if (
+                    len(code) == fmt.product_code_length
+                    and len(raw_quantity) == fmt.quantity_length
+                ):
+                    product = (
+                        Product.objects.filter(
+                            organization=organization,
+                            weighted_barcode_code=code,
+                            sale_by_weight=True,
+                            is_active=True,
+                            deleted_at__isnull=True,
+                            unit__allows_fraction=True,
+                        )
+                        .select_related("unit", "tax_rate")
+                        .first()
+                    )
+                    if product:
+                        quantity = Decimal(raw_quantity) / (
+                            Decimal(10) ** fmt.quantity_decimal_places
+                        )
+                        if quantity > 0:
+                            branch = None
+                            branch_id = request.query_params.get("branch")
+                            if branch_id:
+                                branch = get_object_or_404(
+                                    Branch, pk=branch_id, organization=organization, is_active=True
+                                )
+                                allowed = set(
+                                    request.user.branch_access.values_list("branch_id", flat=True)
+                                )
+                                if (
+                                    not request.user.is_superuser
+                                    and allowed
+                                    and branch.pk not in allowed
+                                ):
+                                    raise PermissionDenied("You are not posted to this branch.")
+                                if not user_has_permission_at_branch(
+                                    request.user, "products.view", branch.pk
+                                ):
+                                    raise PermissionDenied(
+                                        "You cannot view products at this branch."
+                                    )
+                            data = ProductSerializer(product).data
+                            data["scan_quantity"] = str(quantity)
+                            if product.track_inventory:
+                                data["stock_level"] = str(available_for_sale(product, branch))
+                            return Response(data)
+
         return Response(
             {"detail": "Product not found."},
             status=status.HTTP_404_NOT_FOUND,
         )
+
+    @action(detail=False, methods=["get", "put"], url_path="weighted-barcode-format")
+    def weighted_barcode_format(self, request):
+        """Read or configure the single organization-scoped scale label format."""
+        organization = self.get_organization()
+        if organization is None:
+            raise PermissionDenied("An organization is required.")
+        if request.method == "PUT":
+            if not user_has_permission_at_branch(request.user, "products.update", None):
+                raise PermissionDenied("Organization-wide catalogue permissions are required.")
+            current = WeightedBarcodeFormat.objects.filter(organization=organization).first()
+            serializer = WeightedBarcodeFormatSerializer(
+                current, data=request.data, partial=current is not None
+            )
+            serializer.is_valid(raise_exception=True)
+            instance = serializer.save(organization=organization)
+            return Response(WeightedBarcodeFormatSerializer(instance).data)
+        if not user_has_permission_at_branch(request.user, "products.view", None):
+            raise PermissionDenied("Organization-wide catalogue permissions are required.")
+        instance = WeightedBarcodeFormat.objects.filter(organization=organization).first()
+        return Response(WeightedBarcodeFormatSerializer(instance).data if instance else None)
 
 
 class CategoryViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
@@ -272,4 +375,3 @@ class PriceHistoryViewSet(OrganizationScopedMixin, viewsets.ReadOnlyModelViewSet
     organization_field = "product__organization"
 
     required_permissions = CATALOGUE_VIEW
-

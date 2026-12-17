@@ -1,5 +1,14 @@
 import { create } from 'zustand';
 
+const toMilli = (value) => Math.round(Number(value) * 1000);
+const roundRatio = (numerator, denominator) => Math.floor((numerator + Math.floor(denominator / 2)) / denominator);
+const priceCents = (value) => {
+  const [whole = '0', fraction = ''] = String(value ?? 0).split('.');
+  return Number(whole) * 100 + Number((fraction + '00').slice(0, 2));
+};
+const rateBasisPoints = (value) => Math.round(Number(value || 0) * 100);
+const dollars = (cents) => cents / 100;
+
 /**
  * The till's cart.
  *
@@ -11,30 +20,41 @@ export const usePOSStore = create((set, get) => ({
   cart: [],
 
   addToCart: (product, quantity = 1) => {
-    if (product.is_active === false || !Number.isFinite(Number(quantity)) || quantity < 1) return;
+    if (product.is_active === false || !Number.isFinite(Number(quantity)) || Number(quantity) <= 0) return;
+    if (Math.abs(Number(quantity) * 1000 - Math.round(Number(quantity) * 1000)) > 1e-8) return;
+    const normalized = product.unit_allows_fraction ? toMilli(quantity) / 1000 : Math.floor(Number(quantity));
+    if (normalized <= 0) return;
     const { cart } = get();
-    const current = cart.find((item) => item.id === product.id)?.quantity || 0;
-    if (product.track_inventory && current + quantity > Number(product.stock_level)) return;
+    const current = toMilli(cart.find((item) => item.id === product.id)?.quantity || 0);
+    if (product.track_inventory && current + toMilli(normalized) > toMilli(product.stock_level)) return;
     const existing = cart.find((item) => item.id === product.id);
     if (existing) {
       set({
         cart: cart.map((item) =>
           item.id === product.id
-            ? { ...item, quantity: item.quantity + quantity }
+            ? { ...item, quantity: (toMilli(item.quantity) + toMilli(normalized)) / 1000 }
             : item,
         ),
       });
     } else {
-      set({ cart: [...cart, { ...product, quantity }] });
+      set({ cart: [...cart, { ...product, quantity: normalized }] });
     }
   },
 
   setQuantity: (id, quantity) => {
     const item = get().cart.find((line) => line.id === id);
     if (!item || !Number.isFinite(Number(quantity))) return;
-    const requested = Math.max(1, Math.floor(Number(quantity) || 1));
+    const requestedRaw = Number(quantity);
+    if (!Number.isFinite(requestedRaw)) return;
+    if (requestedRaw <= 0) {
+      if (item.unit_allows_fraction) return;
+    }
+    if (item.unit_allows_fraction && Math.abs(requestedRaw * 1000 - Math.round(requestedRaw * 1000)) > 1e-8) return;
+    const requested = item.unit_allows_fraction
+      ? Math.max(0.001, toMilli(requestedRaw) / 1000)
+      : Math.max(1, Math.floor(requestedRaw));
     const next = item.track_inventory
-      ? Math.min(requested, Math.max(1, Number(item.stock_level) || 0))
+      ? Math.min(requested, Math.max(0.001, toMilli(item.stock_level || 0) / 1000))
       : requested;
     set({
       cart: get().cart.map((item) =>
@@ -57,29 +77,29 @@ export const usePOSStore = create((set, get) => ({
   getQuantityFor: (id) => get().cart.find((item) => item.id === id)?.quantity || 0,
 
   getLineAmounts: (item) => {
-    const gross = Math.round((Number(item.price || 0) * Number(item.quantity || 0) + Number.EPSILON) * 100) / 100;
-    const rate = Number(item.tax_rate_rate || 0);
+    const grossCents = roundRatio(priceCents(item.price) * toMilli(item.quantity || 0), 1000);
+    const rate = rateBasisPoints(item.tax_rate_rate);
     if (!rate || item.tax_rate_is_inclusive == null) {
-      return { subtotal: gross, tax: 0, total: gross };
+      return { subtotal: dollars(grossCents), tax: 0, total: dollars(grossCents) };
     }
     if (item.tax_rate_is_inclusive) {
-      const tax = Math.round((gross * rate / (100 + rate) + Number.EPSILON) * 100) / 100;
-      return { subtotal: Math.round((gross - tax + Number.EPSILON) * 100) / 100, tax, total: gross };
+      const taxCents = roundRatio(grossCents * rate, 10000 + rate);
+      return { subtotal: dollars(grossCents - taxCents), tax: dollars(taxCents), total: dollars(grossCents) };
     }
-    const tax = Math.round((gross * rate / 100 + Number.EPSILON) * 100) / 100;
-    return { subtotal: gross, tax, total: Math.round((gross + tax + Number.EPSILON) * 100) / 100 };
+    const taxCents = roundRatio(grossCents * rate, 10000);
+    return { subtotal: dollars(grossCents), tax: dollars(taxCents), total: dollars(grossCents + taxCents) };
   },
 
   getSubtotal: () =>
-    Math.round((get().cart.reduce((sum, item) => sum + get().getLineAmounts(item).subtotal, 0) + Number.EPSILON) * 100) / 100,
+    dollars(get().cart.reduce((sum, item) => sum + Math.round(get().getLineAmounts(item).subtotal * 100), 0)),
 
   getTaxTotal: () =>
-    Math.round((get().cart.reduce((sum, item) => sum + get().getLineAmounts(item).tax, 0) + Number.EPSILON) * 100) / 100,
+    dollars(get().cart.reduce((sum, item) => sum + Math.round(get().getLineAmounts(item).tax * 100), 0)),
 
   getLineTotal: (item) => get().getLineAmounts(item).total,
 
   getTotal: () =>
-    Math.round((get().cart.reduce((sum, item) => sum + get().getLineAmounts(item).total, 0) + Number.EPSILON) * 100) / 100,
+    dollars(get().cart.reduce((sum, item) => sum + Math.round(get().getLineAmounts(item).total * 100), 0)),
 
-  getCount: () => get().cart.reduce((sum, item) => sum + item.quantity, 0),
+  getCount: () => get().cart.length,
 }));

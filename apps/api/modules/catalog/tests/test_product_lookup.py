@@ -2,7 +2,14 @@ from decimal import Decimal
 
 import pytest
 
-from modules.catalog.models import Category, PriceHistory, Product, ProductBarcode
+from modules.catalog.models import (
+    Category,
+    PriceHistory,
+    Product,
+    ProductBarcode,
+    Unit,
+    WeightedBarcodeFormat,
+)
 
 PRODUCTS_URL = "/api/v2/products/"
 
@@ -31,10 +38,55 @@ class TestProductLookup:
         assert response.data["id"] == str(product.id)
         assert response.data["name"] == "Milk 1L"
 
-    def test_unknown_barcode_returns_404(self, authenticated_client, product):
-        response = authenticated_client.get(
-            f"{PRODUCTS_URL}search/", {"barcode": "does-not-exist"}
+    def test_weighted_barcode_returns_fractional_quantity(self, authenticated_client, organization):
+        unit = Unit.objects.create(
+            organization=organization, name="Kilogram", abbreviation="kg", allows_fraction=True
         )
+        Product.objects.create(
+            organization=organization,
+            name="Apples",
+            sku="APPLES",
+            price="250.00",
+            cost_price="100.00",
+            unit=unit,
+            sale_by_weight=True,
+            weighted_barcode_code="12345",
+            track_inventory=False,
+        )
+        WeightedBarcodeFormat.objects.create(organization=organization)
+
+        response = authenticated_client.get(f"{PRODUCTS_URL}search/", {"barcode": "2012345012500"})
+
+        assert response.status_code == 200
+        assert response.data["name"] == "Apples"
+        assert response.data["scan_quantity"] == "1.250"
+        assert response.data["unit_abbreviation"] == "kg"
+
+    def test_weighted_barcode_does_not_resolve_other_tenants(
+        self, authenticated_client, organization, other_organization
+    ):
+        unit = Unit.objects.create(
+            organization=other_organization,
+            name="Kilogram",
+            abbreviation="kg",
+            allows_fraction=True,
+        )
+        Product.objects.create(
+            organization=other_organization,
+            name="Rival apples",
+            sku="RIVAL-APPLES",
+            price="250.00",
+            cost_price="100.00",
+            unit=unit,
+            sale_by_weight=True,
+            weighted_barcode_code="12345",
+        )
+        WeightedBarcodeFormat.objects.create(organization=other_organization)
+        response = authenticated_client.get(f"{PRODUCTS_URL}search/", {"barcode": "2012345012500"})
+        assert response.status_code == 404
+
+    def test_unknown_barcode_returns_404(self, authenticated_client, product):
+        response = authenticated_client.get(f"{PRODUCTS_URL}search/", {"barcode": "does-not-exist"})
 
         assert response.status_code == 404
 
@@ -78,9 +130,7 @@ class TestCatalogueTenantBoundary:
     def test_product_cannot_point_at_another_organizations_category(
         self, manager_client, other_organization
     ):
-        foreign_category = Category.objects.create(
-            organization=other_organization, name="Dairy"
-        )
+        foreign_category = Category.objects.create(organization=other_organization, name="Dairy")
 
         response = manager_client.post(
             PRODUCTS_URL,
@@ -141,9 +191,7 @@ class TestCataloguePermissions:
         product.refresh_from_db()
         assert product.stock_level == 50
 
-    def test_a_price_change_is_recorded_in_the_history(
-        self, manager_client, manager, product
-    ):
+    def test_a_price_change_is_recorded_in_the_history(self, manager_client, manager, product):
         response = manager_client.patch(
             f"{PRODUCTS_URL}{product.id}/", {"price": "120.00"}, format="json"
         )
@@ -277,9 +325,7 @@ def test_primary_barcode_can_be_saved_with_product(manager_client):
         PRODUCTS_URL, product_payload(barcode="0123456789012"), format="json"
     )
     assert response.status_code == 201, response.data
-    lookup = manager_client.get(
-        f"{PRODUCTS_URL}search/", {"barcode": "0123456789012"}
-    )
+    lookup = manager_client.get(f"{PRODUCTS_URL}search/", {"barcode": "0123456789012"})
     assert lookup.status_code == 200
     assert lookup.data["id"] == response.data["id"]
     assert lookup.data["barcodes"][0]["is_primary"] is True

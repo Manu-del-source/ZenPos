@@ -198,6 +198,8 @@ class Product(SoftDeleteModel):
         help_text="False for services and non-stocked items.",
     )
     is_active = models.BooleanField(default=True)
+    sale_by_weight = models.BooleanField(default=False)
+    weighted_barcode_code = models.CharField(max_length=16, blank=True, default="")
 
     # Transitional - see the class docstring. Removed in phase 5.
     stock_level = models.IntegerField(default=0)
@@ -206,6 +208,17 @@ class Product(SoftDeleteModel):
         ordering = ["name"]
         indexes = [
             models.Index(fields=["organization", "name"], name="idx_product_org_name"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "weighted_barcode_code"],
+                condition=models.Q(sale_by_weight=True) & ~models.Q(weighted_barcode_code=""),
+                name="uniq_weighted_code_org",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(sale_by_weight=True) | ~models.Q(weighted_barcode_code=""),
+                name="chk_weighted_product_code_required",
+            ),
         ]
 
     def __str__(self):
@@ -244,12 +257,56 @@ class ProductBarcode(BaseModel):
                 name="uniq_barcode_org",
             ),
             models.CheckConstraint(
-                condition=~models.Q(barcode__regex=r"^\s*$"), name="barcode_not_blank",
+                condition=~models.Q(barcode__regex=r"^\s*$"),
+                name="barcode_not_blank",
             ),
         ]
 
     def __str__(self):
         return self.barcode
+
+
+class WeightedBarcodeFormat(BaseModel):
+    """Organization-specific fixed-width barcode layout for variable-weight labels.
+
+    Positions are zero-based and lengths are explicit so deployments can match
+    their scale's configured label without guessing from an arbitrary scan.
+    Quantity digits are divided by 10 ** quantity_decimal_places.
+    """
+
+    organization = models.ForeignKey(
+        "organizations.Organization",
+        related_name="weighted_barcode_formats",
+        on_delete=models.CASCADE,
+    )
+    name = models.CharField(max_length=80, default="Default scale label")
+    barcode_length = models.PositiveSmallIntegerField(default=13)
+    prefix = models.CharField(max_length=8, blank=True, default="")
+    product_code_start = models.PositiveSmallIntegerField(default=2)
+    product_code_length = models.PositiveSmallIntegerField(default=5)
+    quantity_start = models.PositiveSmallIntegerField(default=7)
+    quantity_length = models.PositiveSmallIntegerField(default=5)
+    quantity_decimal_places = models.PositiveSmallIntegerField(default=3)
+    verify_ean13_check_digit = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["organization"], name="uniq_weighted_format_org"),
+            models.CheckConstraint(
+                condition=models.Q(barcode_length__gt=0), name="chk_weighted_barcode_length"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(product_code_length__gt=0), name="chk_weighted_code_length"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity_length__gt=0), name="chk_weighted_qty_length"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity_decimal_places__lte=3),
+                name="chk_weighted_qty_precision",
+            ),
+        ]
 
 
 class PriceHistory(BaseModel):

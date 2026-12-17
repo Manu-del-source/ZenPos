@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from modules.catalog.models import TaxRate
+from modules.catalog.models import TaxRate, Unit
 from modules.inventory.models import BranchStock, InventoryMovement, StockAdjustment
 from modules.organizations.models import BusinessUnit, Organization
 from modules.sales.models import (
@@ -57,6 +57,41 @@ def accountant_client(api_client, make_user):
 
 @pytest.mark.django_db
 class TestSaleCreation:
+    def test_fractional_quantity_is_priced_and_recorded_as_decimal(
+        self, authenticated_client, product, organization, branch
+    ):
+        unit = Unit.objects.create(
+            organization=organization, name="Kilogram", abbreviation="kg", allows_fraction=True
+        )
+        product.unit = unit
+        product.price = Decimal("250.00")
+        product.save()
+
+        response = authenticated_client.post(
+            SALES_URL,
+            sale_payload(product, quantity="1.250") | {"branch": str(branch.pk)},
+            format="json",
+        )
+
+        assert response.status_code == 201, response.data
+        item = SaleItem.objects.get()
+        assert item.quantity == Decimal("1.250")
+        assert item.unit_abbreviation == "kg"
+        assert item.subtotal + item.tax_amount == Decimal("312.50")
+        movement = InventoryMovement.objects.get(reference_type="sale")
+        assert movement.quantity == Decimal("-1.250")
+        assert BranchStock.objects.get(branch=branch, product=product).quantity == Decimal("48.750")
+
+    def test_fractional_quantity_is_rejected_for_whole_unit_product(
+        self, authenticated_client, product
+    ):
+        response = authenticated_client.post(
+            SALES_URL, sale_payload(product, quantity="0.500"), format="json"
+        )
+
+        assert response.status_code == 400
+        assert "items" in response.data
+
     def test_completed_sale_deducts_stock_and_records_a_movement(
         self, authenticated_client, product, cashier
     ):
@@ -119,9 +154,7 @@ class TestSaleCreation:
         retail_payload = sale_payload(product, sale_number="SALE-RETAIL") | {
             "business_unit": str(retail.pk)
         }
-        retail_response = authenticated_client.post(
-            SALES_URL, retail_payload, format="json"
-        )
+        retail_response = authenticated_client.post(SALES_URL, retail_payload, format="json")
         assert retail_response.status_code == 201, retail_response.data
 
         # Both departments consume the same branch/product balance. They do
@@ -136,9 +169,7 @@ class TestSaleCreation:
             )
         ) == {restaurant.pk, retail.pk}
 
-    def test_insufficient_stock_rejects_and_persists_nothing(
-        self, authenticated_client, product
-    ):
+    def test_insufficient_stock_rejects_and_persists_nothing(self, authenticated_client, product):
         response = authenticated_client.post(
             SALES_URL,
             sale_payload(product, quantity=999),
@@ -273,9 +304,7 @@ class TestServerComputedMoney:
         assert item.tax_rate_name == "VAT"
         assert item.tax_rate_percent == Decimal("16.00")
 
-    def test_exclusive_tax_is_added_on_top(
-        self, authenticated_client, organization, make_product
-    ):
+    def test_exclusive_tax_is_added_on_top(self, authenticated_client, organization, make_product):
         vat = TaxRate.objects.create(
             organization=organization, name="VAT", rate=Decimal("16.00"), is_inclusive=False
         )
@@ -313,9 +342,7 @@ class TestServerComputedMoney:
         item = sale.items.get()
         assert item.subtotal + item.tax_amount == sale.total_amount
 
-    def test_a_client_total_that_disagrees_is_rejected(
-        self, authenticated_client, product
-    ):
+    def test_a_client_total_that_disagrees_is_rejected(self, authenticated_client, product):
         response = authenticated_client.post(
             SALES_URL, sale_payload(product, total_hint="999.00"), format="json"
         )
@@ -424,9 +451,7 @@ class TestSalesTenantBoundary:
         foreign_product.refresh_from_db()
         assert foreign_product.stock_level == 5
 
-    def test_a_sale_cannot_mix_organizations(
-        self, authenticated_client, product, foreign_product
-    ):
+    def test_a_sale_cannot_mix_organizations(self, authenticated_client, product, foreign_product):
         payload = sale_payload(product)
         payload["items"].append({"product": foreign_product.id, "quantity": 1})
 
@@ -435,9 +460,7 @@ class TestSalesTenantBoundary:
         assert response.status_code == 400
         assert Sale.objects.count() == 0
 
-    def test_another_organizations_sales_are_invisible(
-        self, authenticated_client, rival_user
-    ):
+    def test_another_organizations_sales_are_invisible(self, authenticated_client, rival_user):
         other_organization_sale(rival_user)
 
         response = authenticated_client.get(SALES_URL)
@@ -464,9 +487,7 @@ class TestSalesReport:
 
         assert response.status_code == 403
 
-    def test_report_excludes_another_organizations_sales(
-        self, manager_client, rival_user
-    ):
+    def test_report_excludes_another_organizations_sales(self, manager_client, rival_user):
         other_organization_sale(rival_user)
 
         response = manager_client.get(f"{SALES_URL}reports/?range=today")
@@ -480,8 +501,12 @@ class TestSalesReport:
 def test_cash_tender_must_cover_server_total(authenticated_client, product):
     response = authenticated_client.post(
         "/api/v2/sales/",
-        {"payment_method": "CASH", "cash_received": "1.00",
-         "items": [{"product": str(product.pk), "quantity": 1}]}, format="json",
+        {
+            "payment_method": "CASH",
+            "cash_received": "1.00",
+            "items": [{"product": str(product.pk), "quantity": 1}],
+        },
+        format="json",
     )
     assert response.status_code == 400
     assert "cash_received" in response.data
@@ -493,8 +518,12 @@ def test_cash_tender_must_cover_server_total(authenticated_client, product):
 def test_sufficient_cash_tender_saves_sale(authenticated_client, product):
     response = authenticated_client.post(
         "/api/v2/sales/",
-        {"payment_method": "CASH", "cash_received": "150.00",
-         "items": [{"product": str(product.pk), "quantity": 1}]}, format="json",
+        {
+            "payment_method": "CASH",
+            "cash_received": "150.00",
+            "items": [{"product": str(product.pk), "quantity": 1}],
+        },
+        format="json",
     )
     assert response.status_code == 201, response.data
     assert response.data["payments"][0]["status"] == "COMPLETED"
@@ -589,8 +618,11 @@ class TestRestaurantOrders:
         self, manager_client, branch, restaurant_unit, product
     ):
         payload = order_payload(
-            branch, restaurant_unit, product,
-            order_type="TAKEAWAY", table_reference="Table 4",
+            branch,
+            restaurant_unit,
+            product,
+            order_type="TAKEAWAY",
+            table_reference="Table 4",
         )
         response = manager_client.post(ORDERS_URL, payload, format="json")
 
@@ -609,9 +641,7 @@ class TestRestaurantOrders:
         assert created.status_code == 201, created.data
         order_id = created.data["id"]
 
-        invalid = manager_client.post(
-            f"{ORDERS_URL}{order_id}/ready/", {}, format="json"
-        )
+        invalid = manager_client.post(f"{ORDERS_URL}{order_id}/ready/", {}, format="json")
         assert invalid.status_code == 400
         assert RestaurantOrder.objects.get(pk=order_id).status == RestaurantOrder.Status.OPEN
 
@@ -635,8 +665,11 @@ class TestRestaurantOrders:
         response = manager_client.post(
             ORDERS_URL,
             order_payload(
-                branch, restaurant_unit, product,
-                order_type="TAKEAWAY", table_reference="",
+                branch,
+                restaurant_unit,
+                product,
+                order_type="TAKEAWAY",
+                table_reference="",
             ),
             format="json",
         )
@@ -645,9 +678,7 @@ class TestRestaurantOrders:
         assert response.data["order_type"] == "TAKEAWAY"
         assert response.data["table_reference"] == ""
 
-    def test_non_restaurant_business_unit_is_rejected(
-        self, manager_client, branch, product
-    ):
+    def test_non_restaurant_business_unit_is_rejected(self, manager_client, branch, product):
         retail = branch.business_units.get(unit_type=BusinessUnit.UnitType.RETAIL)
         response = manager_client.post(
             ORDERS_URL,
@@ -676,5 +707,3 @@ class TestRestaurantOrders:
         response = manager_client.get(ORDERS_URL)
         assert response.status_code == 200
         assert response.data["count"] == 0
-
-

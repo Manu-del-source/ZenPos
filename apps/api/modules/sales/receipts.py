@@ -68,6 +68,7 @@ def build_receipt_context(sale) -> dict:
             {
                 "name": item.product.name,
                 "quantity": item.quantity,
+                "unit_abbreviation": item.unit_abbreviation,
                 "unit_price": item.unit_price,
                 "line_total": item.subtotal + item.tax_amount,
             }
@@ -127,7 +128,12 @@ def render_thermal_receipt(context: dict, columns: int = DEFAULT_THERMAL_COLUMNS
 
     for item in context["items"]:
         lines.append(item["name"][:width])
-        quantity_line = f"  {item['quantity']} x {_money(item['unit_price'])}"
+        unit = f" {item['unit_abbreviation']}" if item.get("unit_abbreviation") else ""
+        quantity_line = (
+            f"  {item['quantity']}{unit} x {_money(item['unit_price'])}/{unit.strip()}"
+            if unit
+            else f"  {item['quantity']} x {_money(item['unit_price'])}"
+        )
         lines.append(two_col(quantity_line, _money(item["line_total"])))
     lines.append(LINE * width)
 
@@ -154,4 +160,3 @@ def render_thermal_receipt(context: dict, columns: int = DEFAULT_THERMAL_COLUMNS
     lines.append(centered("Thank you for shopping with us!"))
     lines = [line[:width] for line in lines]
     return "\n".join(lines) + "\n"
-

@@ -38,6 +38,19 @@ describe('barcode cart', () => {
     expect(store().getTotal()).toBe(116);
     expect(store().getTaxTotal()).toBe(16);
   });
+  it('keeps fractional quantities at milliunit precision and prices them in cents', () => {
+    const weighted = {
+      id: 'apples', name: 'Apples', price: '250.00', track_inventory: true,
+      stock_level: '3.000', unit_allows_fraction: true, unit_abbreviation: 'kg',
+      tax_rate_rate: null, tax_rate_is_inclusive: null,
+    };
+    store().addToCart(weighted, '1.250');
+    expect(store().cart[0].quantity).toBe(1.25);
+    expect(store().getTotal()).toBe(312.5);
+    store().setQuantity('apples', '0.333');
+    expect(store().cart[0].quantity).toBe(0.333);
+    expect(store().getTotal()).toBe(83.25);
+  });
   it('rejects inactive and unavailable products and supports removal/clear', () => {
     store().addToCart({ ...product, stock_level: 0 });
     store().addToCart({ ...product, is_active: false });
