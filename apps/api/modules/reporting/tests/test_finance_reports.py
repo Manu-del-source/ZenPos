@@ -17,6 +17,7 @@ from modules.branches.services import (
     open_cash_session,
     record_cash_movement,
 )
+from modules.catalog.models import Product, Unit
 from modules.expenses.models import Expense, ExpenseCategory
 from modules.payments.models import Payment
 from modules.sales.models import Sale, SaleItem, SaleReturn, SaleReturnLine
@@ -421,6 +422,44 @@ class TestCashPosition:
 
 @pytest.mark.django_db
 class TestProductMargins:
+    def test_weighted_sale_rounds_cost_totals_to_currency_precision(
+        self, manager_client, organization, branch, cashier
+    ):
+        unit = Unit.objects.create(
+            organization=organization,
+            name="Kilogram",
+            abbreviation="kg",
+            allows_fraction=True,
+        )
+        weighted = Product.objects.create(
+            organization=organization,
+            name="Apples",
+            sku="APPLES-KG",
+            price="100.00",
+            cost_price="60.00",
+            unit=unit,
+            sale_by_weight=True,
+            weighted_barcode_code="00043",
+        )
+        _make_sale(
+            number="PM-WEIGHTED-1",
+            cashier=cashier,
+            organization=organization,
+            branch=branch,
+            product=weighted,
+            quantity=Decimal("1.250"),
+            unit_price="100.00",
+            unit_cost="60.00",
+        )
+
+        response = manager_client.get(f"{FINANCE_URL}product-margins/")
+
+        assert response.status_code == 200, response.data
+        assert response.data[0]["units_sold"] == "1.250"
+        assert response.data[0]["revenue"] == "125.00"
+        assert response.data[0]["cogs"] == "75.00"
+        assert response.data[0]["gross_profit"] == "50.00"
+
     def test_margin_math(self, manager_client, organization, branch, cashier, product):
         sale = _make_sale(
             number="PM-1", cashier=cashier, organization=organization, branch=branch,
