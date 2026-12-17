@@ -455,7 +455,7 @@ class TestProductMargins:
         response = manager_client.get(f"{FINANCE_URL}product-margins/")
 
         assert response.status_code == 200, response.data
-        assert response.data[0]["units_sold"] == "1.250"
+        assert response.data[0]["units_sold"] == Decimal("1.250")
         assert response.data[0]["revenue"] == "125.00"
         assert response.data[0]["cogs"] == "75.00"
         assert response.data[0]["gross_profit"] == "50.00"
