@@ -96,11 +96,18 @@ replay return the original sale rather than paying it twice (ADR-0018).
 
 ## Dependencies
 
-`requirements/` pins runtime dependencies to minor ranges. `pip-audit`
-(PyPSA feed) on 2026-10-13 found no vulnerability in any runtime
-dependency; the only flagged packages were `pip` and `setuptools` inside
-the throwaway sandbox venv, which are build tools, not part of the
-deployed application.
+`requirements/base.txt` constrains runtime dependency versions. CI audits the
+runtime requirements with `pip-audit`; frontend CI runs `npm audit` at the high
+severity threshold. These checks query current public vulnerability data and
+may change as advisories are published. They do not replace review of pinned
+versions or a client-specific software inventory.
+
+To run the API audit locally from `apps/api`:
+
+```bash
+pip install -r requirements/dev.txt
+pip-audit --progress-spinner off -r requirements/base.txt
+```
 
 ## Accepted limitations
 

@@ -162,6 +162,8 @@ enforced on every new endpoint.
       and idempotent bill-retry, but load/race testing still pending; line
       cancellation covered by revision-guard tests).
 - [x] Audit logging on state changes with sensitive-field redaction.
+- [x] API runtime dependency audit with `pip-audit` and frontend high-severity
+      dependency audit with `npm audit` in CI.
 - [ ] Database integrity review: constraints for split bills/items, backup of
       audit records, periodic integrity check command.
 
