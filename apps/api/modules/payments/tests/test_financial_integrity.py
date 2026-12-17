@@ -206,6 +206,7 @@ def test_completed_mpesa_refund_without_provider_evidence_is_warning(cashier, pr
         unit_price=sale.total_amount,
         line_amount=sale.total_amount,
     )
+    SaleItem.objects.filter(pk=item.pk).update(quantity_returned=Decimal("1.000"))
     Payment.objects.create(
         sale=sale,
         method=Payment.Method.MPESA,
