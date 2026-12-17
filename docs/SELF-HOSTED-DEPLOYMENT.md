@@ -184,14 +184,15 @@ database.
 ## Audit log security boundary
 
 On PostgreSQL, migration `core.0003` installs a row trigger that rejects every
-`UPDATE` and `DELETE` on `core_auditlog`; `INSERT` remains allowed. `record_audit`
+`UPDATE` and `DELETE`, plus a statement-level trigger that rejects `TRUNCATE`, on
+`core_auditlog`; `INSERT` remains allowed. `record_audit`
 continues to write inside the business transaction, so an audit insert failure
 rolls back the change it records. Django admin and API access remain read-only.
 Audit-referenced users and branches are protected from hard deletion rather
 than being nulled out by a foreign-key cleanup; deactivate or retire them
 instead.
 
-This trigger protects against ordinary application/SQL DML mistakes; it is not
+These triggers protect against ordinary application/SQL mutation mistakes; it is not
 a tamper-proof boundary against the PostgreSQL superuser or table owner. This
 single-install Compose deployment currently uses the `zenpos` database
 credential for the API and migrations, and that role owns application tables.
@@ -304,7 +305,18 @@ delivery rather than assuming it works.
 
 On alert, preserve the report and deployed release/time, restrict access, and
 investigate the identified internal row IDs against the source ledgers and
-merchant statements. Use `--organization`, `--branch`, `--from-date` and
+merchant statements. A completed M-Pesa refund is reported as a WARNING when the
+local system has no provider reversal record; this is an evidence gap, not proof
+that the refund failed. An authorized reviewer must compare the refund amount,
+transaction date, recipient and available provider reference with the relevant
+Safaricom/M-Pesa merchant statement or provider portal. Record the reviewer,
+review date, statement period, matching statement entry/reference and outcome in
+the client's restricted financial reconciliation/incident records, and retain
+the supporting statement securely under the client's retention policy. Escalate
+unmatched or ambiguous entries; do not change historical return/payment rows or
+mark the warning as provider-verified merely to silence the checker. Rerun the
+checker after investigation; the warning remains until an authoritative provider
+reversal record is integrated. Use `--organization`, `--branch`, `--from-date` and
 `--to-date` for a read-only narrowed rerun where useful. Do not edit payment,
 sale, refund or stock rows to make the check pass; do not retry, refund or
 reverse M-Pesa money based only on this report. Use the existing provider
