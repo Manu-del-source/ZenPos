@@ -8,7 +8,7 @@ what is **blocked** on physical hardware, live payment credentials, client
 configuration or manual acceptance testing.
 
 Status is based on repository implementation and automated checks as of
-2026-12-16. A checked item is not a substitute for client-environment
+2026-12-17. A checked item is not a substitute for client-environment
 acceptance. The final GO decision remains conditional on the handover checklist
 and successful rehearsal on the client's own VPS, data and hardware.
 
@@ -114,7 +114,10 @@ enforced on every new endpoint.
 - [ ] Discounts and loyalty integration at POS (loyalty accrual/reversal
       already implemented; discount entry and approval pending).
 - [x] Cashier shifts, cash sessions, drawer movements, variance review.
-- [ ] End-of-day (Z) report and shift closeout report export.
+- [x] X live preview and one-time immutable branch-day Z report, with CSV
+      export and browser print/Save as PDF (PR #72). The Z report is an
+      operational closeout, not a statutory receipt or KRA/eTIMS submission.
+- [ ] Shift closeout report export.
 - [ ] Receipt and barcode label printing (thermal receipts exist; label
       layouts/printing pending; USB direct printing tracked separately).
 - [x] Create-only bulk product CSV import/export with dry-run, per-row
@@ -196,11 +199,13 @@ destination or monitoring have been configured.
 
 ## Phase 6 — Acceptance testing
 
-- [ ] Automated acceptance tests: full supermarket sale → return → shift
-      closeout; full restaurant flow: table → order → kitchen rounds → partial
-      ready/serve → transfer → split bill → checkout → receipt.
-- [ ] Hybrid organisation smoke test (retail + restaurant departments on one
-      branch).
+- [ ] Full supermarket acceptance test including weighted sale, manual
+      M-Pesa, mixed tender, return, inventory reconciliation and Z closeout.
+- [ ] Full restaurant acceptance test including reservations/QR, kitchen
+      rounds, recipe stock, transfer, cancellations, split bills and closeout.
+- [x] Automated hybrid cash trading-day regression: retail sale/return,
+      restaurant kitchen rounds and split bills, receipts, shift reconciliation
+      and immutable Z snapshot (`test_hybrid_cash_trading_day`).
 - [ ] Mobile responsiveness pass on POS, restaurant orders, kitchen display.
 - [ ] Cashier terminal, kitchen display and manager report walkthroughs.
 - [ ] Permission matrix verification for all seeded roles.

@@ -125,6 +125,15 @@ class ExpenseViewSet(
 
     def perform_create(self, serializer):
         with transaction.atomic():
+            from modules.branches.models import Branch
+            from modules.branches.zreports import ensure_date_not_finalized
+
+            branch = (
+                Branch.objects.select_for_update()
+                .select_related("organization")
+                .get(pk=serializer.validated_data["branch"].pk)
+            )
+            ensure_date_not_finalized(branch, serializer.validated_data["date"])
             super().perform_create(serializer)
             expense = serializer.instance
             record_audit(

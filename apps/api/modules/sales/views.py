@@ -192,6 +192,16 @@ class SaleViewSet(
         serializer = SaleReturnSerializer(data=payload, context={"request": request})
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
+            if sale.branch_id is not None:
+                from modules.branches.models import Branch
+                from modules.branches.zreports import ensure_sale_date_not_finalized
+
+                branch = (
+                    Branch.objects.select_for_update()
+                    .select_related("organization")
+                    .get(pk=sale.branch_id)
+                )
+                ensure_sale_date_not_finalized(branch, sale)
             serializer.save(requested_by=request.user, number=_next_return_number())
             ret = serializer.instance
             record_audit(

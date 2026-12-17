@@ -432,6 +432,13 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         sale_number = f"SALE-{timezone_now_stamp()}-{uuid.uuid4().hex[:8].upper()}"
 
         branch = self._resolve_branch(cashier)
+        if branch is not None:
+            branch = (
+                Branch.objects.select_for_update().select_related("organization").get(pk=branch.pk)
+            )
+            from modules.branches.zreports import ensure_branch_day_not_finalized
+
+            ensure_branch_day_not_finalized(branch)
 
         # A named register is the authority on where the sale happened and
         # which shift owns its cash. The session is resolved server-side — the
