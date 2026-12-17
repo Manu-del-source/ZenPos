@@ -8,6 +8,14 @@ on:
 
 
 jobs:
+  backup-tooling:
+    name: Backup and restore tooling
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise local backup, encryption, upload, retention, and restore paths
+        run: bash scripts/tests/test-backup-tooling.sh
+
   api:
     name: API — lint, checks, tests
     runs-on: ubuntu-latest

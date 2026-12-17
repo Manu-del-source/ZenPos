@@ -185,12 +185,14 @@ destination or monitoring have been configured.
       secrets, host configuration and provider credentials.
 - [x] PostgreSQL backup and restore scripts; Compose smoke workflow creates a
       backup and restores it into an isolated empty database.
+- [x] Configurable local retention, optional age encryption and rclone upload
+      (off-host uploads require encryption); stubbed tooling regression tests.
 - [x] Deployment migrations and documented initial operator onboarding.
 - [x] Installation, upgrade, rollback, backup, restore and recovery runbook in
       `docs/SELF-HOSTED-DEPLOYMENT.md`.
 - [!] Client-specific VPS provisioning, DNS, trusted TLS certificate,
-      encrypted off-host backup destination, backup schedule/alerts, monitoring
-      and recovery rehearsal remain external handover tasks.
+      age/rclone recipient and destination setup, cron schedule/mail delivery,
+      monitoring and recovery rehearsal remain external handover tasks.
 
 ---
 
