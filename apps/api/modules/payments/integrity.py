@@ -967,13 +967,13 @@ def _check_sale_items_and_returns(report: IntegrityReport, sales_queryset) -> di
             and ret["refund_amount"] > 0
         ):
             report.add_issue(
-                "CRITICAL",
+                "WARNING",
                 "completed_mpesa_refund_requires_provider_verification",
                 record_type="sale_return",
                 record_id=ret["pk"],
                 message=(
                     "A completed M-Pesa refund has no locally verifiable provider-reversal "
-                    "record; reconcile it against the merchant statement."
+                    "record. Verify it against the merchant statement and retain review evidence in the client restricted reconciliation records."
                 ),
             )
         if (
