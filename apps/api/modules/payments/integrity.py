@@ -973,7 +973,8 @@ def _check_sale_items_and_returns(report: IntegrityReport, sales_queryset) -> di
                 record_id=ret["pk"],
                 message=(
                     "A completed M-Pesa refund has no locally verifiable provider-reversal "
-                    "record. Verify it against the merchant statement and retain review evidence in the client restricted reconciliation records."
+                    "record. Verify it against the merchant statement and retain review evidence "
+                    "in the client restricted reconciliation records."
                 ),
             )
         if (
