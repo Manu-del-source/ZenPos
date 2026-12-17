@@ -55,5 +55,7 @@ it('runs the selected business date and downloads all shifts from the same query
   const xButton = view.root.findAllByType('button').find((item) => item.children.includes('Run X report'));
   await act(async () => { await xButton.props.onClick(); });
   expect(api.get).toHaveBeenCalledWith('/cash-sessions/x-report/', { params: { branch: 'w', date: '2026-12-16' } });
-  expect(JSON.stringify(view.toJSON())).toContain('X report · Westlands · 2026-12-16');
+  expect(view.root.findByProps({ 'aria-label': 'X business report' })).toBeDefined();
+  expect(JSON.stringify(view.toJSON())).toContain('Westlands');
+  expect(JSON.stringify(view.toJSON())).toContain('2026-12-16');
 });

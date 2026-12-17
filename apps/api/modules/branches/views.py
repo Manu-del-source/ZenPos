@@ -232,6 +232,8 @@ class CashSessionViewSet(
         "reconciliation": ("cash.review",),
         "review": ("cash.review",),
         "daily_closeout": ("cash.review",),
+        "x_report": ("cash.review",),
+        "z_report": ("cash.review",),
         "own_closeout": ("cash.close",),
     }
 
