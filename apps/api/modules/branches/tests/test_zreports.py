@@ -4,6 +4,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from modules.accounts.permissions import user_has_permission
 from modules.branches.models import CashMovement, CashSession, ZReport
 from modules.branches.services import open_cash_session
 from modules.branches.zreports import business_date_for
@@ -50,6 +51,7 @@ def test_x_report_is_live_and_includes_open_drawer_movements(
 def test_z_report_finalizes_once_is_immutable_and_blocks_branch_trading(
     manager_client, authenticated_client, organization, branch, till, cashier, product
 ):
+    assert user_has_permission(manager_client.handler._force_user, "cash.review")
     day = business_date_for(branch)
     now = timezone.now()
     CashSession.objects.create(
