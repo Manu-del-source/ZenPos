@@ -64,19 +64,28 @@ docker compose --env-file .env.production config --quiet
 docker compose --env-file .env.production up -d --build --wait --wait-timeout 300
 docker compose --env-file .env.production ps
 curl --fail https://pos.client.example/healthz/
-docker compose --env-file .env.production exec api python manage.py createsuperuser
+docker compose --env-file .env.production exec -it api python manage.py bootstrap_superuser
 ```
 
 Replace the example hostname. The API starts by applying migrations and
 collecting static files; it does not insert demo data or create a default
-password. Store the platform administrator credentials in a password manager.
-Log into the SPA using that operator, onboard the business as HYBRID and invite
-its owner (platform onboarding sends a password setup email). Test delivery of
-that email. The owner configures branches, retail and restaurant departments,
-tills, staff roles, tax, menu and stock. Assign branch access and least
-privilege, and verify a cashier cannot open management reports. Never share the
-platform administrator account with cashier staff. Confirm opening quantities
-and prices before trading. Use the existing product CSV dry-run before import.
+password. Run `bootstrap_superuser` once, after the initial deployment is
+healthy (the `curl` check above succeeds). It is for a fresh client
+installation only: the command prompts interactively for the platform
+administrator's username, email and password (validated by Django's password
+rules), creates a single superuser with no organisation, and refuses to run
+again if a superuser already exists — so it never creates or resets platform
+administrators on later runs. Container restarts apply migrations and
+collectstatic only; they must never create or reset platform administrators.
+Store the platform administrator credentials in a password manager. Log into
+the SPA with that operator and use `/super-admin` to onboard the business as
+HYBRID and invite its owner (platform onboarding sends the existing password
+setup invitation email). Test delivery of that email. The owner configures
+branches, retail and restaurant departments, tills, staff roles, tax, menu and
+stock. Assign branch access and least privilege, and verify a cashier cannot
+open management reports. Do not share the platform administrator credentials
+with cashier staff. Confirm opening quantities and prices before trading. Use
+the existing product CSV dry-run before import.
 
 ## Backups and recovery (required before live use)
 
