@@ -201,6 +201,22 @@ reconciliation and expiry on a documented schedule using the existing payment
 runbook. For outages, pause sales or follow the approved offline/recovery
 process; do not manually mark an unverified M-Pesa transaction as paid.
 
+Schedule the read-only inventory ledger check daily after trading closes, and
+alert on a nonzero exit:
+
+```bash
+docker compose --env-file .env.production exec -T api \
+  python manage.py check_inventory_integrity
+```
+
+The command checks branch stock against movement-chain equations, balances and
+organization scope. Some balances predate the movement ledger, so it uses the
+first recorded movement's before-balance as the opening baseline and leaves
+balances with no movements untouched. It does not change stock or repair
+discrepancies. Investigate and correct an issue through an authorized stock
+count or reversing movement, then retain the command output with the incident
+record.
+
 Before handing over a live shop:
 
 - Rehearse install and restore on a separate test instance using synthetic data.
