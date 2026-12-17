@@ -184,7 +184,10 @@ def test_database_rejects_non_largest_remainder_cent_reallocation(manager, resta
             second_bill.save(update_fields=["subtotal", "amount", "updated_at"])
 
     assert allocation_error.value.__cause__.sqlstate == "23514"
-    assert "cent-exact source-item allocation" in allocation_error.value.__cause__.diag.message_primary
+    assert (
+        "cent-exact source-item allocation"
+        in allocation_error.value.__cause__.diag.message_primary
+    )
     assert RestaurantOrderItem.objects.filter(pk=item.pk).exists()
 
 
