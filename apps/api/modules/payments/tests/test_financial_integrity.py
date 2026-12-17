@@ -168,6 +168,63 @@ def test_refund_above_paid_amount_and_inconsistent_return_lines_are_detected(
     assert "return_line_amount_mismatch" in codes
 
 
+
+def test_completed_mpesa_refund_without_provider_evidence_is_warning(cashier, product):
+    sale, item = make_sale(
+        cashier, product, number="FIN-MPESA-REFUND", method=Sale.PaymentMethod.MPESA
+    )
+    Payment.objects.create(
+        sale=sale,
+        method=Payment.Method.MPESA,
+        amount=sale.total_amount,
+        status=Payment.Status.COMPLETED,
+        provider_reference="QK71HLN2X9",
+    )
+    returned_at = timezone.now()
+    ret = SaleReturn.objects.create(
+        organization_id=sale.organization_id,
+        branch_id=sale.branch_id,
+        sale=sale,
+        number="RET-FIN-MPESA",
+        status=SaleReturn.Status.COMPLETED,
+        reason=SaleReturn.Reason.OTHER,
+        refund_method=SaleReturn.RefundMethod.MPESA,
+        refund_amount=sale.total_amount,
+        requested_by=cashier,
+        authorized_by=cashier,
+        authorized_at=returned_at,
+        completed_by=cashier,
+        completed_at=returned_at,
+    )
+    SaleReturnLine.objects.create(
+        sale_return=ret,
+        sale_item=item,
+        product=product,
+        original_quantity=Decimal("1.000"),
+        already_returned=Decimal("0.000"),
+        quantity=Decimal("1.000"),
+        unit_price=sale.total_amount,
+        line_amount=sale.total_amount,
+    )
+    Payment.objects.create(
+        sale=sale,
+        method=Payment.Method.MPESA,
+        amount=sale.total_amount,
+        status=Payment.Status.REFUNDED,
+        provider_reference="refund:RET-FIN-MPESA",
+    )
+
+    report = run_json()
+    issues = [
+        issue for issue in report["issues"]
+        if issue["code"] == "completed_mpesa_refund_requires_provider_verification"
+    ]
+
+    assert report["status"] == "PASSED"
+    assert len(issues) == 1
+    assert issues[0]["severity"] == "WARNING"
+
+
 def test_matched_incoming_mpesa_must_match_sale_payment_relationship(
     cashier, product, organization, branch
 ):
