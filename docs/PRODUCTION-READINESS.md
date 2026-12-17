@@ -162,8 +162,12 @@ enforced on every new endpoint.
       and idempotent bill-retry, but load/race testing still pending; line
       cancellation covered by revision-guard tests).
 - [x] Audit logging on state changes with sensitive-field redaction.
-- [ ] Database integrity review: constraints for split bills/items, backup of
-      audit records, periodic integrity check command.
+- [x] Read-only `check_inventory_integrity` command verifies branch stock
+      balances against movement continuity, before/delta/after equations and
+      organization scope.
+- [ ] Broader database integrity review: split-bill constraints, audit record
+      backup and checks for payment/sale reconciliation.
+- [ ] Configure and alert on the periodic integrity check in each client VPS.
 
 ---
 
