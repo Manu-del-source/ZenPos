@@ -127,7 +127,7 @@ def test_database_rejects_cross_order_and_excess_allocations(manager, restaurant
         count=2,
     )
 
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError) as cross_order_error:
         with transaction.atomic():
             RestaurantBillItem.objects.create(
                 bill=bills[0],
@@ -137,8 +137,10 @@ def test_database_rejects_cross_order_and_excess_allocations(manager, restaurant
                 tax_amount=Decimal("0.00"),
                 amount=Decimal("33.33"),
             )
+    assert cross_order_error.value.__cause__.sqlstate == "23514"
+    assert "same order" in cross_order_error.value.__cause__.diag.message_primary
 
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError) as excess_error:
         with transaction.atomic():
             RestaurantBillItem.objects.create(
                 bill=bills[0],
@@ -148,6 +150,8 @@ def test_database_rejects_cross_order_and_excess_allocations(manager, restaurant
                 tax_amount=Decimal("0.00"),
                 amount=Decimal("33.33"),
             )
+    assert excess_error.value.__cause__.sqlstate == "23514"
+    assert "allocations exceed" in excess_error.value.__cause__.diag.message_primary
 
     assert RestaurantBillItem.objects.filter(bill__order=order).count() == 3
     assert RestaurantOrder.objects.filter(pk=other_order.pk).exists()
@@ -160,7 +164,7 @@ def test_database_rejects_non_largest_remainder_cent_reallocation(manager, resta
         product=restaurant_context["product"],
     )
 
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError) as allocation_error:
         with transaction.atomic():
             first_bill, second_bill = bills[:2]
             first_line = RestaurantBillItem.objects.get(bill=first_bill, order_item=item)
@@ -179,6 +183,8 @@ def test_database_rejects_non_largest_remainder_cent_reallocation(manager, resta
             second_bill.amount -= Decimal("0.01")
             second_bill.save(update_fields=["subtotal", "amount", "updated_at"])
 
+    assert allocation_error.value.__cause__.sqlstate == "23514"
+    assert "cent-exact source-item allocation" in allocation_error.value.__cause__.diag.message_primary
     assert RestaurantOrderItem.objects.filter(pk=item.pk).exists()
 
 
