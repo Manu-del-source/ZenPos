@@ -163,7 +163,8 @@ reconciliation and expiry on a documented schedule using the existing payment
 runbook. For outages, pause sales or follow the approved offline/recovery
 process; do not manually mark an unverified M-Pesa transaction as paid.
 
-Schedule the read-only inventory ledger check daily and alert on a nonzero exit:
+Schedule the read-only inventory ledger check daily after trading closes, and
+alert on a nonzero exit:
 
 ```bash
 docker compose --env-file .env.production exec -T api \

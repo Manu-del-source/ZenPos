@@ -165,6 +165,8 @@ enforced on every new endpoint.
 - [x] Read-only `check_inventory_integrity` command verifies branch stock
       balances against movement continuity, before/delta/after equations and
       organization scope.
+- [x] Inventory movements reject model and queryset updates/deletes; branch
+      stock balances are read-only in Django admin.
 - [ ] Broader database integrity review: split-bill constraints, audit record
       backup and checks for payment/sale reconciliation.
 - [ ] Configure and alert on the periodic integrity check in each client VPS.

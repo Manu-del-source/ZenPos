@@ -89,6 +89,26 @@ class BranchStock(BaseModel):
         return f"{self.branch_id}:{self.product_id} = {self.quantity}"
 
 
+class InventoryMovementQuerySet(models.QuerySet):
+    """Keep ledger mutations on the append-only service path."""
+
+    def update(self, **kwargs):
+        raise TypeError("Inventory movements are immutable; record a reversing movement.")
+
+    def delete(self):
+        raise TypeError("Inventory movements are immutable; record a reversing movement.")
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise TypeError("Inventory movements are immutable; record a reversing movement.")
+
+    def bulk_create(self, objs, **kwargs):
+        raise TypeError("Inventory movements must be written by apply_stock_movement().")
+
+
+class InventoryMovementManager(models.Manager.from_queryset(InventoryMovementQuerySet)):
+    pass
+
+
 class InventoryMovement(BaseModel):
     """One immutable stock movement.
 
@@ -110,6 +130,8 @@ class InventoryMovement(BaseModel):
         DAMAGE = "DAMAGE", "Damage"
         STOCK_COUNT = "STOCK_COUNT", "Stock count"
         OTHER = "OTHER", "Other"
+
+    objects = InventoryMovementManager()
 
     organization = models.ForeignKey(
         "organizations.Organization",
@@ -179,6 +201,14 @@ class InventoryMovement(BaseModel):
 
     def __str__(self):
         return f"{self.movement_type} {self.product_id} ({self.quantity})"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise TypeError("Inventory movements are immutable; record a reversing movement.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise TypeError("Inventory movements are immutable; record a reversing movement.")
 
 
 class StockTransfer(SoftDeleteModel):
