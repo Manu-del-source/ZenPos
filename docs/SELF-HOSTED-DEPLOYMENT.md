@@ -184,8 +184,9 @@ database.
 ## Audit log security boundary
 
 On PostgreSQL, migration `core.0003` installs a row trigger that rejects every
-`UPDATE` and `DELETE`, plus a statement-level trigger that rejects `TRUNCATE`, on
-`core_auditlog`; `INSERT` remains allowed. `record_audit`
+`UPDATE` and `DELETE` on `core_auditlog`; `INSERT` remains allowed. The runtime
+database role must not own this table and must not receive `TRUNCATE` privileges;
+run schema migrations with a separate owner/migration role. `record_audit`
 continues to write inside the business transaction, so an audit insert failure
 rolls back the change it records. Django admin and API access remain read-only.
 Audit-referenced users and branches are protected from hard deletion rather
