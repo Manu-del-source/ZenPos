@@ -11,7 +11,12 @@ from django.utils import timezone
 
 from modules.core.integrity import read_only_integrity_snapshot
 from modules.core.models import AuditLog
-from modules.payments.models import IncomingTillTransaction, MerchantTillAccount, Payment
+from modules.payments.models import (
+    IncomingTillTransaction,
+    MerchantTillAccount,
+    Payment,
+    PaymentAttempt,
+)
 from modules.sales.models import Sale, SaleItem, SaleReturn, SaleReturnLine
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -173,12 +178,22 @@ def test_completed_mpesa_refund_without_provider_evidence_is_warning(cashier, pr
     sale, item = make_sale(
         cashier, product, number="FIN-MPESA-REFUND", method=Sale.PaymentMethod.MPESA
     )
-    Payment.objects.create(
+    original_payment = Payment.objects.create(
         sale=sale,
         method=Payment.Method.MPESA,
         amount=sale.total_amount,
         status=Payment.Status.COMPLETED,
         provider_reference="QK71HLN2X9",
+    )
+    PaymentAttempt.objects.create(
+        payment=original_payment,
+        attempt_number=1,
+        provider="MPESA",
+        checkout_request_id="ws_CO_FIN_MPESA_REFUND",
+        request_payload={},
+        response_payload={},
+        provider_amount=sale.total_amount,
+        status=Payment.Status.COMPLETED,
     )
     returned_at = timezone.now()
     ret = SaleReturn.objects.create(
