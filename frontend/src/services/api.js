@@ -62,6 +62,7 @@ api.interceptors.response.use(
         refreshInFlight = axios
           .post(`${API_BASE_URL}/auth/refresh/`, { refresh }, {
             headers: { Accept: 'application/json' },
+            timeout: 20000,
           })
           .then(({ data }) => {
             if (!data?.access) {
