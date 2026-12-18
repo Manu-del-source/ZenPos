@@ -1,3 +1,5 @@
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.text import slugify
 from rest_framework import serializers
 
@@ -91,12 +93,30 @@ class PlatformOrganizationOnboardSerializer(serializers.Serializer):
     branch_name = serializers.CharField(max_length=255)
     branch_code = serializers.CharField(max_length=32)
     admin_username = serializers.CharField(max_length=150)
-    admin_email = serializers.EmailField()
+    admin_email = serializers.EmailField(required=False, allow_blank=True, default="")
+    admin_password = serializers.CharField(
+        required=False, write_only=True, trim_whitespace=False, max_length=128
+    )
 
     def validate_admin_email(self, value):
         return value.strip().lower()
 
     def validate(self, attrs):
+        from modules.accounts.models import User
+
+        password = attrs.get("admin_password")
+        if password:
+            try:
+                validate_password(
+                    password,
+                    User(username=attrs["admin_username"], email=attrs["admin_email"]),
+                )
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"admin_password": exc.messages}) from exc
+        elif not attrs["admin_email"]:
+            raise serializers.ValidationError(
+                {"admin_password": "Set a password or provide an invitation email."}
+            )
         slug = attrs.get("slug") or slugify(attrs["name"])
         if not slug:
             raise serializers.ValidationError(
