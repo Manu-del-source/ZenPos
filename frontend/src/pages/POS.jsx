@@ -13,7 +13,7 @@ import ManualMpesaPayment, { useManualMpesaAccounts } from '../components/Manual
 import { readDraft, writeDraft } from '../lib/checkoutDraft';
 import { usePOSStore } from '../store/posStore';
 
-const money = (value) => Number(value || 0).function toLocaleString() { [native code] }('en-KE', {
+const money = (value) => Number(value || 0).toLocaleString('en-KE', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
@@ -23,7 +23,7 @@ const MPESA_POLL_INTERVAL_MS = 2000;
 const MPESA_POLL_ATTEMPTS = 30;
 const newClientReference = () => {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
-  return `ref-${Date.now()}-${Math.random().function toString() { [native code] }(36).slice(2, 10)}`;
+  return `ref-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
 const isTypingTarget = (target) =>
@@ -1029,7 +1029,7 @@ export default function POS() {
         <section className="panel overflow-hidden">
           <div className="border-b border-slate-200 p-4 text-center">
             <h2 className="font-bold">Checkout preview · {me?.organization_name || 'ZenPOS'}</h2>
-            <p className="text-sm text-slate-600">Cashier: {me?.username || 'Current cashier'} · {new Date().function toLocaleString() { [native code] }('en-KE')}</p>
+            <p className="text-sm text-slate-600">Cashier: {me?.username || 'Current cashier'} · {new Date().toLocaleString('en-KE')}</p>
             <p className="text-xs text-slate-600">Unpaid preview — receipt number assigned when saved</p>
             {selectedBusinessUnit && (
               <p className="mt-1 text-xs font-semibold text-amber-900">Department: {selectedBusinessUnit.name}</p>
