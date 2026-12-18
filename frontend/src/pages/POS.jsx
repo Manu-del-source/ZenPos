@@ -48,10 +48,10 @@ const Shortcuts = ({ open, onClose }) => {
           <h2 className="panel-title">Keyboard shortcuts</h2>
           <button className="btn-secondary !px-3" onClick={onClose} aria-label="Close"><X size={16} /></button>
         </div>
-        <dl className="divide-y divide-slate-800">
+        <dl className="divide-y divide-slate-200">
           {rows.map(([key, label]) => (
             <div key={key} className="flex items-center justify-between px-5 py-3">
-              <dt className="text-sm text-slate-300">{label}</dt>
+              <dt className="text-sm text-slate-700">{label}</dt>
               <dd><kbd className="kbd">{key}</kbd></dd>
             </div>
           ))}
@@ -77,7 +77,7 @@ const OfflineBanner = ({ online, queued, conflicts, history, corruptWarning, onR
   return (
     <div className="mb-4 space-y-2" role="status" aria-live="polite">
       {corruptWarning && (
-        <div className="flex items-start gap-3 rounded-xl border border-red-900/60 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+        <div className="flex items-start gap-3 rounded-xl border border-red-900/60 bg-red-500/10 px-4 py-3 text-sm text-red-800">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
           <span>
             The offline queue on this till could not be read, so it has been set aside for review.
@@ -86,7 +86,7 @@ const OfflineBanner = ({ online, queued, conflicts, history, corruptWarning, onR
         </div>
       )}
       {conflicts.map((entry) => (
-        <div key={entry.clientReference} className="flex items-start justify-between gap-3 rounded-xl border border-red-900/60 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+        <div key={entry.clientReference} className="flex items-start justify-between gap-3 rounded-xl border border-red-900/60 bg-red-500/10 px-4 py-3 text-sm text-red-800">
           <div className="flex items-start gap-3">
             <AlertTriangle size={16} className="mt-0.5 shrink-0" />
             <span>
@@ -104,7 +104,7 @@ const OfflineBanner = ({ online, queued, conflicts, history, corruptWarning, onR
         </div>
       ))}
       {queued.length > 0 && (
-        <div className="flex items-start gap-3 rounded-xl border border-amber-900/60 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+        <div className="flex items-start gap-3 rounded-xl border border-amber-900/60 bg-amber-500/10 px-4 py-3 text-sm text-amber-900">
           <CloudOff size={16} className="mt-0.5 shrink-0" />
           <span>
             {queued.length} queued sale{queued.length === 1 ? '' : 's'} (KES {money(queuedTotal)}) waiting
@@ -113,7 +113,7 @@ const OfflineBanner = ({ online, queued, conflicts, history, corruptWarning, onR
         </div>
       )}
       {!online && (
-        <div className="flex items-start gap-3 rounded-xl border border-slate-700 bg-slate-800/60 px-4 py-3 text-sm text-slate-300">
+        <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
           <CloudOff size={16} className="mt-0.5 shrink-0" />
           <span>
             Offline. Cash sales are saved on this till and record automatically when the connection
@@ -122,7 +122,7 @@ const OfflineBanner = ({ online, queued, conflicts, history, corruptWarning, onR
         </div>
       )}
       {history.length > 0 && (
-        <div className="flex items-start gap-3 rounded-xl border border-emerald-900/50 bg-emerald-500/10 px-4 py-3 text-sm text-amber-200">
+        <div className="flex items-start gap-3 rounded-xl border border-emerald-900/50 bg-emerald-500/10 px-4 py-3 text-sm text-amber-900">
           <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
           <span>
             Recorded from the offline queue:{' '}
@@ -918,9 +918,9 @@ export default function POS() {
           />
           <section className="panel mt-6 overflow-hidden">
             <div className="border-b border-amber-900/40 bg-amber-500/10 px-6 py-5 text-center">
-              <CloudOff className="mx-auto mb-2 text-amber-400" size={34} />
-              <h1 className="text-xl font-black text-white">Saved on this till</h1>
-              <p className="mt-2 text-sm text-amber-200/80">
+              <CloudOff className="mx-auto mb-2 text-amber-800" size={34} />
+              <h1 className="text-xl font-black text-slate-900">Saved on this till</h1>
+              <p className="mt-2 text-sm text-amber-800">
                 The connection dropped before the sale could be recorded. The money is safe: the
                 sale is queued on this till and will be recorded automatically — under reference{' '}
                 <span className="font-mono">{String(outcome.reference || '').slice(0, 8)}</span> —
@@ -928,16 +928,16 @@ export default function POS() {
               </p>
             </div>
             <dl className="grid gap-4 p-6 sm:grid-cols-2">
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
                 <dt className="text-xs uppercase tracking-wider text-slate-500">Total</dt>
-                <dd className="mt-1 text-2xl font-black text-white">KES {money(outcome.total)}</dd>
+                <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.total)}</dd>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
                 <dt className="text-xs uppercase tracking-wider text-slate-500">Change due</dt>
-                <dd className="mt-1 text-2xl font-black text-white">KES {money(outcome.change ?? 0)}</dd>
+                <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.change ?? 0)}</dd>
               </div>
             </dl>
-            <div className="flex flex-col gap-3 border-t border-slate-800 p-6 sm:flex-row">
+            <div className="flex flex-col gap-3 border-t border-slate-200 p-6 sm:flex-row">
               <button className="btn-primary flex-1" onClick={resetSale}>
                 New sale <kbd className="kbd kbd--dark">Enter</kbd>
               </button>
@@ -952,32 +952,32 @@ export default function POS() {
         {outcome.saleId && <SaleReceipt saleId={outcome.saleId} />}
         <section className="panel mt-6 overflow-hidden">
           <div className="border-b border-emerald-900/40 bg-emerald-500/10 px-6 py-5 text-center">
-            <CheckCircle2 className="mx-auto mb-2 text-amber-400" size={34} />
-            <h1 className="text-xl font-black text-white">Sale completed</h1>
-            <p className="mt-1 text-sm text-amber-200/80">{outcome.saleNumber}</p>
+            <CheckCircle2 className="mx-auto mb-2 text-amber-800" size={34} />
+            <h1 className="text-xl font-black text-slate-900">Sale completed</h1>
+            <p className="mt-1 text-sm text-amber-800">{outcome.saleNumber}</p>
             {outcome.method === 'MANUAL_MPESA' && <p className="text-sm">Manual M-Pesa · staff-confirmed</p>}
           </div>
           <ReceiptPrinter stage={receiptStage} message={receiptError} total={outcome.total} saleNumber={outcome.saleNumber} method={outcome.method} reference={outcome.reference} />
           <dl className="grid gap-4 p-6 sm:grid-cols-2">
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
               <dt className="text-xs uppercase tracking-wider text-slate-500">Total</dt>
-              <dd className="mt-1 text-2xl font-black text-white">KES {money(outcome.total)}</dd>
+              <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.total)}</dd>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
               <dt className="text-xs uppercase tracking-wider text-slate-500">
                 {outcome.method === 'CASH' ? 'Change due' : 'M-Pesa reference'}
               </dt>
-              <dd className="mt-1 text-2xl font-black text-white">
+              <dd className="mt-1 text-2xl font-black text-slate-900">
                 {outcome.method === 'CASH'
                   ? `KES ${money(outcome.change ?? 0)}`
                   : (outcome.reference || 'Confirmed')}
               </dd>
             </div>
           </dl>
-          <div className="border-t border-slate-800 p-6">
+          <div className="border-t border-slate-200 p-6">
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="min-w-0 flex-1">
-                <label className="mb-2 block text-xs font-semibold text-slate-400" htmlFor="receipt-printer-select">USB receipt printer</label>
+                <label className="mb-2 block text-xs font-semibold text-slate-600" htmlFor="receipt-printer-select">USB receipt printer</label>
                 <select id="receipt-printer-select" className="input w-full" value={selectedPrinter} onChange={(event) => setSelectedPrinter(event.target.value)}>
                   <option value="">Select a printer after connecting…</option>
                   {printerNames.map((name) => <option key={name} value={name}>{name}</option>)}
@@ -1027,17 +1027,17 @@ export default function POS() {
         </div>
 
         <section className="panel overflow-hidden">
-          <div className="border-b border-slate-700 p-4 text-center">
+          <div className="border-b border-slate-200 p-4 text-center">
             <h2 className="font-bold">Checkout preview · {me?.organization_name || 'ZenPOS'}</h2>
-            <p className="text-sm text-slate-400">Cashier: {me?.username || 'Current cashier'} · {new Date().toLocaleString('en-KE')}</p>
-            <p className="text-xs text-slate-400">Unpaid preview — receipt number assigned when saved</p>
+            <p className="text-sm text-slate-600">Cashier: {me?.username || 'Current cashier'} · {new Date().toLocaleString('en-KE')}</p>
+            <p className="text-xs text-slate-600">Unpaid preview — receipt number assigned when saved</p>
             {selectedBusinessUnit && (
-              <p className="mt-1 text-xs font-semibold text-amber-300">Department: {selectedBusinessUnit.name}</p>
+              <p className="mt-1 text-xs font-semibold text-amber-900">Department: {selectedBusinessUnit.name}</p>
             )}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-slate-800 text-left text-xs font-bold uppercase tracking-wide text-slate-200">
+              <thead className="bg-slate-50 text-left text-xs font-bold uppercase tracking-wide text-slate-700">
                 <tr>
                   <th className="p-4">Barcode</th>
                   <th className="p-4">Product</th>
@@ -1046,14 +1046,14 @@ export default function POS() {
                   <th className="p-4 text-right">Line total</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-700">
+              <tbody className="divide-y divide-slate-200">
                 {cart.map((item, index) => (
-                  <tr key={item.id} className={index % 2 === 0 ? "bg-slate-900" : "bg-slate-800/80"}>
-                    <td className="p-4 font-mono text-xs font-semibold text-slate-200">{item.barcodes?.find((code) => code.is_primary)?.barcode || item.barcodes?.[0]?.barcode || '—'}</td>
-                    <td className="p-4 font-semibold text-white">{item.name}</td>
-                    <td className="p-4 text-right font-medium text-white">KES {money(item.price)}</td>
-                    <td className="p-4 text-right font-semibold text-white">{item.quantity}</td>
-                    <td className="p-4 text-right font-bold text-amber-300">
+                  <tr key={item.id} className={index % 2 === 0 ? "bg-white" : "bg-slate-50"}>
+                    <td className="p-4 font-mono text-xs font-semibold text-slate-700">{item.barcodes?.find((code) => code.is_primary)?.barcode || item.barcodes?.[0]?.barcode || '—'}</td>
+                    <td className="p-4 font-semibold text-slate-900">{item.name}</td>
+                    <td className="p-4 text-right font-medium text-slate-900">KES {money(item.price)}</td>
+                    <td className="p-4 text-right font-semibold text-slate-900">{item.quantity}</td>
+                    <td className="p-4 text-right font-bold text-amber-900">
                       KES {money(getLineTotal(item))}
                     </td>
                   </tr>
@@ -1061,21 +1061,21 @@ export default function POS() {
               </tbody>
             </table>
           </div>
-          <div className="border-t border-slate-700 bg-slate-800 p-6">
-            <dl className="mb-5 space-y-2 rounded-xl border border-slate-600 bg-slate-900 p-4 text-sm">
-              <div className="flex justify-between gap-4 text-white">
-                <dt className="font-semibold">Subtotal (before tax)</dt><dd className="font-bold tabular-nums text-white">KES {money(subtotal)}</dd>
+          <div className="border-t border-slate-200 bg-slate-50 p-6">
+            <dl className="mb-5 space-y-2 rounded-xl border border-slate-300 bg-white p-4 text-sm">
+              <div className="flex justify-between gap-4 text-slate-900">
+                <dt className="font-semibold">Subtotal (before tax)</dt><dd className="font-bold tabular-nums text-slate-900">KES {money(subtotal)}</dd>
               </div>
-              <div className="flex justify-between gap-4 text-white">
-                <dt className="font-semibold">Discount</dt><dd className="font-bold tabular-nums text-white">KES 0.00</dd>
+              <div className="flex justify-between gap-4 text-slate-900">
+                <dt className="font-semibold">Discount</dt><dd className="font-bold tabular-nums text-slate-900">KES 0.00</dd>
               </div>
-              <div className="flex justify-between gap-4 text-white">
-                <dt className="font-semibold">VAT / tax</dt><dd className="font-bold tabular-nums text-white">KES {money(taxTotal)}</dd>
+              <div className="flex justify-between gap-4 text-slate-900">
+                <dt className="font-semibold">VAT / tax</dt><dd className="font-bold tabular-nums text-slate-900">KES {money(taxTotal)}</dd>
               </div>
             </dl>
             <div className="flex items-end justify-between gap-4">
-              <span className="text-sm font-bold uppercase tracking-wide text-slate-200">Amount due</span>
-              <strong className="text-4xl font-black text-amber-300">KES {money(total)}</strong>
+              <span className="text-sm font-bold uppercase tracking-wide text-slate-700">Amount due</span>
+              <strong className="text-4xl font-black text-amber-900">KES {money(total)}</strong>
             </div>
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               <button className="payment-choice" onClick={enterCash}>
@@ -1087,7 +1087,7 @@ export default function POS() {
                 <kbd className="kbd">F3</kbd>
               </button>
               <button className="payment-choice" onClick={enterMpesa}>
-                <Smartphone size={22} className="text-amber-400" />
+                <Smartphone size={22} className="text-amber-800" />
                 <span>
                   <b>M-Pesa</b>
                   <small>Send an STK push to the customer's phone.</small>
@@ -1095,7 +1095,7 @@ export default function POS() {
                 <kbd className="kbd">F4</kbd>
               </button>
               {manualAvailable && <button className="payment-choice" onClick={enterManual}>
-                <Smartphone size={22} className="text-emerald-400" />
+                <Smartphone size={22} className="text-emerald-700" />
                 <span><b>Manual M-Pesa</b><small>Record payment received on the merchant device.</small></span>
               </button>}
             </div>
@@ -1151,18 +1151,18 @@ export default function POS() {
         </div>
 
         {statusMessage && (
-          <div className="mb-4 flex items-start gap-3 rounded-xl border border-blue-900/50 bg-blue-500/10 px-4 py-3 text-sm text-blue-200">
+          <div className="mb-4 flex items-start gap-3 rounded-xl border border-blue-900/50 bg-blue-500/10 px-4 py-3 text-sm text-blue-800">
             <RefreshCw size={16} className={awaiting ? 'mt-0.5 animate-spin' : 'mt-0.5'} />
             <span>{statusMessage}</span>
           </div>
         )}
 
         {(failed || stuck) && (
-          <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-900/50 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-900/50 bg-amber-500/10 px-4 py-3 text-sm text-amber-900">
             <AlertTriangle size={16} className="mt-0.5 shrink-0" />
             <div>
               <p>{outcome.message}</p>
-              {stuck && <p className="mt-1 text-xs text-amber-200/80">The sale stays on hold; stock remains reserved until it is confirmed or voided.</p>}
+              {stuck && <p className="mt-1 text-xs text-amber-800">The sale stays on hold; stock remains reserved until it is confirmed or voided.</p>}
             </div>
           </div>
         )}
@@ -1182,7 +1182,7 @@ export default function POS() {
             )
           ) : method === 'CASH' ? (
             <>
-              <label className="text-xs font-semibold text-slate-400" htmlFor="cash-received">Cash received</label>
+              <label className="text-xs font-semibold text-slate-600" htmlFor="cash-received">Cash received</label>
               <input
                 id="cash-received"
                 type="number"
@@ -1205,12 +1205,12 @@ export default function POS() {
                   Exact
                 </button>
               </div>
-              <div className="my-6 border-y border-slate-800 py-5 text-center">
+              <div className="my-6 border-y border-slate-200 py-5 text-center">
                 <span className="text-xs uppercase tracking-wider text-slate-500">Change</span>
-                <div className={cash >= total ? 'text-4xl font-black text-amber-400' : 'text-4xl font-black text-red-400'}>
+                <div className={cash >= total ? 'text-4xl font-black text-amber-800' : 'text-4xl font-black text-red-700'}>
                   KES {money(change)}
                 </div>
-                {cashShort && <p className="mt-2 text-xs text-red-300">Cash received is less than the amount due.</p>}
+                {cashShort && <p className="mt-2 text-xs text-red-700">Cash received is less than the amount due.</p>}
               </div>
               <button
                 className="btn-primary w-full !py-4"
@@ -1222,7 +1222,7 @@ export default function POS() {
             </>
           ) : (
             <>
-              <label className="text-xs font-semibold text-slate-400" htmlFor="mpesa-phone">Customer M-Pesa number</label>
+              <label className="text-xs font-semibold text-slate-600" htmlFor="mpesa-phone">Customer M-Pesa number</label>
               <input
                 id="mpesa-phone"
                 className="input mt-2 h-14 text-xl"
@@ -1233,17 +1233,17 @@ export default function POS() {
                 placeholder="0712345678"
                 inputMode="tel"
               />
-              <div className="my-6 rounded-xl border border-slate-800 bg-slate-950 p-5 text-center">
+              <div className="my-6 rounded-xl border border-slate-200 bg-white p-5 text-center">
                 {awaiting ? (
                   <>
-                    <RefreshCw className="mx-auto mb-3 animate-spin text-amber-400" size={30} />
-                    <p className="font-semibold text-white">Waiting for the customer to confirm</p>
+                    <RefreshCw className="mx-auto mb-3 animate-spin text-amber-800" size={30} />
+                    <p className="font-semibold text-slate-900">Waiting for the customer to confirm</p>
                     <p className="mt-1 text-sm text-slate-500">Ask them to enter their M-Pesa PIN. This screen updates by itself.</p>
                   </>
                 ) : (
                   <>
-                    <Smartphone className="mx-auto mb-3 text-amber-400" size={30} />
-                    <p className="font-semibold text-white">An STK push will be sent to this number</p>
+                    <Smartphone className="mx-auto mb-3 text-amber-800" size={30} />
+                    <p className="font-semibold text-slate-900">An STK push will be sent to this number</p>
                     <p className="mt-1 text-sm text-slate-500">The sale is only completed once Safaricom confirms the payment.</p>
                   </>
                 )}
@@ -1327,31 +1327,31 @@ export default function POS() {
             </label>
           )}
           {businessUnitsLoading && <span className="text-xs text-slate-500">Loading departments…</span>}
-          {businessUnitsError && <span className="text-xs text-red-300" role="alert">{businessUnitsError}</span>}
+          {businessUnitsError && <span className="text-xs text-red-700" role="alert">{businessUnitsError}</span>}
         </div>
       </div>
 
       <div className="grid gap-4">
-        <section className="overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-xl shadow-black/20">
-          <div className="border-b border-slate-700 bg-slate-950 px-4 py-5 sm:px-6">
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/5">
+          <div className="border-b border-slate-200 bg-white px-4 py-5 sm:px-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="mb-1 text-xs font-bold uppercase tracking-[0.18em] text-amber-400">Cashier terminal</div>
-                <h2 className="text-lg font-bold text-white">Scan a product barcode</h2>
-                <p className="mt-1 text-sm text-slate-400">Use a USB scanner or enter a barcode, then press Enter.</p>
+                <div className="mb-1 text-xs font-bold uppercase tracking-[0.18em] text-amber-800">Cashier terminal</div>
+                <h2 className="text-lg font-bold text-slate-900">Scan a product barcode</h2>
+                <p className="mt-1 text-sm text-slate-600">Use a USB scanner or enter a barcode, then press Enter.</p>
               </div>
-              <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-300">
-                <Package size={16} className="text-amber-400" />
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
+                <Package size={16} className="text-amber-800" />
                 <span>{lineCount} line{lineCount === 1 ? '' : 's'} in cart</span>
-                <span className="mx-1 h-4 w-px bg-slate-700" />
-                <span className="font-bold text-white">KES {money(total)}</span>
+                <span className="mx-1 h-4 w-px bg-slate-200" />
+                <span className="font-bold text-slate-900">KES {money(total)}</span>
               </div>
             </div>
             <div className="relative mt-5">
-              <Barcode size={20} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-amber-400" />
+              <Barcode size={20} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-amber-800" />
               <input
                 ref={searchRef}
-                className="h-16 w-full rounded-xl border border-slate-600 bg-slate-900 py-4 pl-12 pr-28 text-base text-white shadow-inner outline-none placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                className="h-16 w-full rounded-xl border border-slate-300 bg-white py-4 pl-12 pr-28 text-base text-slate-900 shadow-inner outline-none placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
                 placeholder="Scan or enter barcode…"
                 value={searchTerm}
                 onChange={(event) => setSearchTerm(event.target.value)}
@@ -1370,100 +1370,100 @@ export default function POS() {
                 onClick={submitSearch}
                 aria-label="Add scanned barcode"
                 title="Add product to cart"
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={!searchTerm.trim()}
               >
                 Add item
               </button>
-              {scanError && <p className="mt-3 text-sm text-red-300" role="alert">{scanError}</p>}
-              {scanning && <p className="mt-3 text-sm text-amber-300" role="status">Looking up barcode…</p>}
+              {scanError && <p className="mt-3 text-sm text-red-700" role="alert">{scanError}</p>}
+              {scanning && <p className="mt-3 text-sm text-amber-900" role="status">Looking up barcode…</p>}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-              <span><kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300">Enter</kbd> Add product; press Enter again to checkout</span>
-              <span><kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300">F2</kbd> Scan</span>
-              <span><kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300">F8</kbd> Checkout</span>
+              <span><kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">Enter</kbd> Add product; press Enter again to checkout</span>
+              <span><kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">F2</kbd> Scan</span>
+              <span><kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">F8</kbd> Checkout</span>
             </div>
           </div>
 
           <div className="grid gap-4 p-4 sm:grid-cols-3 sm:p-6">
-            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500"><Package size={15} /> Cart lines</div>
-              <div className="mt-2 text-2xl font-black text-white">{lineCount}</div>
+              <div className="mt-2 text-2xl font-black text-slate-900">{lineCount}</div>
               <p className="mt-1 text-xs text-slate-500">Separate product lines</p>
             </div>
-            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500"><Wallet size={15} /> Subtotal</div>
-              <div className="mt-2 text-2xl font-black text-white">KES {money(subtotal)}</div>
+              <div className="mt-2 text-2xl font-black text-slate-900">KES {money(subtotal)}</div>
               <p className="mt-1 text-xs text-slate-500">Before VAT / tax</p>
             </div>
             <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-300"><CreditCard size={15} /> Total due</div>
-              <div className="mt-2 text-2xl font-black text-amber-300">KES {money(total)}</div>
-              <p className="mt-1 text-xs text-slate-400">{taxTotal > 0 ? `Includes KES ${money(taxTotal)} VAT / tax` : 'VAT / tax calculated at checkout'}</p>
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-900"><CreditCard size={15} /> Total due</div>
+              <div className="mt-2 text-2xl font-black text-amber-900">KES {money(total)}</div>
+              <p className="mt-1 text-xs text-slate-600">{taxTotal > 0 ? `Includes KES ${money(taxTotal)} VAT / tax` : 'VAT / tax calculated at checkout'}</p>
             </div>
           </div>
-          <div className="flex flex-col gap-3 border-t border-slate-700 bg-slate-950/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-            <p className="text-sm text-slate-400">{cart.length ? 'Keep scanning to add items. Press Enter with the search box empty to review the sale and choose Cash or M-Pesa.' : 'Ready for the next barcode scan.'}</p>
+          <div className="flex flex-col gap-3 border-t border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-sm text-slate-600">{cart.length ? 'Keep scanning to add items. Press Enter with the search box empty to review the sale and choose Cash or M-Pesa.' : 'Ready for the next barcode scan.'}</p>
             <div className="flex gap-2">
-              <button className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length || businessUnitsLoading || Boolean(businessUnitsError) || (businessUnits.length > 1 && !businessUnitId)} onClick={openReview}>Checkout <kbd className="ml-1 rounded border border-slate-950/20 px-1.5 py-0.5">F8</kbd></button>
+              <button className="rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length || businessUnitsLoading || Boolean(businessUnitsError) || (businessUnits.length > 1 && !businessUnitId)} onClick={openReview}>Checkout <kbd className="ml-1 rounded border border-white/40 px-1.5 py-0.5">F8</kbd></button>
             </div>
           </div>
         </section>
 
-        <section className="overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-xl shadow-black/20" aria-labelledby="pos-cart-title">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 bg-slate-950 px-4 py-4 sm:px-6">
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/5" aria-labelledby="pos-cart-title">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-4 sm:px-6">
             <div>
-              <h2 id="pos-cart-title" className="text-base font-bold text-white">Current cart</h2>
-              <p className="mt-1 text-sm text-slate-300">{lineCount} product line{lineCount === 1 ? '' : 's'} · quantities and totals update as you scan</p>
+              <h2 id="pos-cart-title" className="text-base font-bold text-slate-900">Current cart</h2>
+              <p className="mt-1 text-sm text-slate-700">{lineCount} product line{lineCount === 1 ? '' : 's'} · quantities and totals update as you scan</p>
             </div>
             {cart.length > 0 && (
-              <button className="btn-secondary !py-2 !text-red-300 hover:!text-red-200" disabled={scanning} onClick={clearCart}>Clear cart</button>
+              <button className="btn-secondary !py-2 !text-red-700 hover:!text-red-800" disabled={scanning} onClick={clearCart}>Clear cart</button>
             )}
           </div>
           {cart.length === 0 ? (
             <div className="px-5 py-10 text-center">
               <Package className="mx-auto mb-3 text-slate-500" size={28} />
-              <p className="font-semibold text-slate-200">Your cart is empty</p>
-              <p className="mt-1 text-sm text-slate-400">Scan or enter a barcode. Added products will stay visible here.</p>
+              <p className="font-semibold text-slate-700">Your cart is empty</p>
+              <p className="mt-1 text-sm text-slate-600">Scan or enter a barcode. Added products will stay visible here.</p>
             </div>
           ) : (
             <>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[600px] text-sm" aria-label="Transaction items">
-                  <thead className="bg-slate-950 text-left text-xs uppercase text-slate-400">
+                  <thead className="bg-white text-left text-xs uppercase text-slate-600">
                     <tr><th className="p-4">Description</th><th className="p-4">Quantity</th><th className="p-4 text-right">Unit price</th><th className="p-4 text-right">Line total</th><th className="p-4"><span className="sr-only">Remove</span></th></tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-700">
+                  <tbody className="divide-y divide-slate-200">
                     {cart.map((item) => (
-                      <tr key={item.id} className="bg-slate-800/70">
-                        <td className="p-4 font-semibold text-white">{item.name}</td>
+                      <tr key={item.id} className="bg-white">
+                        <td className="p-4 font-semibold text-slate-900">{item.name}</td>
                         <td className="p-4">
-                          <div className="inline-flex items-center rounded-lg border border-slate-600 bg-slate-950">
-                            <button className="p-2 text-slate-300 hover:text-white" onClick={() => changeQuantity(item, -1)} aria-label={`Decrease quantity of ${item.name}`}><Minus size={14} /></button>
-                            <input type="number" min={item.unit_allows_fraction ? '0.001' : '1'} step={item.unit_allows_fraction ? '0.001' : '1'} max={item.track_inventory ? item.stock_level : undefined} className="w-20 border-0 bg-transparent text-center text-sm font-bold text-white outline-none" value={item.quantity} onChange={(event) => setQuantity(item.id, event.target.value)} aria-label={`Quantity for ${item.name}${item.unit_abbreviation ? ` in ${item.unit_abbreviation}` : ''}`} />
-                            <button className="p-2 text-slate-300 hover:text-white" onClick={() => changeQuantity(item, 1)} aria-label={`Increase quantity of ${item.name}`}><Plus size={14} /></button>
+                          <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white">
+                            <button className="p-2 text-slate-700 hover:text-slate-900" onClick={() => changeQuantity(item, -1)} aria-label={`Decrease quantity of ${item.name}`}><Minus size={14} /></button>
+                            <input type="number" min={item.unit_allows_fraction ? '0.001' : '1'} step={item.unit_allows_fraction ? '0.001' : '1'} max={item.track_inventory ? item.stock_level : undefined} className="w-20 border-0 bg-transparent text-center text-sm font-bold text-slate-900 outline-none" value={item.quantity} onChange={(event) => setQuantity(item.id, event.target.value)} aria-label={`Quantity for ${item.name}${item.unit_abbreviation ? ` in ${item.unit_abbreviation}` : ''}`} />
+                            <button className="p-2 text-slate-700 hover:text-slate-900" onClick={() => changeQuantity(item, 1)} aria-label={`Increase quantity of ${item.name}`}><Plus size={14} /></button>
                           </div>
                         </td>
-                        <td className="p-4 text-right tabular-nums text-slate-300">KES {money(item.price)}{item.unit_abbreviation ? ` / ${item.unit_abbreviation}` : ''}</td>
-                        <td className="p-4 text-right font-bold tabular-nums text-white">KES {money(getLineTotal(item))}</td>
-                        <td className="p-4 text-right"><button className="text-slate-300 hover:text-red-400" onClick={() => removeFromCart(item.id)} aria-label={`Remove ${item.name} from cart`}><Trash2 size={17} /></button></td>
+                        <td className="p-4 text-right tabular-nums text-slate-700">KES {money(item.price)}{item.unit_abbreviation ? ` / ${item.unit_abbreviation}` : ''}</td>
+                        <td className="p-4 text-right font-bold tabular-nums text-slate-900">KES {money(getLineTotal(item))}</td>
+                        <td className="p-4 text-right"><button className="text-slate-700 hover:text-red-700" onClick={() => removeFromCart(item.id)} aria-label={`Remove ${item.name} from cart`}><Trash2 size={17} /></button></td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <div className="border-t border-slate-700 bg-slate-950 p-4 sm:p-6">
+              <div className="border-t border-slate-200 bg-white p-4 sm:p-6">
                 <div className="ml-auto max-w-md space-y-3">
-                  <div className="flex justify-between gap-4 text-sm text-white"><span className="font-semibold">Subtotal</span><span className="font-bold tabular-nums">KES {money(subtotal)}</span></div>
-                  <div className="flex justify-between gap-4 text-sm text-white"><span className="font-semibold">VAT / tax</span><span className="font-bold tabular-nums">KES {money(taxTotal)}</span></div>
+                  <div className="flex justify-between gap-4 text-sm text-slate-900"><span className="font-semibold">Subtotal</span><span className="font-bold tabular-nums">KES {money(subtotal)}</span></div>
+                  <div className="flex justify-between gap-4 text-sm text-slate-900"><span className="font-semibold">VAT / tax</span><span className="font-bold tabular-nums">KES {money(taxTotal)}</span></div>
                   <div className="flex items-center justify-between gap-4 rounded-xl border border-amber-400/40 bg-amber-400/10 p-4">
-                    <span className="text-sm font-bold uppercase tracking-wide text-amber-100">Total due</span>
-                    <span className="text-2xl font-black tabular-nums text-amber-300">KES {money(total)}</span>
+                    <span className="text-sm font-bold uppercase tracking-wide text-amber-900">Total due</span>
+                    <span className="text-2xl font-black tabular-nums text-amber-900">KES {money(total)}</span>
                   </div>
-                  <button className="w-full rounded-lg bg-amber-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length || businessUnitsLoading || Boolean(businessUnitsError) || (businessUnits.length > 1 && !businessUnitId)} onClick={openReview}>
-                    Checkout and payment <kbd className="ml-1 rounded border border-slate-950/20 px-1.5 py-0.5">F8</kbd>
+                  <button className="w-full rounded-lg bg-orange-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length || businessUnitsLoading || Boolean(businessUnitsError) || (businessUnits.length > 1 && !businessUnitId)} onClick={openReview}>
+                    Checkout and payment <kbd className="ml-1 rounded border border-white/40 px-1.5 py-0.5">F8</kbd>
                   </button>
-                  <p className="text-right text-xs text-slate-400">Press Enter with the search field empty to continue to checkout.</p>
+                  <p className="text-right text-xs text-slate-600">Press Enter with the search field empty to continue to checkout.</p>
                 </div>
               </div>
             </>
