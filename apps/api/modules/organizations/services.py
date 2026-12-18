@@ -1,8 +1,8 @@
 """Tenant onboarding: the only API path that creates an organization.
 
 A new tenant is created with its first branch, initial business units and owner
-in one transaction. The owner receives a single-use email link to choose their
-own password; platform credentials are never shared with the business.
+in one transaction. The owner receives an administrator-set password or an
+optional single-use email invitation.
 """
 
 from django.db import IntegrityError, transaction
@@ -26,6 +26,7 @@ def onboard_organization(
     branch_code,
     admin_username,
     admin_email,
+    admin_password=None,
     business_type=Organization.BusinessType.RETAIL,
     actor=None,
     request=None,
@@ -35,7 +36,7 @@ def onboard_organization(
         raise ValidationError({"slug": "An organization with this slug already exists."})
     if User.objects.filter(username=admin_username).exists():
         raise ValidationError({"admin_username": "A user with this username already exists."})
-    if User.objects.filter(email__iexact=admin_email).exists():
+    if admin_email and User.objects.filter(email__iexact=admin_email).exists():
         raise ValidationError({"admin_email": "A user with this email already exists."})
 
     with transaction.atomic():
@@ -58,14 +59,12 @@ def onboard_organization(
 
         user = User.objects.create_user(
             username=admin_username,
-            password=None,
+            password=admin_password,
             email=admin_email,
             organization=organization,
             is_staff=True,
-            email_verified=False,
+            email_verified=bool(admin_password),
         )
-        user.set_unusable_password()
-        user.save(update_fields=["password", "updated_at"])
 
         admin_role = Role.objects.get(name="ADMIN", organization__isnull=True)
         UserRole.objects.create(user=user, role=admin_role)
@@ -84,6 +83,7 @@ def onboard_organization(
                 "first_admin": admin_username,
             },
         )
-        transaction.on_commit(lambda: send_password_setup_email(user))
+        if not admin_password:
+            transaction.on_commit(lambda: send_password_setup_email(user))
 
     return organization
