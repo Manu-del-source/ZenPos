@@ -17,6 +17,7 @@ export default function Shift({ user = {} }) {
   const [closeNotes, setCloseNotes] = useState('');
   const [lastClosed, setLastClosed] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
@@ -30,8 +31,9 @@ export default function Shift({ user = {} }) {
 
   const loadTills = useCallback(async (preferredId) => {
     setLoading(true);
+    setLoadError('');
     try {
-      const { data } = await api.get('/tills/', { params: { page_size: 100 } });
+      const { data } = await api.get('/tills/', { params: { page_size: 100 }, timeout: 20000 });
       const available = (data?.results || (Array.isArray(data) ? data : [])).filter((till) => till.is_active);
       setTills(available);
       const preferred = preferredId || localStorage.getItem('pos.till') || '';
@@ -43,7 +45,7 @@ export default function Shift({ user = {} }) {
         setSelectedTillId('');
       }
     } catch (error) {
-      toast.error(apiError(error, 'Could not load tills. Ask an administrator to check your branch access.'));
+      setLoadError(error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' ? 'The till request timed out. Retry when the server is available.' : apiError(error, 'Could not load tills. Ask an administrator to check your branch access.'));
       setTills([]);
     } finally {
       setLoading(false);
@@ -151,7 +153,12 @@ export default function Shift({ user = {} }) {
           </div>
         </div>
         {loading && <p className="text-sm text-slate-400">Loading your tills…</p>}
-        {!loading && tills.length === 0 && (
+        {!loading && loadError && (
+          <div role="alert" className="rounded-xl border border-red-800 p-4 text-sm text-red-300">
+            {loadError} <button type="button" className="underline" onClick={() => loadTills(selectedTillId)}>Retry</button>
+          </div>
+        )}
+        {!loading && !loadError && tills.length === 0 && (
           <div className="flex items-start gap-3 rounded-xl border border-amber-800/60 bg-amber-500/10 p-4 text-sm text-amber-100">
             <AlertTriangle size={18} className="mt-0.5 shrink-0" />
             <p>No active till is available for your account. Ask a manager to create a till for your branch and confirm your branch access.</p>
