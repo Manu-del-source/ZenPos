@@ -93,10 +93,12 @@ the existing product CSV dry-run before import.
 bash scripts/backup.sh
 ```
 
-The script uses `pg_dump` custom format, validates the archive with `pg_restore
---list`, and publishes a complete private file in `backups/`; local retention
-defaults to 14 days. `BACKUP_RETENTION_DAYS` makes local retention
-configurable, and `BACKUP_DIR` selects another private local directory. Install
+The script uses `pg_dump` custom format and validates the archive with
+`pg_restore --list` before publishing a private file in `backups/`. It refuses
+to publish an archive unless both the `core_auditlog` table and its data entry
+are present. Local retention defaults to 14 days. `BACKUP_RETENTION_DAYS` makes
+local retention configurable, and `BACKUP_DIR` selects another private local
+directory. Install
 the open source `age` utility to encrypt before publish and `rclone` to upload
 encrypted archives off-host:
 
@@ -139,11 +141,15 @@ certificate recovery instructions. Never publish either backups or secrets.
 
 **Restore rehearsals** must run on a separate clean test installation with
 trusted operator access, copied configuration and a new PostgreSQL volume.
-Start only its DB, then restore from an authorized copy of the archive:
+Prefer a sanitized/synthetic archive; a production archive contains sensitive
+business and personal data and must only be used with explicit authorization,
+encryption, restricted access and a documented cleanup. Start only the test DB,
+then restore:
 
 ```bash
 docker compose --env-file .env.production up -d --wait db
 bash scripts/restore.sh /absolute/path/to/backup.dump --confirm-empty-database
+# Start services only after the restore command reports verification passed.
 docker compose --env-file .env.production up -d --build --wait --wait-timeout 300
 ```
 
@@ -155,15 +161,54 @@ BACKUP_AGE_IDENTITY=/secure/recovery/zenpos-age-identity.txt \
   bash scripts/restore.sh /absolute/path/to/backup.dump.age --confirm-empty-database
 ```
 
-The script decrypts to a pipe and does not write a plaintext dump to disk.
+The script decrypts to a pipe and does not write a plaintext dump to disk. It
+refuses a database containing user relations or a running API/web, checks that
+the archive includes audit rows, restores in one transaction, builds/runs the
+current API image once to apply pending migrations, and runs both read-only
+financial and split-bill checks. It returns nonzero if either check fails and
+prints each sanitized JSON report. No financial row is repaired, reconciled,
+refunded or reversed automatically. If verification fails, keep the restored
+installation out of service, preserve the reports, and investigate before
+opening the tills.
 
-The restore refuses a database containing user relations or a running API/web.
-It does not drop tables or volumes. Reconcile order counts, sales, stock,
-receipts and login against the backup timestamp. On real recovery, choose the
-correct release for the backup, preserve the damaged installation and switch
-DNS only after verification. Do not run `docker compose down -v`, volume prune,
-or delete the database volume in a production checkout. The smoke workflow uses
-`down -v` exclusively for its disposable synthetic test database.
+The restore does not drop tables or volumes. Reconcile order counts, sales,
+stock, receipts and login against the backup timestamp. On real recovery,
+choose the correct release for the backup, preserve the damaged installation
+and switch DNS only after verification. Do not run `docker compose down -v`,
+volume prune, or delete the database volume in a production checkout. Rehearse
+quarterly and after material schema/release changes; record the archive and
+release, restore duration, verification results and any recovery gaps. The
+smoke workflow uses `down -v` exclusively for its disposable synthetic test
+database.
+
+## Audit log security boundary
+
+On PostgreSQL, migration `core.0003` installs a row trigger that rejects every
+`UPDATE` and `DELETE` on `core_auditlog`; `INSERT` remains allowed. The runtime
+database role must not own this table and must not receive `TRUNCATE` privileges;
+run schema migrations with a separate owner/migration role. `record_audit`
+continues to write inside the business transaction, so an audit insert failure
+rolls back the change it records. Django admin and API access remain read-only.
+Audit-referenced users and branches are protected from hard deletion rather
+than being nulled out by a foreign-key cleanup; deactivate or retire them
+instead.
+
+These triggers protect against ordinary application/SQL mutation mistakes; it is not
+a tamper-proof boundary against the PostgreSQL superuser or table owner. This
+single-install Compose deployment currently uses the `zenpos` database
+credential for the API and migrations, and that role owns application tables.
+Anyone with that credential or host/Docker administrator access can alter or
+disable the trigger. Keep `.env.production`, Docker access and database backups
+restricted; do not treat this trigger as protection from a compromised owner
+credential. A stronger boundary would require a separately managed non-owner
+runtime database role, which this deployment does not currently configure.
+
+Routine migrations and maintenance must not update or delete audit rows. An
+exceptional, explicitly approved migration that must change historical rows
+requires a backup, a reviewed maintenance window and an atomic migration that
+disables and re-enables only this trigger in the same transaction. Verify the
+trigger is enabled and run both integrity checks before reopening service.
+Never leave the trigger disabled or use it as a routine cleanup mechanism.
 
 ## Updates and rollback
 
@@ -216,6 +261,69 @@ balances with no movements untouched. It does not change stock or repair
 discrepancies. Investigate and correct an issue through an authorized stock
 count or reversing movement, then retain the command output with the incident
 record.
+
+### Scheduled financial and split-bill checks
+
+Each client installation has its own database; schedule the bundled read-only
+checker for that installation only. It runs both checks in one repeatable-read,
+read-only snapshot. The host `flock` prevents duplicate cron processes, while a
+transaction-scoped PostgreSQL advisory lock also serializes manual and scheduled
+ZenPOS checker commands against the same database. The checks perform no
+provider calls, reconciliation or automatic repairs.
+
+Create private lock/log locations for the service account (replace `zenpos`
+with the account that has authorized Docker access):
+
+```bash
+sudo install -d -o zenpos -g zenpos -m 0700 /var/lock/zenpos /var/log/zenpos
+sudo install -o zenpos -g zenpos -m 0600 /dev/null /var/log/zenpos/integrity.jsonl
+```
+
+Example per-installation crontab, after confirming cron mail or the client's
+alerting integration works:
+
+```cron
+SHELL=/bin/bash
+MAILTO=ops@client.example
+ZENPOS_INTEGRITY_LOCK_FILE=/var/lock/zenpos/integrity.lock
+ZENPOS_INTEGRITY_LOG_FILE=/var/log/zenpos/integrity.jsonl
+30 3 * * * umask 077; /opt/zenpos/scripts/check-integrity.sh
+```
+
+When a log path is configured, the wrapper writes one JSON object per run as
+JSON Lines (timestamp, exit status, and the nested checker report) with mode
+`0600`. Python 3 is required for this structured log. If the command returns
+success without a valid JSON report, the wrapper fails closed. Clean runs are
+quiet to cron, while findings and execution failures emit output for
+`MAILTO`/monitoring. Keep the log directory private, rotate logs under the same
+restricted ownership and retain reports according to the client's incident
+policy. Exit status `0` means no ERROR/CRITICAL findings (warnings remain in
+the report); `1` means integrity findings; `2` means configuration, scope, or
+missing/invalid report failure; `3` means an overlapping run was skipped.
+Docker/host failures may propagate their own nonzero status. Alert on every
+nonzero result, including skipped runs and missing reports. Test mail or alert
+delivery rather than assuming it works.
+
+On alert, preserve the report and deployed release/time, restrict access, and
+investigate the identified internal row IDs against the source ledgers and
+merchant statements. A completed M-Pesa refund is reported as a WARNING when the
+local system has no provider reversal record; this is an evidence gap, not proof
+that the refund failed. An authorized reviewer must compare the refund amount,
+transaction date, recipient and available provider reference with the relevant
+Safaricom/M-Pesa merchant statement or provider portal. Record the reviewer,
+review date, statement period, matching statement entry/reference and outcome in
+the client's restricted financial reconciliation/incident records, and retain
+the supporting statement securely under the client's retention policy. Escalate
+unmatched or ambiguous entries; do not change historical return/payment rows or
+mark the warning as provider-verified merely to silence the checker. Rerun the
+checker after investigation; the warning remains until an authoritative provider
+reversal record is integrated. Use `--organization`, `--branch`, `--from-date` and
+`--to-date` for a read-only narrowed rerun where useful. Do not edit payment,
+sale, refund or stock rows to make the check pass; do not retry, refund or
+reverse M-Pesa money based only on this report. Use the existing provider
+verification/reconciliation workflow and an authorized maker-checker process,
+then record the resolution and rerun both checks. Escalate unresolved or
+potentially duplicated receipts before reusing a reference.
 
 Before handing over a live shop:
 
