@@ -8,7 +8,7 @@ what is **blocked** on physical hardware, live payment credentials, client
 configuration or manual acceptance testing.
 
 Status is based on repository implementation and automated checks as of
-2026-12-17. A checked item is not a substitute for client-environment
+2026-12-18. A checked item is not a substitute for client-environment
 acceptance. The final GO decision remains conditional on the handover checklist
 and successful rehearsal on the client's own VPS, data and hardware.
 
@@ -82,7 +82,7 @@ enforced on every new endpoint.
 ### 1.6 Recipe ingredient consumption and inventory adjustments
 - [x] Recipe consumption on dispatch, immutable `RESTAURANT_USE` movements,
       cost/recipe snapshot on lines, shortage refusal, additions (PR #54, #55).
-- [ ] Cancelled line after dispatch leaves stock unchanged (documented and
+- [x] Cancelled line after dispatch leaves stock unchanged (documented and
       tested as part of 1.3).
 
 ### 1.7 Reservations and QR ordering
@@ -100,7 +100,7 @@ enforced on every new endpoint.
       (PR #23, #42).
 - [ ] Product variants (size/colour/pack) with independent barcode, price and
       stock.
-- [ ] Weighted products (fractional quantities, price per kg) across catalogue,
+- [x] Weighted products (fractional quantities, price per kg) across catalogue,
       POS cart, stock movements and receipts.
 - [ ] Pricing controls: price history already recorded; add bulk price updates
       and discount rules with approvals.
@@ -117,7 +117,7 @@ enforced on every new endpoint.
 - [x] X live preview and one-time immutable branch-day Z report, with CSV
       export and browser print/Save as PDF (PR #72). The Z report is an
       operational closeout, not a statutory receipt or KRA/eTIMS submission.
-- [ ] Shift closeout report export.
+- [x] Shift closeout report export (PR #59).
 - [ ] Receipt and barcode label printing (thermal receipts exist; label
       layouts/printing pending; USB direct printing tracked separately).
 - [x] Create-only bulk product CSV import/export with dry-run, per-row
@@ -172,9 +172,12 @@ enforced on every new endpoint.
       organization scope.
 - [x] Inventory movements reject model and queryset updates/deletes; branch
       stock balances are read-only in Django admin.
-- [ ] Broader database integrity review: split-bill constraints, audit record
-      backup and checks for payment/sale reconciliation.
-- [ ] Configure and alert on the periodic integrity check in each client VPS.
+- [x] Financial and split-bill integrity checks, PostgreSQL split-bill guards,
+      append-only audit trigger and backup/restore audit validation (PR #76).
+      The database owner can still bypass triggers; separate runtime and migration
+      roles remain a deployment hardening opportunity.
+- [x] Scheduled integrity-check wrapper with private JSONL logs (PR #76).
+- [!] Configure and verify periodic integrity-check alert delivery on each client VPS.
 
 ---
 
