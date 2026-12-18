@@ -635,6 +635,34 @@ class EmployeeViewSet(BranchScopedMixin, viewsets.ModelViewSet):
                 after=snapshot(emp),
             )
 
+    def _revoke_employee_access(self, employee):
+        if not employee.user_id:
+            return
+        user = User.objects.select_for_update().get(pk=employee.user_id)
+        if (
+            user.pk == self.request.user.pk
+            or user.is_superuser
+            or user.organization_id != employee.organization_id
+        ):
+            raise PermissionDenied("This account cannot be offboarded here.")
+        # Restrict revocation to organization-wide administrators; branch HR
+        # must not disable an account that may operate in other branches.
+        self.assert_branch_permissions(None)
+        if self.request.user.branch_access.exists() and not self.request.user.is_superuser:
+            raise PermissionDenied("An organization-wide administrator must revoke login access.")
+        user.is_active = False
+        user.save(update_fields=["is_active", "updated_at"])
+        for token in OutstandingToken.objects.filter(user=user):
+            BlacklistedToken.objects.get_or_create(token=token)
+        record_audit(
+            action="user.access_revoked",
+            entity_type="user",
+            entity_id=user.pk,
+            actor=self.request.user,
+            request=self.request,
+            branch=employee.branch,
+        )
+
     def perform_update(self, serializer):
         self._assert_employee_scope(
             serializer.validated_data.get("branch", serializer.instance.branch)
@@ -642,6 +670,11 @@ class EmployeeViewSet(BranchScopedMixin, viewsets.ModelViewSet):
         with transaction.atomic():
             before = snapshot(serializer.instance)
             serializer.save()
+            if (
+                serializer.instance.status != Employee.Status.ACTIVE
+                and before.get("status") != serializer.instance.status
+            ):
+                self._revoke_employee_access(serializer.instance)
             action = (
                 "staff.status_changed"
                 if before.get("status") != serializer.instance.status
@@ -662,6 +695,7 @@ class EmployeeViewSet(BranchScopedMixin, viewsets.ModelViewSet):
         emp = self.get_object()
         with transaction.atomic():
             before = snapshot(emp)
+            self._revoke_employee_access(emp)
             emp.status = Employee.Status.TERMINATED
             emp.soft_delete()
             record_audit(
