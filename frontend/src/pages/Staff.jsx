@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Contact, Plus, Search, X } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -24,6 +24,8 @@ export default function Staff({ user }) {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [hasNext, setHasNext] = useState(false);
   const [branches, setBranches] = useState([]);
   const [roles, setRoles] = useState([]);
   const [form, setForm] = useState(null);
@@ -37,21 +39,28 @@ export default function Staff({ user }) {
     }
   }, [state, navigate]);
 
+  const request = useRef(0);
+  const [loadError, setLoadError] = useState('');
   const load = useCallback(async () => {
+    const current = ++request.current;
+    setLoadError('');
+    setRows([]);
     setLoading(true);
     try {
       const { data } = await api.get('/employees/', {
-        params: { search: searchTerm || undefined, status: statusFilter || undefined },
+        params: { page, search: searchTerm || undefined, status: statusFilter || undefined },
       });
+      if (current !== request.current) return;
+      setHasNext(Boolean(data.next));
       setRows(Array.isArray(data) ? data : data.results || []);
     } catch (err) {
-      toast.error(apiError(err, 'Failed to load staff'));
+      if (current === request.current) setLoadError(apiError(err, 'Failed to load staff'));
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
-  }, [searchTerm, statusFilter]);
+  }, [page, searchTerm, statusFilter]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); return () => { request.current += 1; }; }, [load]);
   useEffect(() => {
     Promise.all([
       api.get('/branches/', { params: { page_size: 100 } }).catch(() => ({ data: { results: [] } })),
@@ -125,9 +134,9 @@ export default function Staff({ user }) {
       <div className="mb-6 flex gap-3 flex-wrap">
         <div className="relative flex-1 min-w-[240px]">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={18} />
-          <input className="w-full bg-slate-900 border border-slate-800 p-4 pl-12 rounded-2xl text-white outline-none focus:border-blue-500" placeholder="Search name or employee #…" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
+          <input className="w-full bg-slate-900 border border-slate-800 p-4 pl-12 rounded-2xl text-white outline-none focus:border-blue-500" placeholder="Search name or employee #…" value={searchTerm} onChange={(e) => { setPage(1); setSearchTerm(e.target.value); }} />
         </div>
-        <select className="bg-slate-900 border border-slate-800 p-4 rounded-2xl text-white" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+        <select className="bg-slate-900 border border-slate-800 p-4 rounded-2xl text-white" value={statusFilter} onChange={(e) => { setPage(1); setStatusFilter(e.target.value); }}>
           <option value="">All statuses</option>
           {Object.keys(STATUS_STYLES).map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
@@ -136,7 +145,7 @@ export default function Staff({ user }) {
       <div className="bg-slate-900 rounded-3xl border border-slate-800 overflow-x-auto">
         <table className="w-full text-sm text-left">
           <thead className="bg-[#F1EDE4]">
-            <tr className="text-slate-400 text-[10px] font-black uppercase tracking-[0.18em]">
+            <tr className="text-slate-700 text-[10px] font-black uppercase tracking-[0.18em]">
               <th className="p-4">Employee #</th>
               <th className="p-4">Name</th>
               <th className="p-4">Branch</th>
@@ -165,13 +174,20 @@ export default function Staff({ user }) {
           </tbody>
         </table>
         {loading && <div className="p-16 text-center text-slate-500 text-sm font-bold uppercase tracking-widest">Loading staff…</div>}
-        {!loading && rows.length === 0 && (
+        {loadError && <p role="alert" className="p-4 text-red-700">{loadError} <button type="button" className="btn-secondary" onClick={load}>Retry</button></p>}
+        {!loading && !loadError && rows.length === 0 && (
           <div className="p-20 text-center flex flex-col items-center">
             <Contact size={56} className="text-slate-800 mb-4" />
-            <p className="text-slate-500 font-bold uppercase tracking-widest text-sm">No employees yet</p>
+            <p className="text-slate-500 font-bold uppercase tracking-widest text-sm">{searchTerm || statusFilter ? 'No matching employees' : 'No employees yet'}</p>
           </div>
         )}
       </div>
+
+      {(hasNext || page > 1) && <nav aria-label="Staff pages" className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <button className="btn-secondary" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+        <span>Page {page}</span>
+        <button className="btn-secondary" disabled={loading || !hasNext || Boolean(loadError)} onClick={() => setPage(page + 1)}>Next</button>
+      </nav>}
 
       {form && (
         <div className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-3">
