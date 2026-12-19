@@ -176,7 +176,7 @@ export default function Staff({ user }) {
       {form && (
         <div className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-3">
           <form onSubmit={save} role="dialog" aria-modal="true" aria-labelledby="employee-title"
-            className="panel max-h-[calc(100dvh-1.5rem)] w-full max-w-xl overflow-y-auto p-4 sm:p-6">
+            className="panel max-h-[calc(100dvh-1.5rem)] w-full max-w-xl overflow-y-auto p-4 sm:p-5 sm:[&_.input]:py-2.5">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div>
                 <h2 id="employee-title" className="text-xl font-black">{editing ? 'Edit employee' : 'New employee'}</h2>
