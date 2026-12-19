@@ -2,14 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import api, { apiError } from '../services/api';
 
 /** Persisted server-rendered receipt, inline: no popup or new browser window. */
-export default function SaleReceipt({ saleId, onClose }) {
+export default function SaleReceipt({ saleId, onClose, paper: selectedPaper, onPaperChange }) {
   const frame = useRef(null);
   const [html, setHtml] = useState('');
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [height, setHeight] = useState(null);
   const [retry, setRetry] = useState(0);
-  const [paper, setPaper] = useState('80mm');
+  const [localPaper, setLocalPaper] = useState('80mm');
+  const paper = selectedPaper ?? localPaper;
+  const setPaper = onPaperChange ?? setLocalPaper;
 
   useEffect(() => {
     let active = true;

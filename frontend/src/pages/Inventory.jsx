@@ -70,8 +70,11 @@ const Inventory = ({ user = {} }) => {
     finally { setUnitSaving(false); }
   }
 
+  const [loadError, setLoadError] = useState('');
   const fetchProducts = async () => {
     const requestId = ++productRequest.current;
+    setLoadError('');
+    setProducts([]);
     setLoading(true);
     try {
       const { data } = await api.get('/products/', { params: { search: searchTerm, page, page_size: 50 } });
@@ -79,7 +82,10 @@ const Inventory = ({ user = {} }) => {
       setProducts(Array.isArray(data) ? data : (data.results || []));
       setPagination(Array.isArray(data) ? { count: data.length } : data);
     } catch (err) {
-      if (requestId === productRequest.current) toast.error(err.response?.data?.detail || 'Failed to load products');
+      if (requestId === productRequest.current) {
+        setPagination({ count: 0 });
+        setLoadError(apiError(err, 'Failed to load products'));
+      }
     } finally { if (requestId === productRequest.current) setLoading(false); }
   };
 
@@ -170,7 +176,7 @@ const Inventory = ({ user = {} }) => {
           placeholder="Search product name or SKU..." value={searchTerm} onChange={(e) => { setPage(1); setSearchTerm(e.target.value); }} /></div>
 
       <div className="overflow-hidden rounded-2xl border border-[#E4DED3] bg-white shadow-sm">
-        <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left"><thead className="bg-[#F1EDE4]"><tr className="text-slate-400 text-[10px] font-black uppercase tracking-[0.2em]">
+        <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left"><thead className="bg-[#F1EDE4]"><tr className="text-slate-700 text-[10px] font-black uppercase tracking-[0.2em]">
           <th className="p-5">Product Details</th><th className="p-5 text-right">Unit Price</th><th className="p-5 text-right">Stock</th>{canManageProducts && <th className="p-5 text-center">Manage</th>}
         </tr></thead><tbody className="divide-y divide-slate-800">
           {products.map((p) => <tr key={p.id} className="group border-t border-[#EEE9DF] transition-colors hover:bg-[#FFFCF7]">
@@ -183,7 +189,9 @@ const Inventory = ({ user = {} }) => {
             </div></td>}
           </tr>)}
         </tbody></table></div>
-        {products.length === 0 && !loading && <div className="p-20 text-center flex flex-col items-center"><Package size={64} className="text-slate-800 mb-4" /><p className="text-slate-500 font-bold uppercase tracking-widest text-sm">Inventory Archive Empty — create your first product</p></div>}
+        {loading && <p role="status" className="p-4">Loading products…</p>}
+        {loadError && <p role="alert" className="p-4 text-red-700">{loadError} <button type="button" className="btn-secondary" onClick={fetchProducts}>Retry</button></p>}
+        {products.length === 0 && !loading && !loadError && <div className="p-20 text-center flex flex-col items-center"><Package size={64} className="text-slate-800 mb-4" /><p className="text-slate-500 font-bold uppercase tracking-widest text-sm">{searchTerm ? 'No matching products' : 'No products on this page'}</p></div>}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t p-4 text-sm">
           <button className="btn-secondary" disabled={loading || !pagination.previous} onClick={() => setPage(page - 1)}>Previous products</button>
           <span>Page {page} · {pagination.count || 0} products</span>

@@ -41,7 +41,7 @@ export default function Shift({ user = {} }) {
         setSelectedTillId(String(preferred));
       } else if (available.length === 1) {
         setSelectedTillId(String(available[0].id));
-      } else if (!available.length) {
+      } else {
         setSelectedTillId('');
       }
     } catch (error) {
@@ -58,15 +58,23 @@ export default function Shift({ user = {} }) {
     setSelectedTillId(id);
     setLastClosed(null);
     const till = tills.find((item) => String(item.id) === String(id));
-    if (till && (!till.open_session || till.open_session.opened_by === user.username)) {
-      localStorage.setItem('pos.till', String(till.id));
-      localStorage.setItem('pos.till.branch', String(till.branch));
-      localStorage.setItem('pos.branch', String(till.branch));
+    if (till) localStorage.setItem('pos.branch', String(till.branch));
+  };
+
+  // A single till can be auto-selected without triggering the select's onChange.
+  useEffect(() => {
+    if (loading || loadError) return;
+    if (selectedTill && ownOpenSession) {
+      localStorage.setItem('pos.till', String(selectedTill.id));
+      localStorage.setItem('pos.till.branch', String(selectedTill.branch));
+      localStorage.setItem('pos.branch', String(selectedTill.branch));
+      localStorage.setItem('pos.cashSession', String(ownOpenSession.id));
     } else {
       localStorage.removeItem('pos.till');
       localStorage.removeItem('pos.till.branch');
+      localStorage.removeItem('pos.cashSession');
     }
-  };
+  }, [loading, loadError, selectedTill, ownOpenSession]);
 
   const openShift = async (event) => {
     event.preventDefault();
@@ -167,7 +175,7 @@ export default function Shift({ user = {} }) {
         {tills.length > 0 && (
           <label className="block max-w-xl">
             <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Till</span>
-            <select className="input" value={selectedTillId} onChange={(event) => chooseTill(event.target.value)}>
+            <select className="input" disabled={loading || submitting} value={selectedTillId} onChange={(event) => chooseTill(event.target.value)}>
               <option value="">Select a till…</option>
               {tills.map((till) => (
                 <option key={till.id} value={till.id}>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import api, { apiError } from '../services/api';
 
 export function useManualMpesaAccounts(branch) {
+  const [revision, setRevision] = useState(0);
   const [state, setState] = useState({ accounts: [], error: '', branch: null });
   useEffect(() => {
     let cancelled = false;
@@ -15,12 +16,13 @@ export function useManualMpesaAccounts(branch) {
         });
     }
     return () => { cancelled = true; };
-  }, [branch]);
-  return state.branch === branch ? state : { accounts: [], error: '' };
+  }, [branch, revision]);
+  const current = state.branch === branch ? state : { accounts: [], error: '' };
+  return { ...current, retry: () => setRevision((value) => value + 1) };
 }
 
 export default function ManualMpesaPayment({ branch, saleId, total, disabled, onConfirmed, onBusy }) {
-  const { accounts, error: accountsError } = useManualMpesaAccounts(branch);
+  const { accounts, error: accountsError, retry } = useManualMpesaAccounts(branch);
   const [account, setAccount] = useState('');
   const [receipt, setReceipt] = useState('');
   const [amount, setAmount] = useState('');
@@ -52,7 +54,12 @@ export default function ManualMpesaPayment({ branch, saleId, total, disabled, on
         sale: saleId, account: selected.id, receipt: receipt.trim().toUpperCase(),
         amount, confirmed: true,
       });
-      if (!data?.manual_confirmation || data.status !== 'COMPLETED') throw new Error('Unconfirmed response');
+      if (!data?.manual_confirmation || data.status !== 'COMPLETED' || data.sale !== saleId ||
+          data.provider_reference !== receipt.trim().toUpperCase() ||
+          String(data.manual_shortcode) !== String(selected.shortcode) ||
+          Math.round(Number(data.amount) * 100) !== Math.round(Number(total) * 100)) {
+        throw new Error('Unconfirmed response');
+      }
       setDone(true);
       setReceipt('');
       setAmount('');
@@ -68,13 +75,13 @@ export default function ManualMpesaPayment({ branch, saleId, total, disabled, on
   }
 
   if (!branch || !saleId) return null;
-  if (accountsError) return <p role="alert" className="text-sm text-amber-600">{accountsError}</p>;
+  if (accountsError) return <p role="alert" className="text-sm text-amber-800">{accountsError} <button type="button" onClick={retry} className="underline">Retry</button></p>;
   if (!accounts.length) return null;
   if (done) return <p className="text-sm text-emerald-600">Staff-confirmed payment recorded. Await manager statement review.</p>;
   return (
     <form className="space-y-3 rounded-xl border border-slate-600 p-4" onSubmit={submit}>
       <h3 className="font-bold">Manual M-Pesa · KES {Number(total).toFixed(2)}</h3>
-      <p className="text-sm">Use this instead of an STK push. Ask the customer to pay the business below. Check the actual incoming payment on the merchant device, not the customer's screenshot.</p>
+      <p className="text-sm">If the customer already paid, do not request another payment. Verify the receipt code, amount and shortcode on the merchant device. A customer screenshot is insufficient.</p>
       <label className="block text-sm font-semibold">Merchant shortcode
         <select className="input mt-1 w-full" value={selected ? String(selected.id) : ''} disabled={busy || disabled}
           onChange={(event) => { setAccount(event.target.value); setChecked(false); }}>

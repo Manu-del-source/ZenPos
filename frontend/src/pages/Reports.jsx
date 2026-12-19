@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BarChart3, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
@@ -7,12 +7,14 @@ import ManualMpesaReview from '../components/ManualMpesaReview';
 
 const money = (v) => `KES ${Number(v || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const Card = ({ title, children }) => (
+const Card = ({ title, children, error, loading }) => (
   <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
     <div className="px-5 py-3 border-b border-slate-800">
       <h2 className="text-sm font-bold text-white">{title}</h2>
     </div>
-    <div className="p-5">{children}</div>
+    <div className="overflow-x-auto p-5">
+      {loading ? <p role="status">Loading…</p> : error ? <p role="alert" className="text-red-700">{error}</p> : children}
+    </div>
   </section>
 );
 
@@ -26,11 +28,18 @@ export default function Reports({ user = {} }) {
   const [branches, setBranches] = useState([]);
   const [range, setRange] = useState({ date_from: '', date_to: '' });
 
+  const [errors, setErrors] = useState([]);
+  const request = useRef(0);
   const load = async () => {
+    if (range.date_from && range.date_to && range.date_from > range.date_to) {
+      toast.error('Start date must be on or before the end date.');
+      return;
+    }
+    const current = ++request.current;
     setLoading(true);
     const params = { date_from: range.date_from || undefined, date_to: range.date_to || undefined };
     try {
-      const [p, m, t, r, l, b] = await Promise.all([
+      const results = await Promise.allSettled([
         api.get('/analytics/purchasing/', { params }),
         api.get('/analytics/inventory_movements/', { params }),
         api.get('/analytics/transfers/', { params }),
@@ -38,20 +47,22 @@ export default function Reports({ user = {} }) {
         api.get('/analytics/loyalty/', { params }),
         api.get('/analytics/branch_performance/', { params }),
       ]);
-      setPurchasing(p.data);
-      setMovements(Array.isArray(m.data) ? m.data : []);
-      setTransfers(Array.isArray(t.data) ? t.data : []);
-      setReturns(r.data);
-      setLoyalty(l.data);
-      setBranches(Array.isArray(b.data) ? b.data : []);
-    } catch (err) {
-      toast.error(apiError(err, 'Failed to load reports'));
+      if (current !== request.current) return;
+      setErrors(results.map((result) => result.status === 'rejected'
+        ? apiError(result.reason, 'Report unavailable. Select Run to retry.') : ''));
+      const [p, m, t, r, l, b] = results.map((result) => result.value?.data);
+      setPurchasing(p);
+      setMovements(Array.isArray(m) ? m : []);
+      setTransfers(Array.isArray(t) ? t : []);
+      setReturns(r);
+      setLoyalty(l);
+      setBranches(Array.isArray(b) ? b : []);
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); return () => { request.current += 1; }; }, []);
 
   return (
     <div className="zen-reports-page mx-auto min-h-screen max-w-7xl p-4 sm:p-6 lg:p-8">
@@ -60,16 +71,16 @@ export default function Reports({ user = {} }) {
           <h1 className="text-3xl font-black tracking-tight text-[#171715]">Reports</h1>
           <p className="text-slate-500 text-sm">Purchasing, inventory, returns, loyalty and branch performance. Filtered on the server.</p>
         </div>
-        <div className="flex gap-2 items-center">
-          <input type="date" className="rounded-xl border border-[#E4DED3] bg-white p-3 text-sm text-[#171715] outline-none focus:border-[#FF5938]" value={range.date_from} onChange={(e) => setRange({ ...range, date_from: e.target.value })} />
-          <input type="date" className="bg-slate-900 border border-slate-800 p-3 rounded-xl text-white text-sm" value={range.date_to} onChange={(e) => setRange({ ...range, date_to: e.target.value })} />
+        <div className="flex flex-wrap gap-2 items-center">
+          <input aria-label="Start date" disabled={loading} type="date" className="rounded-xl border border-[#E4DED3] bg-white p-3 text-sm text-[#171715] outline-none focus:border-[#FF5938]" value={range.date_from} onChange={(e) => setRange({ ...range, date_from: e.target.value })} />
+          <input aria-label="End date" disabled={loading} type="date" className="bg-slate-900 border border-slate-800 p-3 rounded-xl text-white text-sm" value={range.date_to} onChange={(e) => setRange({ ...range, date_to: e.target.value })} />
           <button className="btn-secondary" onClick={load} disabled={loading}><RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Run</button>
         </div>
       </div>
 
       {(user.is_superuser || user.permissions?.includes("cash.review")) && <><DailyCloseout /><ManualMpesaReview /></>}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Purchasing">
+        <Card title="Purchasing" loading={loading} error={errors[0]}>
           {!purchasing ? <p className="text-slate-500 text-sm">No data</p> : (
             <dl className="grid grid-cols-2 gap-3 text-sm">
               <div><dt className="text-slate-500">Orders</dt><dd className="text-white font-bold text-lg">{purchasing.order_count}</dd></div>
@@ -79,7 +90,7 @@ export default function Reports({ user = {} }) {
             </dl>
           )}
         </Card>
-        <Card title="Returns">
+        <Card title="Returns" loading={loading} error={errors[3]}>
           {!returns ? <p className="text-slate-500 text-sm">No data</p> : (
             <>
               <p className="text-white font-bold text-lg mb-3">{money(returns.total_amount)} · {returns.count} returns</p>
@@ -97,7 +108,7 @@ export default function Reports({ user = {} }) {
             </>
           )}
         </Card>
-        <Card title="Stock movements">
+        <Card title="Stock movements" loading={loading} error={errors[1]}>
           <table className="w-full text-sm">
             <tbody>
               {movements.map((row) => (
@@ -111,7 +122,7 @@ export default function Reports({ user = {} }) {
             </tbody>
           </table>
         </Card>
-        <Card title="Loyalty">
+        <Card title="Loyalty" loading={loading} error={errors[4]}>
           {!loyalty ? <p className="text-slate-500 text-sm">No data</p> : (
             <dl className="grid grid-cols-3 gap-3 text-sm">
               <div><dt className="text-slate-500">Earned</dt><dd className="text-white font-bold text-lg">{loyalty.points_earned}</dd></div>
@@ -120,7 +131,7 @@ export default function Reports({ user = {} }) {
             </dl>
           )}
         </Card>
-        <Card title="Transfers">
+        <Card title="Transfers" loading={loading} error={errors[2]}>
           <table className="w-full text-sm">
             <tbody>
               {transfers.map((row) => (
@@ -133,7 +144,7 @@ export default function Reports({ user = {} }) {
             </tbody>
           </table>
         </Card>
-        <Card title="Branch performance">
+        <Card title="Branch performance" loading={loading} error={errors[5]}>
           <table className="w-full text-sm">
             <thead>
               <tr className="text-slate-500 text-[10px] uppercase tracking-widest">

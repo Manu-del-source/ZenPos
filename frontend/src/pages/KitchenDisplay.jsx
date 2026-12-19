@@ -37,7 +37,7 @@ function KitchenBoard({ unit, user }) {
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-500">{feed.count} active tickets · refreshes every 10 seconds</p>
+        <p className="text-sm text-slate-500">{feed.error ? 'Ticket count unavailable' : `${feed.count} active tickets`} · refreshes every 10 seconds</p>
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="Filter kitchen tickets" className="input !w-auto" value={statusFilter}
             onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}>
@@ -48,7 +48,7 @@ function KitchenBoard({ unit, user }) {
       </div>
       {feed.error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">Connection problem. Displayed tickets may be stale. {feed.error}</p>}
       {feed.loading && <p className="text-sm text-slate-500">Loading tickets…</p>}
-      {!feed.loading && !feed.rows.length && <div className="panel p-8 text-center text-slate-500">No active kitchen tickets.</div>}
+      {!feed.error && !feed.loading && !feed.rows.length && <div className="panel p-8 text-center text-slate-500">No active kitchen tickets.</div>}
       <div className="grid gap-4 xl:grid-cols-2">
         {[['SENT', 'To prepare'], ['READY', 'Ready for service']].map(([status, label]) => (
           <div key={status} className="space-y-3">
@@ -86,7 +86,7 @@ function KitchenBoard({ unit, user }) {
                     onClick={() => ready(order)}>{busy === order.id ? 'Updating…' : 'Mark all ready'}</button>}
               </article>
             ))}
-            {!feed.loading && !feed.rows.some((order) => order.status === status) && <p className="text-sm text-slate-500">No tickets on this page.</p>}
+            {!feed.error && !feed.loading && !feed.rows.some((order) => order.status === status) && <p className="text-sm text-slate-500">No tickets on this page.</p>}
           </div>
         ))}
       </div>

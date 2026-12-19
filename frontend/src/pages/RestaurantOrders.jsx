@@ -308,7 +308,7 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
       </div>
       {feed.error && <p role="alert" className="text-sm text-red-500">Refresh failed. {feed.error}</p>}
       {feed.loading && <p className="text-sm text-slate-500">Loading orders…</p>}
-      {!feed.loading && !feed.rows.length && <p className="text-sm text-slate-500">No orders found.</p>}
+      {!feed.error && !feed.loading && !feed.rows.length && <p className="text-sm text-slate-500">No orders found.</p>}
       {feed.rows.map((order) => (
         <article key={order.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
           <div className="flex flex-wrap justify-between gap-2">

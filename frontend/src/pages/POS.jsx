@@ -174,7 +174,12 @@ export default function POS() {
   const [method, setMethod] = useState('');
   const [savedSaleTotal, setSavedSaleTotal] = useState(null);
   const [savedSaleBranch, setSavedSaleBranch] = useState(null);
-  const { accounts: manualAccounts } = useManualMpesaAccounts(savedSaleBranch || branchId);
+  const { accounts: manualAccounts, error: manualError, retry: retryAccounts } = useManualMpesaAccounts(savedSaleBranch || branchId);
+  const accountWarning = manualError && (
+    <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+      {manualError} <button className="underline" type="button" onClick={retryAccounts}>Retry merchant accounts</button>
+    </p>
+  );
   const manualAvailable = manualAccounts.length > 0;
   const [phone, setPhone] = useState('');
   const [cashReceived, setCashReceived] = useState('');
@@ -185,6 +190,7 @@ export default function POS() {
   const [receiptError, setReceiptError] = useState('');
   const [printerNames, setPrinterNames] = useState([]);
   const [selectedPrinter, setSelectedPrinter] = useState('');
+  const [paper, setPaper] = useState('80mm');
   const [printerDiscoveryBusy, setPrinterDiscoveryBusy] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
 
@@ -203,7 +209,9 @@ export default function POS() {
   const taxTotal = getTaxTotal();
   const lineCount = getCount();
   const cash = Number(cashReceived || 0);
-  const change = Math.max(0, cash - total);
+  const validCash = /^\d+(?:\.\d{0,2})?$/.test(cashReceived) && Number.isSafeInteger(Math.round(cash * 100));
+  const canPayCash = validCash && cash >= total && !busy;
+  const change = validCash ? Math.max(0, Math.round(cash * 100) - Math.round(total * 100)) / 100 : 0;
   const cashShort = cash > 0 && cash < total;
 
   const stopPolling = useCallback(() => {
@@ -308,6 +316,10 @@ export default function POS() {
       if (!mounted.current) return;
 
       if (data.status === 'COMPLETED') {
+        if (data.sale !== saleId || data.id !== paymentId) {
+          setOutcome({ status: 'stuck', saleId, paymentId, message: 'Payment details do not match this sale. Check with a supervisor before collecting again.' });
+          return;
+        }
         writeDraft(null);
         clientRef.current = null;
         saleRef.current = null;
@@ -400,7 +412,9 @@ export default function POS() {
   // --- cart --------------------------------------------------------------
   const addProduct = useCallback((product, quantity = 1) => {
     const requestedQuantity = Number(quantity);
-    if (!Number.isFinite(requestedQuantity) || requestedQuantity <= 0) {
+    const milli = Math.round(requestedQuantity * 1000);
+    if (!Number.isSafeInteger(milli) || milli <= 0 || Math.abs(requestedQuantity * 1000 - milli) > 1e-8 ||
+        (!product.unit_allows_fraction && !Number.isInteger(requestedQuantity))) {
       toast.error('Enter a valid quantity above zero.');
       return;
     }
@@ -411,7 +425,7 @@ export default function POS() {
         toast.error(`${product.name} is out of stock.`);
         return;
       }
-      if (already + requestedQuantity > stock) {
+      if (Math.round(already * 1000) + milli > Math.round(stock * 1000)) {
         toast.error(`Only ${stock} of ${product.name} in stock.`);
         return;
       }
@@ -422,7 +436,7 @@ export default function POS() {
 
   const changeQuantity = (item, delta) => {
     const change = delta * (item.unit_allows_fraction ? 0.1 : 1);
-    if (delta > 0 && item.track_inventory && item.quantity + change > Number(item.stock_level)) {
+    if (delta > 0 && item.track_inventory && Math.round((item.quantity + change) * 1000) > Math.round(Number(item.stock_level) * 1000)) {
       toast.error(`Only ${item.stock_level} of ${item.name} in stock.`);
       return;
     }
@@ -443,7 +457,7 @@ export default function POS() {
         const params = scanQueue.current.shift();
         try {
           const { data } = await api.get('/products/search/', { params });
-          if (mounted.current) addProduct(data, data.scan_quantity || 1);
+          if (mounted.current) addProduct(data, data.scan_quantity ?? 1);
         } catch (error) {
           const message = error.response?.status === 404
             ? `Unknown barcode: ${params.barcode}. Check the label or ask a supervisor.`
@@ -460,7 +474,7 @@ export default function POS() {
   };
 
   // --- checkout ----------------------------------------------------------
-  const openReview = () => {
+  const checkoutReady = () => {
     if (!cart.length || scanLock.current) return;
     if (!branchId || businessUnitsError) {
       toast.error('Select a branch and load its departments before checkout.');
@@ -474,6 +488,11 @@ export default function POS() {
       toast.error('Select the department for this sale first.');
       return;
     }
+    return true;
+  };
+
+  const openReview = () => {
+    if (!checkoutReady()) return;
     if (!clientRef.current) clientRef.current = newClientReference();
     setStep('review');
   };
@@ -540,7 +559,7 @@ export default function POS() {
   };
 
   const payCash = async () => {
-    if (!cart.length || !Number.isFinite(cash) || cash < total || busy) return;
+    if (!cart.length || !canPayCash) return;
     if (saleRef.current || (outcome?.paymentId && outcome?.status !== 'paid')) {
       toast.error('This basket already has an M-Pesa payment. Void it first, or wait for it to resolve.');
       return;
@@ -759,10 +778,10 @@ export default function POS() {
     setReceiptError('');
     setReceiptStage('processing');
     try {
-      const { data: receiptHtml } = await api.get(`/sales/${outcome.saleId}/receipt/?paper=80mm`, { responseType: 'text' });
+      const { data: receiptHtml } = await api.get(`/sales/${outcome.saleId}/receipt/?paper=${paper}`, { responseType: 'text' });
       if (typeof receiptHtml !== 'string' || !receiptHtml.trim()) throw new Error('The receipt service returned an empty receipt.');
       if (!qz.websocket.isActive()) await qz.websocket.connect();
-      const config = qz.configs.create(selectedPrinter, { units: 'mm', size: { width: 80, height: 200 }, margins: 0 });
+      const config = qz.configs.create(selectedPrinter, { units: 'mm', size: { width: paper === '58mm' ? 58 : 80, height: 200 }, margins: 0 });
       setReceiptStage('printing');
       await qz.print(config, [{ type: 'pixel', format: 'html', flavor: 'plain', data: receiptHtml }]);
       setReceiptStage('ready');
@@ -846,6 +865,14 @@ export default function POS() {
   // --- keyboard ----------------------------------------------------------
   useEffect(() => {
     const onKeyDown = (event) => {
+      if (event.repeat && ['F2', 'F3', 'F4', 'F8', 'Enter'].includes(event.key)) {
+        event.preventDefault();
+        return;
+      }
+      if (busy && ['F2', 'F3', 'F4', 'F8', 'Escape'].includes(event.key)) {
+        event.preventDefault();
+        return;
+      }
       if (event.key === 'F1') {
         event.preventDefault();
         setShowShortcuts((open) => !open);
@@ -877,14 +904,17 @@ export default function POS() {
       if (isTypingTarget(event.target) && !event.key.startsWith('F')) return;
 
       if (step === 'sale' || step === 'review') {
-        if (event.key === 'F3') { event.preventDefault(); if (cart.length) enterCash(); }
-        if (event.key === 'F4') { event.preventDefault(); if (cart.length) enterMpesa(); }
+        if (event.key === 'F3') { event.preventDefault(); if (checkoutReady()) enterCash(); }
+        if (event.key === 'F4') { event.preventDefault(); if (checkoutReady()) enterMpesa(); }
         if (event.key === 'F8' && step === 'sale' && cart.length) { event.preventDefault(); openReview(); }
       } else if (step === 'payment') {
         if (event.key === 'F8') {
           event.preventDefault();
           if (method === 'CASH') payCash();
-          else if (method === 'MPESA' && outcome?.status !== 'awaiting') payMpesa();
+          else if (method === 'MPESA' && outcome?.status !== 'awaiting') {
+            if (['failed', 'stuck'].includes(outcome?.status)) retryPayment();
+            else payMpesa();
+          }
         }
         if (event.key === 'F3' && method !== 'CASH') { event.preventDefault(); enterCash(); }
         if (event.key === 'F4' && method !== 'MPESA') { event.preventDefault(); enterMpesa(); }
@@ -897,9 +927,9 @@ export default function POS() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, cart.length, method, outcome, showShortcuts, cash, total, busy, phone,
+  }, [step, cart.length, method, outcome, showShortcuts, cashReceived, cash, total, busy, phone,
     branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError,
-    selectedPrinter, receiptStage, printerDiscoveryBusy]);
+    selectedPrinter, paper, receiptStage, printerDiscoveryBusy]);
 
   useEffect(() => {
     if (step === 'sale' && branchId) searchRef.current?.focus();
@@ -948,10 +978,10 @@ export default function POS() {
               <CloudOff className="mx-auto mb-2 text-amber-800" size={34} />
               <h1 className="text-xl font-black text-slate-900">Saved on this till</h1>
               <p className="mt-2 text-sm text-amber-800">
-                The connection dropped before the sale could be recorded. The money is safe: the
-                sale is queued on this till and will be recorded automatically — under reference{' '}
+                The server did not confirm this sale. Keep this till’s browser data intact.
+                ZenPOS will retry with reference{' '}
                 <span className="font-mono">{String(outcome.reference || '').slice(0, 8)}</span> —
-                when the connection returns.
+                when the connection returns. Check the offline queue before closing the shift.
               </p>
             </div>
             <dl className="grid gap-4 p-6 sm:grid-cols-2">
@@ -1037,7 +1067,7 @@ export default function POS() {
             </section>
           </div>
 
-          {outcome.saleId && <SaleReceipt saleId={outcome.saleId} />}
+          {outcome.saleId && <SaleReceipt saleId={outcome.saleId} paper={paper} onPaperChange={setPaper} />}
         </div>
       </div>
     );
@@ -1135,6 +1165,7 @@ export default function POS() {
                 </span>
                 <kbd className="kbd">F4</kbd>
               </button>
+              {accountWarning}
               {manualAvailable && <button className="payment-choice" onClick={enterManual}>
                 <Smartphone size={22} className="text-emerald-700" />
                 <span><b>Manual M-Pesa</b><small>Record payment received on the merchant device.</small></span>
@@ -1191,6 +1222,7 @@ export default function POS() {
           </button>}
         </div>
 
+        {accountWarning}
         {statusMessage && (
           <div className="mb-4 flex items-start gap-3 rounded-xl border border-blue-900/50 bg-blue-500/10 px-4 py-3 text-sm text-blue-800">
             <RefreshCw size={16} className={awaiting ? 'mt-0.5 animate-spin' : 'mt-0.5'} />
@@ -1226,6 +1258,7 @@ export default function POS() {
               <label className="text-xs font-semibold text-slate-600" htmlFor="cash-received">Cash received</label>
               <input
                 id="cash-received"
+                step="0.01"
                 type="number"
                 min="0"
                 inputMode="decimal"
@@ -1233,12 +1266,12 @@ export default function POS() {
                 value={cashReceived}
                 disabled={busy}
                 onChange={(event) => setCashReceived(event.target.value)}
-                onKeyDown={(event) => { if (event.key === 'Enter' && cash >= total) payCash(); }}
+                onKeyDown={(event) => { if (event.key === 'Enter' && !event.repeat && canPayCash) payCash(); }}
                 placeholder="0.00"
               />
               <div className="mt-3 flex flex-wrap gap-2">
                 {[50, 100, 200, 500, 1000].map((note) => (
-                  <button key={note} className="btn-secondary !py-2" onClick={() => setCashReceived(String(note))} disabled={busy}>
+                  <button key={note} className="btn-secondary !py-2" onClick={() => setCashReceived((previous) => ((Math.round(Number(previous || 0) * 100) + note * 100) / 100).toFixed(2))} disabled={busy || Boolean(cashReceived && !validCash)}>
                     +{note}
                   </button>
                 ))}
@@ -1248,14 +1281,15 @@ export default function POS() {
               </div>
               <div className="my-6 border-y border-slate-200 py-5 text-center">
                 <span className="text-xs uppercase tracking-wider text-slate-500">Change</span>
-                <div className={cash >= total ? 'text-4xl font-black text-amber-800' : 'text-4xl font-black text-red-700'}>
+                <div className={validCash && cash >= total ? 'text-4xl font-black text-amber-800' : 'text-4xl font-black text-red-700'}>
                   KES {money(change)}
                 </div>
-                {cashShort && <p className="mt-2 text-xs text-red-700">Cash received is less than the amount due.</p>}
+                {cashReceived && !validCash && <p role="alert" className="mt-2 text-sm text-red-700">Enter a positive amount with at most two decimal places.</p>}
+                {cashShort && validCash && <p className="mt-2 text-xs text-red-700">Cash received is less than the amount due.</p>}
               </div>
               <button
                 className="btn-primary w-full !py-4"
-                disabled={busy || cash < total}
+                disabled={!canPayCash}
                 onClick={payCash}
               >
                 {busy ? busyLabel : 'Complete cash sale'} <kbd className="kbd kbd--dark">F8</kbd>

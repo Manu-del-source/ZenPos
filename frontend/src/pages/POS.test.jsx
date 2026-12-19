@@ -3,6 +3,7 @@ import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import api from '../services/api';
 import POS from './POS';
+import SaleReceipt from '../components/SaleReceipt';
 import { usePOSStore } from '../store/posStore';
 import qz from 'qz-tray';
 
@@ -102,6 +103,12 @@ describe('cashier workflow', () => {
     const department = view.root.findByProps({ id: 'pos-business-unit' });
     expect(department.props.value).toBe('');
     await scan('123456');
+    vi.stubGlobal('HTMLElement', class {});
+    for (const key of ['F3', 'F4']) {
+      const handler = window.addEventListener.mock.calls.filter(([name]) => name === 'keydown').at(-1)[1];
+      act(() => handler({ key, preventDefault() {} }));
+      expect(scanInput()).toBeTruthy();
+    }
     expect(department.props.disabled).toBe(false);
     act(() => department.props.onChange({ target: { value: 'restaurant-1' } }));
     act(() => scanInput().props.onKeyDown({ key: 'Enter', preventDefault() {} }));
@@ -114,6 +121,30 @@ describe('cashier workflow', () => {
       business_unit: 'restaurant-1',
       branch: 'branch-1',
     }));
+  });
+
+  it('accepts exact fractional stock without rounding a zero-weight label up to one', async () => {
+    const weighted = { ...product, unit_allows_fraction: true, stock_level: '0.300' };
+    for (const scan_quantity of [0, 0.1, 0.2]) {
+      api.get.mockResolvedValueOnce({ data: { ...weighted, scan_quantity } });
+      await scan('weighted');
+    }
+    expect(usePOSStore.getState().cart[0].quantity).toBe(0.3);
+  });
+
+  it('adds cash notes and blocks fractional cents and held Enter', async () => {
+    await scan('123456');
+    act(() => button('Checkout').props.onClick());
+    act(() => button('Cash').props.onClick());
+    const cash = () => view.root.findByProps({ id: 'cash-received' });
+    act(() => button('+100').props.onClick());
+    act(() => button('+50').props.onClick());
+    expect(cash().props.value).toBe('150.00');
+    act(() => cash().props.onKeyDown({ key: 'Enter', repeat: true }));
+    act(() => cash().props.onChange({ target: { value: '100.005' } }));
+    expect(button('Complete cash sale').props.disabled).toBe(true);
+    act(() => cash().props.onKeyDown({ key: 'Enter' }));
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it('shows an unknown barcode without substituting a name or SKU', async () => {
@@ -158,8 +189,11 @@ describe('cashier workflow', () => {
     qz.printers.find.mockResolvedValueOnce(['Office', 'Till 1']);
     await act(async () => button('Find printers').props.onClick());
     act(() => view.root.findByProps({ id: 'receipt-printer-select' }).props.onChange({ target: { value: 'Till 1' } }));
+    act(() => view.root.findByType(SaleReceipt).props.onPaperChange('58mm'));
     api.get.mockResolvedValueOnce({ data: '<html>Saved receipt</html>' });
     await act(async () => keydown()({ key: 'F8', preventDefault }));
+    expect(api.get).toHaveBeenCalledWith('/sales/sale2/receipt/?paper=58mm', { responseType: 'text' });
+    expect(qz.configs.create).toHaveBeenCalledWith('Till 1', expect.objectContaining({ size: expect.objectContaining({ width: 58 }) }));
     expect(qz.print).toHaveBeenCalledWith('Till 1', [expect.objectContaining({ data: '<html>Saved receipt</html>' })]);
     expect(api.post).toHaveBeenCalledOnce();
   });
@@ -187,13 +221,27 @@ describe('cashier workflow', () => {
       url === '/auth/me/' ? { username: 'cashier' } :
       url === '/sales/saved-sale/' ? { id: 'saved-sale', total_amount: '100.00' } :
       url === '/payments/' ? { results: [{ id: 'saved-payment', method: 'MPESA', status: 'COMPLETED' }] } :
-      url === '/payments/saved-payment/' ? { status: 'COMPLETED', amount: '100.00', sale_number: 'SALE-SAVED' } :
+      url === '/payments/saved-payment/' ? { sale: 'saved-sale', id: 'saved-payment', status: 'COMPLETED', amount: '100.00', sale_number: 'SALE-SAVED' } :
       { results: [] }
     }));
     await act(async () => { view = create(<POS />); });
     expect(view.root.findByProps({ 'data-receipt': 'saved-sale' })).toBeTruthy();
     expect(api.post).not.toHaveBeenCalled();
     expect(JSON.stringify(sessionStorage.setItem.mock.calls)).not.toContain('0722000000');
+  });
+
+  it('keeps a recovered basket unpaid when another sale is returned', async () => {
+    act(() => view.unmount());
+    sessionStorage.getItem = (key) => key === 'zenpos.pos.draft' ? JSON.stringify({ saleId: 'sale1', paymentId: 'p1' }) : null;
+    api.get.mockImplementation(async (url) => ({ data:
+      url === '/sales/sale1/' ? { total_amount: '100.00' } :
+      url === '/payments/p1/' ? { id: 'p1', sale: 'sale2', status: 'COMPLETED', amount: '100.00' } :
+      { results: [] }
+    }));
+    await act(async () => { view = create(<POS />); });
+    expect(nodeText(view.root)).toContain('Payment details do not match');
+    expect(nodeText(view.root)).not.toContain('Saved receipt');
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it('does not offer void controls to a cashier without refund permission', async () => {
@@ -218,7 +266,7 @@ describe('cashier workflow', () => {
       return { data: url === '/auth/me/' ? { username: 'cashier' } :
         url === '/sales/saved-sale/' ? { total_amount: '100.00' } :
         url === '/payments/' ? { results: [{ id: 'recovered', method: 'MPESA', status: 'COMPLETED' }] } :
-        url === '/payments/recovered/' ? { status: 'COMPLETED', amount: '100.00' } : { results: [] } };
+        url === '/payments/recovered/' ? { sale: 'saved-sale', id: 'recovered', status: 'COMPLETED', amount: '100.00' } : { results: [] } };
     });
     await act(async () => { view = create(<POS />); });
     offline = false;
