@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, NavLink, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, ShoppingCart, Package, ReceiptText, Users, Settings,
-  LogOut, Menu, X, ChevronRight, Store, ShieldAlert, Truck, ClipboardList,
+  LogOut, ShieldAlert, Truck, ClipboardList,
   PackageCheck, ScrollText, ArrowLeftRight, Contact, BarChart3, ShieldCheck,
   ClipboardCheck, FileText, Wallet, Utensils, ChefHat,
 } from 'lucide-react';
+import WorkspaceHeader from './components/WorkspaceHeader';
 import POS from './pages/POS';
 import Shift from './pages/Shift';
 import Login from './pages/Login';
@@ -118,18 +119,8 @@ const PermissionRoute = ({ children, user, permission, excludeRoles = [], restau
 
 const AppLayout = ({ token, user, handleLogout }) => {
   const { pathname } = useLocation();
-  const [mobileOpen, setMobileOpen] = useState(false);
-
-  const allows = (item) => allowsNavigation(user, item);
-  const items = NAV_ITEMS.filter(allows);
-  const management = MANAGEMENT_ITEMS.filter(allows);
   const isPublicAuthRoute = isPublicRoute(pathname);
   const showAppNav = Boolean(token) && !isPublicAuthRoute;
-  const current = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].find(
-    (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
-  );
-  const organization = user?.organization_name || user?.organization?.name || 'ZenPOS store';
-
   if (showAppNav && !homePath(user)) {
     return (
       <div className="page-shell grid min-h-screen place-items-center">
@@ -162,102 +153,18 @@ const AppLayout = ({ token, user, handleLogout }) => {
     );
   }
 
-  const Sidebar = () => (
-    <aside className={`zen-sidebar fixed inset-y-0 left-0 z-50 w-64 border-r border-slate-800 bg-slate-950/95 backdrop-blur-xl transition-transform lg:translate-x-0 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-      <div className="flex h-full flex-col">
-        <div className="zen-sidebar-brand flex h-20 items-center justify-between border-b px-5">
-          <NavLink to="/dashboard" onClick={() => setMobileOpen(false)} className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-[#FF5938] text-lg font-black text-white">Z</div>
-            <div>
-              <div className="text-lg font-black tracking-tight text-white">Zen<span className="text-[#FF5938]">POS</span></div>
-              <div className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-500">Retail platform</div>
-            </div>
-          </NavLink>
-          <button onClick={() => setMobileOpen(false)} className="text-slate-500 lg:hidden"><X size={20} /></button>
-        </div>
-
-        {can(user, 'sales.create') && (
-          <div className="px-4 pt-5">
-            <NavLink to="/pos" onClick={() => setMobileOpen(false)} className="flex items-center justify-center gap-2 rounded-xl bg-[#FF5938] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#E94A2B]">
-              <ShoppingCart size={18} /> New sale
-            </NavLink>
-          </div>
-        )}
-
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-6">
-          <p className="px-3 pb-3 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-600">Workspace</p>
-          {items.map(({ to, label, icon: Icon }) => (
-            <NavLink
-              key={to}
-              to={to}
-              onClick={() => setMobileOpen(false)}
-              className={({ isActive }) => `group flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold transition ${isActive ? 'bg-slate-800 text-white' : 'text-slate-400 hover:bg-slate-900 hover:text-white'}`}
-            >
-              {({ isActive }) => (
-                <>
-                  <Icon size={19} className={isActive ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300'} />
-                  <span>{to === '/dashboard' && (user?.roles || []).includes('HR_MANAGER') ? 'HR workspace' : to === '/dashboard' && (user?.roles || []).includes('MANAGER') ? 'Manager workspace' : label}</span>
-                  {isActive && <ChevronRight size={15} className="ml-auto text-slate-600" />}
-                </>
-              )}
-            </NavLink>
-          ))}
-          {management.length > 0 && (
-            <>
-              <p className="px-3 pb-3 pt-6 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-600">Management</p>
-              {management.map(({ to, label, icon: Icon }) => (
-                <NavLink
-                  key={to}
-                  to={to}
-                  onClick={() => setMobileOpen(false)}
-                  className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold ${isActive ? 'bg-slate-800 text-white' : 'text-slate-400 hover:bg-slate-900 hover:text-white'}`}
-                >
-                  <Icon size={19} className="text-slate-500" /><span>{label}</span>
-                </NavLink>
-              ))}
-            </>
-          )}
-        </nav>
-
-        <div className="border-t border-slate-800 p-3">
-          <div className="mb-2 flex items-center gap-3 rounded-xl bg-slate-900 p-3">
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-slate-800 text-xs font-black text-blue-400">
-              {(user?.username || 'U').slice(0, 1).toUpperCase()}
-            </div>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-bold text-white">{user?.username || 'User'}</div>
-              <div className="truncate text-[10px] uppercase tracking-wider text-slate-500">
-                {(user?.roles || []).join(', ') || organization}
-              </div>
-            </div>
-          </div>
-          <NavLink to="/privacy" className="block px-3 py-2 text-xs text-slate-400 hover:text-white">Privacy notice</NavLink>
-          <button onClick={handleLogout} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold text-slate-500 transition hover:bg-red-500/10 hover:text-red-400">
-            <LogOut size={18} /><span>Sign out</span>
-          </button>
-        </div>
-      </div>
-    </aside>
-  );
+  const items = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].filter((item) => allowsNavigation(user, item));
 
   return (
     <div className="zen-app-shell min-h-screen text-[#171715]">
-      <Sidebar />
-      {mobileOpen && <button aria-label="Close menu" onClick={() => setMobileOpen(false)} className="fixed inset-0 z-40 bg-black/60 lg:hidden" />}
-      <div className="zen-main lg:pl-64">
-        <header className="zen-topbar sticky top-0 z-30 flex h-16 items-center justify-between border-b px-4 backdrop-blur-xl sm:px-6">
-          <div className="flex items-center gap-3">
-            <button onClick={() => setMobileOpen(true)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-900 lg:hidden" aria-label="Open menu"><Menu size={21} /></button>
-            <div>
-              <div className="text-sm font-bold text-white">{current?.to === '/dashboard' && (user?.roles || []).includes('HR_MANAGER') ? 'HR workspace' : current?.to === '/dashboard' && (user?.roles || []).includes('MANAGER') ? 'Manager workspace' : current?.label || 'ZenPOS'}</div>
-              <div className="hidden text-[10px] uppercase tracking-wider text-slate-600 sm:block">{organization}</div>
-            </div>
-          </div>
-          <div className="hidden items-center gap-2 text-xs font-semibold text-slate-500 sm:flex">
-            <Store size={17} className="text-slate-600" />
-            {organization}
-          </div>
-        </header>
+      <WorkspaceHeader
+        key={pathname}
+        user={user}
+        home={homePath(user)}
+        items={items}
+        onLogout={handleLogout}
+      />
+      <div className="zen-main">
         <main className="zen-page min-h-[calc(100vh-4rem)]">
           <Routes>
             <Route path="/pos" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.create"><POS /></PermissionRoute></ProtectedRoute>} />
