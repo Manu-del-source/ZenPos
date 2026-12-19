@@ -20,7 +20,7 @@ const stages = {
   ready: {
     title: 'Receipt ready',
     detail: 'The receipt was sent to the selected printer.',
-    state: 'Ready to print',
+    state: 'Sent',
   },
   error: {
     title: 'Receipt could not be prepared',
@@ -36,7 +36,7 @@ function ReceiptPaper({ total, saleNumber, method, reference }) {
       <span className="receipt-printer__paper-caption">SALES RECEIPT</span>
       {saleNumber ? <span className="receipt-printer__paper-meta">{saleNumber}</span> : null}
       <span className="receipt-printer__paper-rule" />
-      <span className="receipt-printer__paper-row"><span>Payment</span><b>{method === 'MPESA' ? 'M-Pesa' : method === 'CASH' ? 'Cash' : 'Sale'}</b></span>
+      <span className="receipt-printer__paper-row"><span>Payment</span><b>{method === 'MPESA' || method === 'MANUAL_MPESA' ? 'M-Pesa' : method === 'CASH' ? 'Cash' : 'Sale'}</b></span>
       {reference ? <span className="receipt-printer__paper-meta">Ref: {reference}</span> : null}
       <span className="receipt-printer__paper-rule" />
       <span className="receipt-printer__paper-row receipt-printer__paper-total"><span>TOTAL</span><b>KES {Number(total || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>
@@ -71,13 +71,14 @@ export default function ReceiptPrinter({ stage = 'idle', message = '', total = 0
   const failed = stage === 'error';
   return (
     <section className={`receipt-printer receipt-printer--${stage}`} role="status" aria-live="polite" aria-atomic="true">
-      <div className="receipt-printer__scene">
-        <ReceiptPrinterMachine stage={stage} total={total} saleNumber={saleNumber} method={method} reference={reference} />
-      </div>
+      {busy && (
+        <div className="receipt-printer__scene" aria-hidden="true">
+          <ReceiptPrinterMachine stage={stage} total={total} saleNumber={saleNumber} method={method} reference={reference} />
+        </div>
+      )}
       <div className="receipt-printer__copy">
-        <p className="receipt-printer__eyebrow">ZENPOS · CHECKOUT</p>
         <h2>{current.title}</h2>
-        <p>{stage === 'error' ? (message || current.detail) : (message || current.detail)}</p>
+        <p>{message || current.detail}</p>
         <span className="receipt-printer__state">{current.state}</span>
       </div>
       {busy && <LoaderCircle className="receipt-printer__spinner" size={20} aria-label="Working" />}

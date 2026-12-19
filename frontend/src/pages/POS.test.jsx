@@ -4,6 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import api from '../services/api';
 import POS from './POS';
 import { usePOSStore } from '../store/posStore';
+import qz from 'qz-tray';
+
+vi.mock('qz-tray', () => ({ default: {
+  websocket: { isActive: () => true },
+  printers: { find: vi.fn() },
+  configs: { create: vi.fn((name) => name) },
+  print: vi.fn(),
+} }));
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() }, apiError: (_e, fallback) => fallback }));
 vi.mock('../hooks/useOfflineSync', () => ({ default: () => ({ online: true, queued: [], conflicts: [], history: [], enqueue: vi.fn(), retryConflict: vi.fn() }) }));
@@ -127,7 +135,33 @@ describe('cashier workflow', () => {
     await act(async () => button('Complete cash sale').props.onClick());
     expect(api.post).toHaveBeenCalledWith('/sales/', expect.objectContaining({ payment_method: 'CASH', cash_received: '150.00' }));
     expect(view.root.findByProps({ 'data-receipt': 'sale1' })).toBeTruthy();
-    expect(JSON.stringify(view.toJSON())).toContain('50.00');
+    expect(nodeText(view.root)).toContain('Cash receivedKES 150.00');
+    expect(nodeText(view.root)).toContain('Change dueKES 50.00');
+    expect(nodeText(view.root)).not.toContain('Receipt printer ready');
+    expect(button('Print receipt directly').props.disabled).toBe(true);
+    act(() => button('New sale').props.onClick());
+    expect(scanInput().props.value).toBe('');
+  });
+
+  it('respects focused buttons and uses the selected USB printer for F8', async () => {
+    vi.stubGlobal('HTMLElement', class {});
+    await scan('123456');
+    act(() => button('Checkout').props.onClick());
+    act(() => button('Cash').props.onClick());
+    act(() => view.root.findByProps({ id: 'cash-received' }).props.onChange({ target: { value: '150' } }));
+    api.post.mockResolvedValueOnce({ data: { id: 'sale2', total_amount: '100.00' } });
+    await act(async () => button('Complete cash sale').props.onClick());
+    const keydown = () => window.addEventListener.mock.calls.filter(([name]) => name === 'keydown').at(-1)[1];
+    const preventDefault = vi.fn();
+    act(() => keydown()({ key: 'Enter', target: { closest: () => button('Find printers') }, preventDefault }));
+    expect(preventDefault).not.toHaveBeenCalled();
+    qz.printers.find.mockResolvedValueOnce(['Office', 'Till 1']);
+    await act(async () => button('Find printers').props.onClick());
+    act(() => view.root.findByProps({ id: 'receipt-printer-select' }).props.onChange({ target: { value: 'Till 1' } }));
+    api.get.mockResolvedValueOnce({ data: '<html>Saved receipt</html>' });
+    await act(async () => keydown()({ key: 'F8', preventDefault }));
+    expect(qz.print).toHaveBeenCalledWith('Till 1', [expect.objectContaining({ data: '<html>Saved receipt</html>' })]);
+    expect(api.post).toHaveBeenCalledOnce();
   });
   it('sends an STK request but does not complete until backend confirmation', async () => {
     await scan('123456');
