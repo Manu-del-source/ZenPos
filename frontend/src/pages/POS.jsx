@@ -731,6 +731,7 @@ export default function POS() {
 
   const discoverReceiptPrinters = async () => {
     setPrinterDiscoveryBusy(true);
+    setReceiptStage('idle');
     setReceiptError('');
     try {
       if (!qz.websocket.isActive()) await qz.websocket.connect();
@@ -742,6 +743,7 @@ export default function POS() {
     } catch (error) {
       const message = error?.message || 'Could not connect to the local print service. Install and open QZ Tray on this till, then retry.';
       setReceiptError(message);
+      setReceiptStage('error');
       toast.error(message);
     } finally {
       setPrinterDiscoveryBusy(false);
@@ -749,7 +751,7 @@ export default function POS() {
   };
 
   const printReceipt = async () => {
-    if (!outcome?.saleId || receiptStage === 'processing' || receiptStage === 'printing') return;
+    if (!outcome?.saleId || printerDiscoveryBusy || receiptStage === 'processing' || receiptStage === 'printing') return;
     if (!selectedPrinter) {
       toast.error('Connect the local print service and select a printer first.');
       return;
@@ -888,7 +890,7 @@ export default function POS() {
         if (event.key === 'F4' && method !== 'MPESA') { event.preventDefault(); enterMpesa(); }
       } else if (step === 'done') {
         if (event.key === 'F8') { event.preventDefault(); printReceipt(); }
-        if (event.key === 'Enter') { event.preventDefault(); resetSale(); }
+        if (event.key === 'Enter' && !event.target?.closest?.('button, a, summary')) { event.preventDefault(); resetSale(); }
       }
     };
 
@@ -896,7 +898,8 @@ export default function POS() {
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, cart.length, method, outcome, showShortcuts, cash, total, busy, phone,
-    branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError]);
+    branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError,
+    selectedPrinter, receiptStage, printerDiscoveryBusy]);
 
   useEffect(() => {
     if (step === 'sale' && branchId) searchRef.current?.focus();
@@ -970,58 +973,72 @@ export default function POS() {
         </div>
       );
     }
+    const printing = receiptStage === 'processing' || receiptStage === 'printing';
     return (
-      <div className="page-shell !max-w-3xl">
+      <div className="page-shell !max-w-[1080px]">
         <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
-        {outcome.saleId && <SaleReceipt saleId={outcome.saleId} />}
-        <section className="panel mt-6 overflow-hidden">
-          <div className="border-b border-emerald-900/40 bg-emerald-500/10 px-6 py-5 text-center">
-            <CheckCircle2 className="mx-auto mb-2 text-amber-800" size={34} />
-            <h1 className="text-xl font-black text-slate-900">Sale completed</h1>
-            <p className="mt-1 text-sm text-amber-800">{outcome.saleNumber}</p>
-            {outcome.method === 'MANUAL_MPESA' && <p className="text-sm">Manual M-Pesa · staff-confirmed</p>}
-          </div>
-          <ReceiptPrinter stage={receiptStage} message={receiptError} total={outcome.total} saleNumber={outcome.saleNumber} method={outcome.method} reference={outcome.reference} />
-          <dl className="grid gap-4 p-6 sm:grid-cols-2">
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <dt className="text-xs uppercase tracking-wider text-slate-500">Total</dt>
-              <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.total)}</dd>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <dt className="text-xs uppercase tracking-wider text-slate-500">
-                {outcome.method === 'CASH' ? 'Change due' : 'M-Pesa reference'}
-              </dt>
-              <dd className="mt-1 text-2xl font-black text-slate-900">
-                {outcome.method === 'CASH'
-                  ? `KES ${money(outcome.change ?? 0)}`
-                  : (outcome.reference || 'Confirmed')}
-              </dd>
-            </div>
-          </dl>
-          <div className="border-t border-slate-200 p-6">
-            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="min-w-0 flex-1">
-                <label className="mb-2 block text-xs font-semibold text-slate-600" htmlFor="receipt-printer-select">USB receipt printer</label>
-                <select id="receipt-printer-select" className="input w-full" value={selectedPrinter} onChange={(event) => setSelectedPrinter(event.target.value)}>
-                  <option value="">Select a printer after connecting…</option>
+        <div className="grid items-start gap-4 min-[900px]:grid-cols-2">
+          <div className="contents min-[900px]:flex min-[900px]:min-w-0 min-[900px]:flex-col min-[900px]:gap-4">
+            <section className="panel min-w-0 overflow-hidden" aria-labelledby="sale-completed">
+              <div className="flex items-center gap-3 border-b border-emerald-100 bg-emerald-50 px-5 py-4">
+                <CheckCircle2 className="shrink-0 text-emerald-700" size={28} />
+                <div className="min-w-0">
+                  <h1 id="sale-completed" className="text-xl font-black text-emerald-950">Sale completed</h1>
+                  <p className="break-words text-sm text-emerald-800">{outcome.saleNumber}</p>
+                  {outcome.method === 'MANUAL_MPESA' && <p className="text-sm">Manual M-Pesa · staff-confirmed</p>}
+                </div>
+              </div>
+              <div className="p-4 sm:p-5">
+                <dl className="space-y-2 text-sm tabular-nums">
+                  <div className="flex flex-wrap justify-between gap-1">
+                    <dt>Total</dt><dd className="font-bold">KES {money(outcome.total)}</dd>
+                  </div>
+                  {outcome.method === 'CASH' && (
+                    <div className="flex flex-wrap justify-between gap-1">
+                      <dt>Cash received</dt><dd className="font-bold">KES {money(outcome.cashReceived)}</dd>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-baseline justify-between gap-1 border-t border-dashed border-stone-300 pt-3">
+                    <dt className="text-base font-bold">{outcome.method === 'CASH' ? 'Change due' : 'M-Pesa reference'}</dt>
+                    <dd className="text-2xl font-black tracking-tight [overflow-wrap:anywhere]">
+                      {outcome.method === 'CASH' ? `KES ${money(outcome.change ?? 0)}` : (outcome.reference || 'Confirmed')}
+                    </dd>
+                  </div>
+                </dl>
+                <button className="btn-primary mt-4 w-full !text-[#171715]" onClick={resetSale}>
+                  New sale <kbd className="rounded border border-black/25 px-1.5 py-0.5 text-xs">Enter</kbd>
+                </button>
+              </div>
+            </section>
+
+            <section className="panel order-last min-w-0 p-4 sm:p-5" aria-label="Direct printing">
+              <div className="mb-3 flex items-center gap-2">
+                <Printer className="text-orange-700" size={18} />
+                <label className="panel-title" htmlFor="receipt-printer-select">USB receipt printer</label>
+                <span className="ml-auto rounded-full bg-stone-100 px-2 py-1 text-xs font-semibold">80 mm</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <select id="receipt-printer-select" className="input min-w-0 flex-[1_1_11rem] truncate !px-3 !py-2.5" value={selectedPrinter}
+                  disabled={printing || printerDiscoveryBusy} onChange={(event) => setSelectedPrinter(event.target.value)}>
+                  <option value="">Select a printer…</option>
                   {printerNames.map((name) => <option key={name} value={name}>{name}</option>)}
                 </select>
-                <p className="mt-2 text-xs text-slate-500">Requires QZ Tray running on this till and the USB printer installed in your operating system.</p>
+                <button className="btn-secondary grow !py-2" onClick={discoverReceiptPrinters} disabled={printerDiscoveryBusy || printing}>
+                  {printerDiscoveryBusy ? 'Searching…' : 'Find printers'}
+                </button>
               </div>
-              <button className="btn-secondary" onClick={discoverReceiptPrinters} disabled={printerDiscoveryBusy}>
-                {printerDiscoveryBusy ? 'Searching…' : 'Find printers'}
+              <p className="mt-2 text-xs text-stone-600">Install the printer on this till and open QZ Tray for USB printing.</p>
+              <button className="btn-secondary mt-3 w-full !py-2.5" onClick={printReceipt} disabled={!selectedPrinter || printerDiscoveryBusy || printing}>
+                Print receipt directly <kbd className="kbd">F8</kbd>
               </button>
-            </div>
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <button className="btn-primary flex-1" onClick={printReceipt} disabled={!selectedPrinter || receiptStage === 'processing' || receiptStage === 'printing'}>
-                <Printer size={17} /> Print receipt directly <kbd className="kbd kbd--dark">F8</kbd>
-              </button>
-              <button className="btn-secondary flex-1" onClick={resetSale}>
-                New sale <kbd className="kbd kbd--dark">Enter</kbd>
-              </button>
-            </div>
+              {receiptStage !== 'idle' && (
+                <ReceiptPrinter stage={receiptStage} message={receiptError} total={outcome.total} saleNumber={outcome.saleNumber} method={outcome.method} reference={outcome.reference} />
+              )}
+            </section>
           </div>
-        </section>
+
+          {outcome.saleId && <SaleReceipt saleId={outcome.saleId} />}
+        </div>
       </div>
     );
   }
