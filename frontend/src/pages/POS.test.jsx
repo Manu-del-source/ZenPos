@@ -36,6 +36,38 @@ beforeEach(async () => {
 afterEach(() => { act(() => view?.unmount()); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('cashier workflow', () => {
+  it('lets a cashier choose a sole branch when the account has no default', async () => {
+    act(() => view.unmount());
+    api.get.mockImplementation(async (url) => ({
+      data: url === '/auth/me/' ? { username: 'owner', branch_ids: [] }
+        : url === '/branches/' ? { results: [{ id: 'main', name: 'Main' }] }
+          : url === '/products/search/' ? product : { results: [] },
+    }));
+    await act(async () => { view = create(<POS />); });
+    const branch = view.root.findByProps({ id: 'pos-branch' });
+    expect(scanInput().props.disabled).toBe(true);
+    await act(async () => branch.props.onChange({ target: { value: 'main' } }));
+    expect(scanInput().props.disabled).toBe(false);
+    expect(api.get).toHaveBeenCalledWith('/business-units/', { params: { branch: 'main', page_size: 100 } });
+    await scan('123456');
+    expect(api.get).toHaveBeenCalledWith('/products/search/', { params: { branch: 'main', barcode: '123456' } });
+    expect(branch.props.disabled).toBe(true);
+  });
+
+  it('updates a single sale summary and checkout action as cart quantities change', async () => {
+    const totals = () => nodeText(view.root.findByProps({ 'aria-label': 'Sale totals' }));
+    expect(button('Checkout').props.disabled).toBe(true);
+    await scan('123456');
+    expect(view.root.findAllByType('button').filter((node) => nodeText(node).includes('Checkout'))).toHaveLength(1);
+    expect(button('Checkout').props.disabled).toBe(false);
+    expect(totals()).toContain('Total dueKES 100.00');
+    act(() => view.root.findByProps({ 'aria-label': 'Increase quantity of Milk' }).props.onClick());
+    expect(totals()).toContain('Total dueKES 200.00');
+    act(() => view.root.findByProps({ 'aria-label': 'Remove Milk from cart' }).props.onClick());
+    expect(totals()).toContain('Total dueKES 0.00');
+    expect(button('Checkout').props.disabled).toBe(true);
+  });
+
   it('uses exact barcode API, increments scans, and does not fetch a catalogue', async () => {
     await scan('123456');
     await scan('123456');

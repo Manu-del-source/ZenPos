@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Barcode, CheckCircle2, ChevronLeft, CloudOff, CreditCard, Minus,
-  Package, Plus, Printer, RefreshCw, Smartphone, Trash2, UserRound, Wallet, X,
+  AlertTriangle, Barcode, CheckCircle2, ChevronLeft, CloudOff, Minus,
+  Package, Plus, Printer, RefreshCw, ShoppingCart, Smartphone, Trash2, UserRound, Wallet, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import qz from 'qz-tray';
@@ -189,6 +189,8 @@ export default function POS() {
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   const searchRef = useRef(null);
+  const cartList = useRef(null);
+  const lastScan = useRef(null);
   const scanLock = useRef(false);
   const scanQueue = useRef([]);
   const clientRef = useRef(null);
@@ -245,7 +247,7 @@ export default function POS() {
       .catch(() => setMe(null));
 
     api.get('/branches/', { params: { page_size: 100 } })
-      .then(({ data }) => setBranches(data?.results || []))
+      .then(({ data }) => setBranches(Array.isArray(data) ? data : data?.results || []))
       .catch(() => setBranches([]));
 
     api.get('/customers/', { params: { page_size: CUSTOMER_PAGE_SIZE } })
@@ -414,6 +416,7 @@ export default function POS() {
         return;
       }
     }
+    lastScan.current = product.id;
     addToCart(product, requestedQuantity);
   }, [addToCart, getQuantityFor]);
 
@@ -428,7 +431,7 @@ export default function POS() {
 
   const submitSearch = async () => {
     const term = searchTerm.trim();
-    if (!term) return;
+    if (!term || !branchId) return;
     scanQueue.current.push({ barcode: term, branch: branchId || undefined });
     setSearchTerm('');
     if (scanLock.current) return;
@@ -892,11 +895,26 @@ export default function POS() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, cart.length, method, outcome, showShortcuts, cash, total, busy, phone]);
+  }, [step, cart.length, method, outcome, showShortcuts, cash, total, busy, phone,
+    branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError]);
 
   useEffect(() => {
-    if (step === 'sale') searchRef.current?.focus();
-  }, [step]);
+    if (step === 'sale' && branchId) searchRef.current?.focus();
+  }, [step, branchId]);
+
+  // Keep the last scanned line visible without scrolling the whole page.
+  useEffect(() => {
+    if (scanning || !cartList.current || lastScan.current == null) return;
+    const list = cartList.current;
+    const index = cart.findIndex((item) => item.id === lastScan.current);
+    lastScan.current = null;
+    const row = list.children[index];
+    if (!row) return;
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
+    }
+  }, [cart, scanning]);
 
   const branchOptions = useMemo(() => {
     const allowed = me?.branch_ids || [];
@@ -1281,7 +1299,7 @@ export default function POS() {
   }
 
   return (
-    <div className="page-shell zen-pos-page !max-w-none">
+    <div className="page-shell zen-pos-page !max-w-[1200px]">
       <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
 
       <OfflineBanner
@@ -1294,183 +1312,143 @@ export default function POS() {
         busy={busy}
       />
 
-      <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+      <div className="mb-4 flex items-center justify-between gap-2">
         <div>
           <div className="eyebrow">Step 1 of 4 — Current sale</div>
           <h1 className="page-title">Point of sale</h1>
-          <p className="page-subtitle">Scan a barcode, review the sale, then take payment.</p>
         </div>
-        <div className="flex items-center gap-3 text-xs text-slate-500">
-          <button className="btn-secondary !py-2" onClick={() => setShowShortcuts(true)}>
-            Shortcuts <kbd className="kbd kbd--dark">F1</kbd>
-          </button>
-          {branchOptions.length > 1 && (
-            <label className="flex items-center gap-2">
-              <span className="uppercase tracking-wider">Branch</span>
-              <select className="input !w-auto !py-2" value={branchId} disabled={cart.length > 0 || scanning} onChange={(event) => setBranchId(event.target.value)}>
-                <option value="">Select…</option>
-                {branchOptions.map((branch) => (
-                  <option key={branch.id} value={branch.id}>{branch.name}</option>
-                ))}
-              </select>
-            </label>
-          )}
-
-        </div>
+        <button className="btn-secondary shrink-0 whitespace-nowrap !px-3 !py-2" onClick={() => setShowShortcuts(true)}>
+          Shortcuts <kbd className="kbd hidden sm:inline-flex">F1</kbd>
+        </button>
       </div>
 
-      <div className="grid gap-4">
-        <section className="rounded-xl border border-slate-200 bg-white p-4">
-          <label htmlFor="pos-business-unit" className="block text-sm font-semibold text-slate-900">Department</label>
-          <select id="pos-business-unit" className="input mt-2 w-full" value={businessUnitId}
-            disabled={!branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
-            onChange={(event) => setBusinessUnitId(event.target.value)}>
-            <option value="">{businessUnitsLoading ? "Loading departments…" : "Select department…"}</option>
-            {businessUnits.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
-          </select>
-          {!branchId && <p className="mt-2 text-sm text-amber-800">Select a branch first.</p>}
+      <div className="grid gap-4 min-[900px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <section className="panel min-w-0 p-4 sm:p-5" aria-labelledby="pos-terminal-title">
+          <h2 id="pos-terminal-title" className="panel-title flex items-center gap-2">
+            <Barcode size={20} className="text-orange-700" /> Cashier terminal
+          </h2>
+          <div className="mt-4 grid auto-cols-fr gap-3 min-[380px]:grid-flow-col">
+            {branchOptions.length > 0 && (
+              <label className="min-w-0 text-sm font-semibold">
+                Branch
+                <select id="pos-branch" className="input mt-1 truncate !px-3 !py-2.5" value={branchId}
+                  disabled={cart.length > 0 || scanning} onChange={(event) => setBranchId(event.target.value)}>
+                  <option value="">Select branch…</option>
+                  {branchOptions.map((branch) => (
+                    <option key={branch.id} value={branch.id}>{branch.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="min-w-0 text-sm font-semibold" htmlFor="pos-business-unit">
+              Department
+              <select id="pos-business-unit" className="input mt-1 truncate !px-3 !py-2.5" value={businessUnitId}
+                disabled={!branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
+                onChange={(event) => setBusinessUnitId(event.target.value)}>
+                <option value="">{businessUnitsLoading ? 'Loading…' : 'Select department…'}</option>
+                {businessUnits.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+              </select>
+            </label>
+          </div>
+          {!branchId && <p className="mt-2 text-sm text-amber-800">{branchOptions.length ? 'Select a branch first.' : 'No branch selected. Check your branch access.'}</p>}
           {businessUnitsError && <p className="mt-2 text-sm text-red-700" role="alert">{businessUnitsError}</p>}
           {branchId && !businessUnitsLoading && !businessUnitsError && !businessUnits.length && <p className="mt-2 text-sm text-slate-600">No active departments returned for this branch.</p>}
-        </section>
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/5">
-          <div className="border-b border-slate-200 bg-white px-4 py-5 sm:px-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="mb-1 text-xs font-bold uppercase tracking-[0.18em] text-amber-800">Cashier terminal</div>
-                <h2 className="text-lg font-bold text-slate-900">Scan a product barcode</h2>
-                <p className="mt-1 text-sm text-slate-600">Use a USB scanner or enter a barcode, then press Enter.</p>
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
-                <Package size={16} className="text-amber-800" />
-                <span>{lineCount} line{lineCount === 1 ? '' : 's'} in cart</span>
-                <span className="mx-1 h-4 w-px bg-slate-200" />
-                <span className="font-bold text-slate-900">KES {money(total)}</span>
-              </div>
-            </div>
-            <div className="relative mt-5">
-              <Barcode size={20} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-amber-800" />
-              <input
-                ref={searchRef}
-                className="h-16 w-full rounded-xl border border-slate-300 bg-white py-4 pl-12 pr-28 text-base text-slate-900 shadow-inner outline-none placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
-                placeholder="Scan or enter barcode…"
-                value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    if (searchTerm.trim()) submitSearch();
-                    else if (cart.length) openReview();
-                  }
-                }}
-                aria-label="Scan product barcode"
-                autoComplete="off"
-              />
-              <button
-                type="button"
-                onClick={submitSearch}
-                aria-label="Add scanned barcode"
-                title="Add product to cart"
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={!searchTerm.trim()}
-              >
-                Add item
-              </button>
-              {scanError && <p className="mt-3 text-sm text-red-700" role="alert">{scanError}</p>}
-              {scanning && <p className="mt-3 text-sm text-amber-900" role="status">Looking up barcode…</p>}
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-              <span><kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">Enter</kbd> Add product; press Enter again to checkout</span>
-              <span><kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">F2</kbd> Scan</span>
-              <span><kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">F8</kbd> Checkout</span>
-            </div>
-          </div>
 
-          <div className="grid gap-4 p-4 sm:grid-cols-3 sm:p-6">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500"><Package size={15} /> Cart lines</div>
-              <div className="mt-2 text-2xl font-black text-slate-900">{lineCount}</div>
-              <p className="mt-1 text-xs text-slate-500">Separate product lines</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500"><Wallet size={15} /> Subtotal</div>
-              <div className="mt-2 text-2xl font-black text-slate-900">KES {money(subtotal)}</div>
-              <p className="mt-1 text-xs text-slate-500">Before VAT / tax</p>
-            </div>
-            <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-900"><CreditCard size={15} /> Total due</div>
-              <div className="mt-2 text-2xl font-black text-amber-900">KES {money(total)}</div>
-              <p className="mt-1 text-xs text-slate-600">{taxTotal > 0 ? `Includes KES ${money(taxTotal)} VAT / tax` : 'VAT / tax calculated at checkout'}</p>
-            </div>
+          <div className="mb-1 mt-4 flex items-center justify-between">
+            <label htmlFor="pos-barcode" className="text-sm font-semibold">Product barcode</label>
+            <kbd className="kbd hidden sm:inline-flex">F2</kbd>
           </div>
-          <div className="flex flex-col gap-3 border-t border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-            <p className="text-sm text-slate-600">{cart.length ? 'Keep scanning to add items. Press Enter with the search box empty to review the sale and choose Cash or M-Pesa.' : 'Ready for the next barcode scan.'}</p>
-            <div className="flex gap-2">
-              <button className="rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length || businessUnitsLoading || Boolean(businessUnitsError) || (businessUnits.length > 1 && !businessUnitId)} onClick={openReview}>Checkout <kbd className="ml-1 rounded border border-white/40 px-1.5 py-0.5">F8</kbd></button>
-            </div>
+          <div className="flex gap-2">
+            <input
+              id="pos-barcode"
+              ref={searchRef}
+              className="input min-w-0 flex-1 !px-3 !text-base disabled:bg-stone-50"
+              placeholder="Scan or type…"
+              disabled={!branchId}
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  if (searchTerm.trim()) submitSearch();
+                  else if (cart.length) openReview();
+                }
+              }}
+              aria-label="Scan product barcode"
+              autoComplete="off"
+            />
+            <button type="button" onClick={submitSearch} aria-label="Add scanned barcode"
+              className="btn-secondary shrink-0 !bg-[#171715] !px-3 !text-[#fff] disabled:!opacity-60"
+              disabled={!branchId || !searchTerm.trim()}>
+              Add item
+            </button>
           </div>
+          {scanError && <p className="mt-2 break-words text-sm text-red-700" role="alert">{scanError}</p>}
+          <p className="mt-2 text-xs text-stone-600" role="status">
+            {scanning ? 'Looking up barcode…' : 'Enter to add. Enter again to check out.'}
+          </p>
         </section>
 
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/5" aria-labelledby="pos-cart-title">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-4 sm:px-6">
-            <div>
-              <h2 id="pos-cart-title" className="text-base font-bold text-slate-900">Current cart</h2>
-              <p className="mt-1 text-sm text-slate-700">{lineCount} product line{lineCount === 1 ? '' : 's'} · quantities and totals update as you scan</p>
-            </div>
+        <section className="panel flex min-w-0 flex-col overflow-hidden min-[900px]:col-start-2 min-[900px]:row-span-2 min-[900px]:row-start-1" aria-labelledby="pos-cart-title">
+          <div className="panel-header !px-4 !py-3 sm:!px-5">
+            <h2 id="pos-cart-title" className="panel-title flex items-center gap-2">
+              <ShoppingCart size={19} className="text-orange-700" /> Current cart
+              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-xs tabular-nums">{lineCount}<span className="sr-only"> product lines</span></span>
+            </h2>
             {cart.length > 0 && (
-              <button className="btn-secondary !py-2 !text-red-700 hover:!text-red-800" disabled={scanning} onClick={clearCart}>Clear cart</button>
+              <button className="py-1 text-sm font-semibold text-red-700 hover:underline" disabled={scanning} onClick={clearCart}>Clear cart</button>
             )}
           </div>
           {cart.length === 0 ? (
-            <div className="px-5 py-10 text-center">
-              <Package className="mx-auto mb-3 text-slate-500" size={28} />
-              <p className="font-semibold text-slate-700">Your cart is empty</p>
-              <p className="mt-1 text-sm text-slate-600">Scan or enter a barcode. Added products will stay visible here.</p>
+            <div className="grid flex-1 place-content-center justify-items-center gap-1 px-4 py-6 text-center">
+              <div className="mb-2 rounded-full bg-orange-50 p-3 text-orange-800"><Package size={25} /></div>
+              <p className="font-semibold">Your cart is empty</p>
+              <p className="text-sm text-stone-600">Scanned products will appear here.</p>
             </div>
           ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[600px] text-sm" aria-label="Transaction items">
-                  <thead className="bg-white text-left text-xs uppercase text-slate-600">
-                    <tr><th className="p-4">Description</th><th className="p-4">Quantity</th><th className="p-4 text-right">Unit price</th><th className="p-4 text-right">Line total</th><th className="p-4"><span className="sr-only">Remove</span></th></tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {cart.map((item) => (
-                      <tr key={item.id} className="bg-white">
-                        <td className="p-4 font-semibold text-slate-900">{item.name}</td>
-                        <td className="p-4">
-                          <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white">
-                            <button className="p-2 text-slate-700 hover:text-slate-900" onClick={() => changeQuantity(item, -1)} aria-label={`Decrease quantity of ${item.name}`}><Minus size={14} /></button>
-                            <input type="number" min={item.unit_allows_fraction ? '0.001' : '1'} step={item.unit_allows_fraction ? '0.001' : '1'} max={item.track_inventory ? item.stock_level : undefined} className="w-20 border-0 bg-transparent text-center text-sm font-bold text-slate-900 outline-none" value={item.quantity} onChange={(event) => setQuantity(item.id, event.target.value)} aria-label={`Quantity for ${item.name}${item.unit_abbreviation ? ` in ${item.unit_abbreviation}` : ''}`} />
-                            <button className="p-2 text-slate-700 hover:text-slate-900" onClick={() => changeQuantity(item, 1)} aria-label={`Increase quantity of ${item.name}`}><Plus size={14} /></button>
-                          </div>
-                        </td>
-                        <td className="p-4 text-right tabular-nums text-slate-700">KES {money(item.price)}{item.unit_abbreviation ? ` / ${item.unit_abbreviation}` : ''}</td>
-                        <td className="p-4 text-right font-bold tabular-nums text-slate-900">KES {money(getLineTotal(item))}</td>
-                        <td className="p-4 text-right"><button className="text-slate-700 hover:text-red-700" onClick={() => removeFromCart(item.id)} aria-label={`Remove ${item.name} from cart`}><Trash2 size={17} /></button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="border-t border-slate-200 bg-white p-4 sm:p-6">
-                <div className="ml-auto max-w-md space-y-3">
-                  <div className="flex justify-between gap-4 text-sm text-slate-900"><span className="font-semibold">Subtotal</span><span className="font-bold tabular-nums">KES {money(subtotal)}</span></div>
-                  <div className="flex justify-between gap-4 text-sm text-slate-900"><span className="font-semibold">VAT / tax</span><span className="font-bold tabular-nums">KES {money(taxTotal)}</span></div>
-                  <div className="flex items-center justify-between gap-4 rounded-xl border border-amber-400/40 bg-amber-400/10 p-4">
-                    <span className="text-sm font-bold uppercase tracking-wide text-amber-900">Total due</span>
-                    <span className="text-2xl font-black tabular-nums text-amber-900">KES {money(total)}</span>
-                  </div>
-                  <button className="w-full rounded-lg bg-orange-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-40" disabled={!cart.length || businessUnitsLoading || Boolean(businessUnitsError) || (businessUnits.length > 1 && !businessUnitId)} onClick={openReview}>
-                    Checkout and payment <kbd className="ml-1 rounded border border-white/40 px-1.5 py-0.5">F8</kbd>
-                  </button>
-                  <p className="text-right text-xs text-slate-600">Press Enter with the search field empty to continue to checkout.</p>
-                </div>
-              </div>
-            </>
+            <div className="relative flex-1">
+              <ul ref={cartList} aria-label="Transaction items"
+                className="relative max-h-[45dvh] divide-y divide-stone-200 overflow-y-auto overscroll-contain min-[900px]:absolute min-[900px]:inset-0 min-[900px]:max-h-none">
+                {cart.map((item) => (
+                  <li key={item.id} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 px-4 py-3 text-sm sm:grid-cols-[1fr_auto_auto_auto] sm:px-5">
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
+                      <p className="font-bold">{item.name}</p>
+                      <p className="mt-0.5 text-xs tabular-nums text-stone-600">KES {money(item.price)} / {item.unit_abbreviation || 'item'}</p>
+                    </div>
+                    <div className="row-start-2 inline-flex items-center justify-self-start rounded-lg border border-stone-300 focus-within:ring-2 focus-within:ring-orange-300 sm:row-auto">
+                      <button className="p-2.5 hover:bg-stone-100" onClick={() => changeQuantity(item, -1)} aria-label={`Decrease quantity of ${item.name}`}><Minus size={14} /></button>
+                      <input type="number" min={item.unit_allows_fraction ? '0.001' : '1'} step={item.unit_allows_fraction ? '0.001' : '1'}
+                        max={item.track_inventory ? item.stock_level : undefined}
+                        className="w-[4.5rem] bg-transparent text-center font-bold outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                        value={item.quantity} onChange={(event) => setQuantity(item.id, event.target.value)}
+                        aria-label={`Quantity for ${item.name}${item.unit_abbreviation ? ` in ${item.unit_abbreviation}` : ''}`} />
+                      <button className="p-2.5 hover:bg-stone-100" onClick={() => changeQuantity(item, 1)} aria-label={`Increase quantity of ${item.name}`}><Plus size={14} /></button>
+                    </div>
+                    <span className="text-right font-bold tabular-nums sm:min-w-[7rem]">KES {money(getLineTotal(item))}</span>
+                    <button className="justify-self-end p-2 text-stone-500 hover:text-red-700" onClick={() => removeFromCart(item.id)} aria-label={`Remove ${item.name} from cart`}><Trash2 size={17} /></button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
+        </section>
+
+        <section className="panel min-w-0 p-4 sm:p-5" aria-label="Sale totals">
+          <dl className="space-y-2 text-sm tabular-nums">
+            <div className="flex justify-between gap-2"><dt className="text-stone-600">Subtotal</dt><dd className="font-semibold">KES {money(subtotal)}</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-stone-600">VAT / tax</dt><dd className="font-semibold">KES {money(taxTotal)}</dd></div>
+            <div className="flex flex-wrap items-baseline justify-between gap-1 border-t border-dashed border-stone-300 pt-3">
+              <dt className="text-base font-bold">Total due</dt>
+              <dd className="text-2xl font-black tracking-tight">KES {money(total)}</dd>
+            </div>
+          </dl>
+          <button className="btn-primary mt-4 w-full !text-[#171715] disabled:!bg-stone-200 disabled:!opacity-100"
+            disabled={!branchId || !cart.length || scanning || businessUnitsLoading || Boolean(businessUnitsError) || (businessUnits.length > 1 && !businessUnitId)}
+            onClick={openReview}>
+            Checkout <kbd className="rounded border border-black/25 px-1.5 py-0.5 text-xs">F8</kbd>
+          </button>
         </section>
       </div>
     </div>
   );
 }
-
