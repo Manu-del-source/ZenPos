@@ -3,8 +3,9 @@
 import pytest
 from django.core import mail
 from django.test import override_settings
+from rest_framework.test import APIClient
 
-from modules.accounts.models import Employee, Role
+from modules.accounts.models import Employee, Role, User
 from modules.core.models import AuditLog
 
 pytestmark = pytest.mark.django_db
@@ -179,3 +180,98 @@ class TestEmployees:
         assert response.status_code == 403, response.data
         mine.refresh_from_db()
         assert mine.branch_id == branch.pk
+
+
+class TestDirectEmployeeLogin:
+    @pytest.fixture
+    def payload(self, admin_user, branch):
+        return {
+            "first_name": "Amina",
+            "last_name": "Otieno",
+            "username": "till.01",
+            "password": "Tulip!2846-Counter",
+            "branch": branch.pk,
+            "role": Role.objects.get(name="CASHIER", organization__isnull=True).pk,
+            "create_login": True,
+        }
+
+    def test_cashier_can_log_in_without_mail_and_is_blocked_after_suspension(
+        self, admin_client, payload, branch, django_capture_on_commit_callbacks, mailoutbox
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin_client.post(EMP_URL, payload, format="json")
+        assert response.status_code == 201, response.data
+        assert not mailoutbox
+        employee = Employee.objects.get(pk=response.data["id"])
+        user = employee.user
+        assert response.data["user_username"] == payload["username"]
+        assert user.organization_id == branch.organization_id
+        assert user.default_branch == branch
+        assert user.branch_access.get().branch == branch
+        assert user.user_roles.get().branch == branch
+        assert user.user_roles.get().role_id == payload["role"]
+        assert not user.is_staff and not user.is_superuser
+        assert user.check_password(payload["password"])
+        audit = AuditLog.objects.get(action="staff.account_created")
+        for secret in (payload["password"], user.password):
+            assert secret not in str(response.data)
+            assert secret not in str(audit.after)
+
+        cashier = APIClient()
+        credentials = {"username": user.username, "password": payload["password"]}
+        login = cashier.post("/api/v2/auth/login/", credentials, format="json")
+        assert login.status_code == 200, login.data
+        assert login.data["access"]
+        suspended = admin_client.patch(
+            f"{EMP_URL}{employee.pk}/", {"status": "SUSPENDED"}, format="json"
+        )
+        assert suspended.status_code == 200, suspended.data
+        assert cashier.post("/api/v2/auth/login/", credentials, format="json").status_code == 401
+
+    def test_optional_contact_email_is_not_a_login_or_recovery_address(
+        self, admin_client, payload, django_capture_on_commit_callbacks, mailoutbox
+    ):
+        payload["email"] = "contact@example.com"
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin_client.post(EMP_URL, payload, format="json")
+        assert response.status_code == 201, response.data
+        employee = Employee.objects.get(pk=response.data["id"])
+        assert employee.email == payload["email"]
+        assert employee.user.email == ""
+        assert not mailoutbox
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"username": "ADMIN1"},
+            {"username": "not a username"},
+            {"password": "123"},
+            {"status": "SUSPENDED"},
+            {"role": None},
+            {"branch": None},
+            {"create_login": False},
+        ],
+    )
+    def test_invalid_login_leaves_no_record(self, admin_client, payload, changes):
+        count = User.objects.count()
+        response = admin_client.post(EMP_URL, {**payload, **changes}, format="json")
+        assert response.status_code == 400, response.data
+        assert not Employee.objects.filter(first_name=payload["first_name"]).exists()
+        assert User.objects.count() == count
+
+    def test_hr_cannot_grant_admin_by_setting_password(self, api_client, make_user, payload):
+        api_client.force_authenticate(user=make_user("hr-staff", role="HR_MANAGER"))
+        payload["role"] = Role.objects.get(name="ADMIN", organization__isnull=True).pk
+        response = api_client.post(EMP_URL, payload, format="json")
+        assert response.status_code == 400, response.data
+        assert not User.objects.filter(username=payload["username"]).exists()
+
+    def test_employee_patch_cannot_set_credentials_or_detach_account(
+        self, admin_client, payload
+    ):
+        response = admin_client.post(EMP_URL, payload, format="json")
+        assert response.status_code == 201, response.data
+        url = f"{EMP_URL}{response.data['id']}/"
+        for update in ({"password": "Ignored!54643"}, {"user": None}):
+            assert admin_client.patch(url, update, format="json").status_code == 400
+        assert Employee.objects.get(pk=response.data["id"]).user.check_password(payload["password"])
