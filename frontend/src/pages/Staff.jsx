@@ -1,21 +1,25 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Contact, Plus, Search, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
 import { restaurantEnabled, restaurantRole } from '../lib/restaurantAccess';
 
 const STATUS_STYLES = {
-  ACTIVE: 'bg-green-500/10 text-green-400 border-green-500/20',
+  ACTIVE: 'bg-green-500/10 text-green-800 border-green-500/20',
   INACTIVE: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
-  SUSPENDED: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-  TERMINATED: 'bg-red-500/10 text-red-400 border-red-500/20',
+  SUSPENDED: 'bg-amber-500/10 text-amber-800 border-amber-500/20',
+  TERMINATED: 'bg-red-500/10 text-red-800 border-red-500/20',
 };
 
 const emptyForm = {
+  username: '', password: '', confirmPassword: '',
   first_name: '', last_name: '', phone: '', email: '', branch: '', role: '', status: 'ACTIVE', start_date: '', notes: '', create_login: false,
 };
 
 export default function Staff({ user }) {
+  const { state } = useLocation();
+  const navigate = useNavigate();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -25,6 +29,13 @@ export default function Staff({ user }) {
   const [form, setForm] = useState(null);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (state?.createLogin) {
+      setForm({ ...emptyForm, create_login: true });
+      navigate('/staff', { replace: true, state: null });
+    }
+  }, [state, navigate]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -46,7 +57,11 @@ export default function Staff({ user }) {
       api.get('/branches/', { params: { page_size: 100 } }).catch(() => ({ data: { results: [] } })),
       api.get('/roles/', { params: { page_size: 50 } }).catch(() => ({ data: { results: [] } })),
     ]).then(([b, r]) => {
-      setBranches(Array.isArray(b.data) ? b.data : b.data.results || []);
+      const available = (Array.isArray(b.data) ? b.data : b.data.results || []).filter((b) => b.is_active !== false);
+      setBranches(available);
+      if (available.length === 1) {
+        setForm((current) => current?.create_login && !current.branch ? { ...current, branch: available[0].id } : current);
+      }
       setRoles(Array.isArray(r.data) ? r.data : r.data.results || []);
     });
   }, []);
@@ -54,16 +69,18 @@ export default function Staff({ user }) {
   const save = async (event) => {
     event.preventDefault();
     if (!form.first_name.trim() || !form.last_name.trim()) return toast.error('First and last name are required.');
-    if (!editing && form.create_login && (!form.email.trim() || !form.role || !form.branch)) {
-      return toast.error('Select an active branch, role and email to invite staff.');
+    const login = !editing && form.create_login;
+    if (login && (!form.branch || !form.role || !form.username.trim() || !form.password.trim())) {
+      return toast.error('Choose a branch and role, then enter a username and password.');
     }
+    if (login && form.password !== form.confirmPassword) return toast.error('Passwords do not match.');
+    if (login && form.status !== 'ACTIVE') return toast.error('Only active employees can receive a login.');
     setSaving(true);
     const payload = {
-      ...form,
-      create_login: !editing && form.create_login,
-      branch: form.branch || null,
-      role: form.role || null,
-      start_date: form.start_date || null,
+      first_name: form.first_name.trim(), last_name: form.last_name.trim(),
+      phone: form.phone, email: form.email, notes: form.notes, status: form.status,
+      branch: form.branch || null, role: form.role || null, start_date: form.start_date || null,
+      ...(login && { create_login: true, username: form.username.trim(), password: form.password }),
     };
     try {
       if (editing) {
@@ -71,7 +88,7 @@ export default function Staff({ user }) {
         toast.success('Staff record updated');
       } else {
         await api.post('/employees/', payload);
-        toast.success(form.create_login ? 'Staff record created. Password setup invitation queued.' : 'Staff record created');
+        toast.success(login ? 'Employee created. They can sign in now.' : 'Staff record created');
       }
       setForm(null);
       setEditing(null);
@@ -98,9 +115,9 @@ export default function Staff({ user }) {
       <div className="flex justify-between items-center mb-8 gap-4 flex-wrap">
         <div>
           <h1 className="text-3xl font-black tracking-tight text-[#171715]">Staff</h1>
-          <p className="text-slate-500 text-sm">Employee records for this organization. Login accounts are linked when issued.</p>
+          <p className="text-slate-500 text-sm">Manage employee records and sign-in access.</p>
         </div>
-        <button className="btn-primary" onClick={() => { setEditing(null); setForm({ ...emptyForm, branch: branches[0]?.id || '' }); }}>
+        <button className="btn-primary" onClick={() => { setEditing(null); setForm({ ...emptyForm, branch: branches.length === 1 ? branches[0].id : '' }); }}>
           <Plus size={16} /> New employee
         </button>
       </div>
@@ -116,7 +133,7 @@ export default function Staff({ user }) {
         </select>
       </div>
 
-      <div className="bg-slate-900 rounded-3xl border border-slate-800 overflow-hidden">
+      <div className="bg-slate-900 rounded-3xl border border-slate-800 overflow-x-auto">
         <table className="w-full text-sm text-left">
           <thead className="bg-[#F1EDE4]">
             <tr className="text-slate-400 text-[10px] font-black uppercase tracking-[0.18em]">
@@ -132,7 +149,7 @@ export default function Staff({ user }) {
             {rows.map((row) => (
               <tr key={row.id} className="hover:bg-slate-800/30">
                 <td className="p-4 font-bold text-white">{row.employee_number}</td>
-                <td className="p-4 text-slate-200">{row.full_name}<div className="text-xs text-slate-500">{row.phone}</div></td>
+                <td className="p-4 text-slate-200">{row.full_name}{row.user_username && <div className="text-xs text-stone-600">@{row.user_username}</div>}<div className="text-xs text-slate-500">{row.phone}</div></td>
                 <td className="p-4 text-slate-300">{row.branch_name || '—'}</td>
                 <td className="p-4 text-slate-300">{row.role_name || '—'}</td>
                 <td className="p-4 text-center">
@@ -140,8 +157,8 @@ export default function Staff({ user }) {
                 </td>
                 <td className="p-4 text-right whitespace-nowrap">
                   <button className="px-3 py-2 bg-slate-800 rounded-lg text-xs font-bold text-slate-300" onClick={() => { setEditing(row); setForm({ ...emptyForm, ...row, branch: row.branch || '', role: row.role || '' }); }}>Edit</button>
-                  {row.status === 'ACTIVE' && <button className="ml-2 px-3 py-2 bg-slate-800 rounded-lg text-xs font-bold text-amber-400" onClick={() => setStatus(row, 'SUSPENDED')}>Suspend</button>}
-                  {row.status !== 'ACTIVE' && row.status !== 'TERMINATED' && <button className="ml-2 px-3 py-2 bg-slate-800 rounded-lg text-xs font-bold text-green-400" onClick={() => setStatus(row, 'ACTIVE')}>Activate</button>}
+                  {row.status === 'ACTIVE' && <button className="ml-2 px-3 py-2 bg-slate-800 rounded-lg text-xs font-bold text-amber-800" onClick={() => setStatus(row, 'SUSPENDED')}>Suspend</button>}
+                  {row.status !== 'ACTIVE' && row.status !== 'TERMINATED' && <button className="ml-2 px-3 py-2 bg-slate-800 rounded-lg text-xs font-bold text-green-800" onClick={() => setStatus(row, 'ACTIVE')}>Activate</button>}
                 </td>
               </tr>
             ))}
@@ -157,42 +174,95 @@ export default function Staff({ user }) {
       </div>
 
       {form && (
-        <div className="fixed inset-0 bg-slate-950/80 z-[100] flex items-center justify-center p-4">
-          <form onSubmit={save} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 w-full max-w-lg">
-            <div className="flex justify-between mb-4">
-              <h3 className="text-xl font-black text-white">{editing ? 'Edit employee' : 'New employee'}</h3>
-              <button type="button" onClick={() => setForm(null)} className="text-slate-500"><X size={18} /></button>
+        <div className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-3">
+          <form onSubmit={save} role="dialog" aria-modal="true" aria-labelledby="employee-title"
+            className="panel max-h-[calc(100dvh-1.5rem)] w-full max-w-xl overflow-y-auto p-4 sm:p-6">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div>
+                <h2 id="employee-title" className="text-xl font-black">{editing ? 'Edit employee' : 'New employee'}</h2>
+                <p className="text-xs text-stone-600">{editing ? editing.employee_number : 'Employee ID is assigned when you save.'}</p>
+              </div>
+              <button type="button" aria-label="Close" disabled={saving} onClick={() => setForm(null)} className="p-2"><X size={18} /></button>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <input className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" placeholder="First name" value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} required />
-              <input className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" placeholder="Last name" value={form.last_name} onChange={(e) => setForm({ ...form, last_name: e.target.value })} required />
-              <input className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-              <input className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-              <select className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })}>
-                <option value="">Branch…</option>
-                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
-              <select className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-                <option value="">Role…</option>
-                {roles.filter((role) => role.name !== 'SUPER_ADMIN')
-                  .filter((role) => !restaurantRole(role.name) || restaurantEnabled(user)).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-              </select>
-              <input type="date" className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" value={form.start_date || ''} onChange={(e) => setForm({ ...form, start_date: e.target.value })} />
-              <select className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                {Object.keys(STATUS_STYLES).map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
+            <div className="grid gap-3 text-sm font-semibold sm:grid-cols-2">
+              <label>First name
+                <input className="input mt-1" value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} required />
+              </label>
+              <label>Last name
+                <input className="input mt-1" value={form.last_name} onChange={(e) => setForm({ ...form, last_name: e.target.value })} required />
+              </label>
+              <label>Assigned branch
+                <select className="input mt-1" required={form.create_login} value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })}>
+                  <option value="">Select branch…</option>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              </label>
+              <label>Employee role
+                <select className="input mt-1" required={form.create_login} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+                  <option value="">Select role…</option>
+                  {roles.filter((role) => role.name !== 'SUPER_ADMIN')
+                    .filter((role) => !restaurantRole(role.name) || restaurantEnabled(user))
+                    .map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+              </label>
+              <label>Employment status
+                <select className="input mt-1" value={form.status} onChange={(e) => setForm({
+                  ...form, status: e.target.value,
+                  ...(e.target.value !== 'ACTIVE' && { create_login: false, password: '', confirmPassword: '' }),
+                })}>
+                  {Object.keys(STATUS_STYLES).map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </label>
+              <label>Start date (optional)
+                <input type="date" className="input mt-1" value={form.start_date || ''} onChange={(e) => setForm({ ...form, start_date: e.target.value })} />
+              </label>
             </div>
-            <textarea className="mt-3 w-full bg-slate-950 border border-slate-800 p-3 rounded-xl text-white" rows={2} placeholder="Notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-            {!editing && <label className="mt-4 flex items-start gap-3 rounded-xl border border-slate-700 p-3 text-sm text-slate-300">
-              <input type="checkbox" className="mt-1" checked={form.create_login}
-                onChange={(event) => setForm({ ...form, create_login: event.target.checked })} />
-              <span><strong className="block text-white">Send login invitation</strong>
-                <span className="text-xs text-slate-500">Assign a branch and role, and enter the employee's email. They set their own password through a single-use link.</span>
-              </span>
-            </label>}
-            <div className="flex gap-2 mt-4">
-              <button type="button" className="flex-1 bg-slate-800 py-3 rounded-2xl font-bold text-slate-300" onClick={() => setForm(null)}>Cancel</button>
-              <button type="submit" disabled={saving || (!editing && form.create_login && (!form.email.trim() || !form.branch || !form.role))} className="flex-1 bg-blue-600 py-3 rounded-2xl font-black text-white">{saving ? 'Saving…' : !editing && form.create_login ? 'Create and invite' : 'Save'}</button>
+
+            {!editing && (
+              <div className="mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm">
+                <label className="flex items-center gap-2 font-bold">
+                  <input type="checkbox" className="h-4 w-4 accent-orange-700" checked={form.create_login}
+                    disabled={form.status !== 'ACTIVE'} onChange={(event) => setForm({
+                      ...form, create_login: event.target.checked, password: '', confirmPassword: '',
+                    })} />
+                  Create login
+                </label>
+                {form.create_login ? (
+                  <div className="mt-3 grid gap-3 font-semibold sm:grid-cols-2">
+                    <label className="sm:col-span-2">Username
+                      <input className="input mt-1" value={form.username} autoComplete="off" autoCapitalize="none" maxLength={150}
+                        onChange={(e) => setForm({ ...form, username: e.target.value })} required />
+                    </label>
+                    <label>Permanent password
+                      <input type="password" className="input mt-1" autoComplete="new-password" minLength={10} maxLength={256}
+                        value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
+                    </label>
+                    <label>Confirm password
+                      <input type="password" className="input mt-1" autoComplete="new-password" minLength={10} maxLength={256}
+                        value={form.confirmPassword} onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })} required />
+                    </label>
+                    <p className="text-xs font-normal text-stone-600 sm:col-span-2">Use at least 10 characters. The employee can sign in immediately without email.</p>
+                  </div>
+                ) : <p className="mt-1 text-xs text-stone-600">This employee record will have no login. Only active employees can receive one.</p>}
+              </div>
+            )}
+            <details className="mt-4 text-sm" open={Boolean(editing)}>
+              <summary className="cursor-pointer font-semibold">Contact details and notes (optional)</summary>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label>Phone
+                  <input type="tel" className="input mt-1" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+                </label>
+                <label>Contact email
+                  <input type="email" className="input mt-1" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+                </label>
+                <label className="sm:col-span-2">Notes
+                  <textarea className="input mt-1" rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+                </label>
+              </div>
+            </details>
+            <div className="mt-5 flex justify-end gap-3">
+              <button type="button" disabled={saving} className="btn-secondary" onClick={() => setForm(null)}>Cancel</button>
+              <button type="submit" disabled={saving} className="btn-primary">{saving ? 'Saving…' : editing ? 'Save changes' : form.create_login ? 'Create employee and login' : 'Save employee'}</button>
             </div>
           </form>
         </div>
@@ -200,5 +270,3 @@ export default function Staff({ user }) {
     </div>
   );
 }
-
-

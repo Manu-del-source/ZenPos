@@ -1,6 +1,8 @@
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Q
+from django.utils.text import slugify
 from rest_framework import serializers
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
@@ -359,6 +361,10 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
     user_username = serializers.CharField(source="user.username", read_only=True)
     organization_bound_fields = ("branch", "user")
     create_login = serializers.BooleanField(write_only=True, required=False, default=False)
+    username = serializers.CharField(write_only=True, required=False, max_length=150)
+    password = serializers.CharField(
+        write_only=True, required=False, trim_whitespace=False, max_length=256
+    )
 
     class Meta:
         model = Employee
@@ -381,6 +387,8 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             "start_date",
             "notes",
             "create_login",
+            "username",
+            "password",
             "created_at",
             "updated_at",
         )
@@ -395,6 +403,13 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             "created_at",
             "updated_at",
         )
+
+    def validate_username(self, value):
+        username = User.normalize_username(value)
+        User._meta.get_field("username").clean(username, None)
+        if User.objects.filter(username__iexact=username).exists():
+            raise serializers.ValidationError("That username is already in use.")
+        return username
 
     def validate_status(self, value):
         if value not in Employee.Status.values:
@@ -421,32 +436,58 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
                 }
             )
 
+        if "user" in attrs and attrs["user"] != getattr(self.instance, "user", None):
+            raise serializers.ValidationError({"user": "Login links cannot be reassigned here."})
+
+        direct = "username" in attrs or "password" in attrs
+        if direct and not attrs.get("create_login"):
+            raise serializers.ValidationError(
+                {"create_login": "Credentials are only accepted when creating a login."}
+            )
         if attrs.get("create_login"):
             if self.instance is not None:
                 raise serializers.ValidationError(
-                    {"create_login": "Invite during new employee creation only."}
+                    {"create_login": "Create a login only with a new employee."}
                 )
-            email = attrs.get("email") or getattr(self.instance, "email", "")
-            if not email:
-                raise serializers.ValidationError(
-                    {"email": "An email address is required to invite this employee."}
-                )
-            if User.objects.filter(email__iexact=email).exists():
-                raise serializers.ValidationError(
-                    {"email": "A ZenPOS account already uses this email address."}
-                )
-            if role is None:
-                raise serializers.ValidationError(
-                    {"role": "Assign a role before sending an employee login invitation."}
-                )
+            if attrs.get("status", Employee.Status.ACTIVE) != Employee.Status.ACTIVE:
+                raise serializers.ValidationError({"status": "Only active staff can get a login."})
             branch = attrs.get("branch")
+            if direct:
+                if not attrs.get("username") or not attrs.get("password"):
+                    raise serializers.ValidationError(
+                        {"create_login": "Enter both a username and a password."}
+                    )
+                if branch is None:
+                    raise serializers.ValidationError({"branch": "Choose an active branch."})
+                candidate = User(
+                    username=attrs["username"],
+                    first_name=attrs["first_name"],
+                    last_name=attrs["last_name"],
+                )
+                try:
+                    validate_password(attrs["password"], user=candidate)
+                except DjangoValidationError as error:
+                    raise serializers.ValidationError({"password": error.messages}) from error
+            else:
+                # Older API clients can still request an email-only invitation.
+                email = attrs.get("email")
+                if not email:
+                    raise serializers.ValidationError(
+                        {"create_login": "Provide a username and password to create a login."}
+                    )
+                if User.objects.filter(email__iexact=email).exists():
+                    raise serializers.ValidationError(
+                        {"email": "A ZenPOS account already uses this email address."}
+                    )
+            if role is None:
+                raise serializers.ValidationError({"role": "Choose a role for this login."})
             if branch is not None and not branch.is_active:
                 raise serializers.ValidationError({"branch": "Choose an active branch."})
             if not getattr(caller, "is_superuser", False) and (
                 role.name == "SUPER_ADMIN" or getattr(caller, "organization_id", None) is None
             ):
-                raise serializers.ValidationError({"role": "This role cannot be invited."})
-            # The invitation creates an actual UserRole, so it must enforce the
+                raise serializers.ValidationError({"role": "This role cannot be assigned."})
+            # Both login methods grant a UserRole, so they must enforce the
             # same delegation rules as set-roles, including HR and business mode.
             assignment = RoleAssignmentSerializer(
                 data={"roles": [{"role": role.name, "branch": branch.pk if branch else None}]},
@@ -459,34 +500,34 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
 
     def create(self, validated_data):
         create_login = validated_data.pop("create_login", False)
+        username = validated_data.pop("username", None)
+        password = validated_data.pop("password", None)
         employee = super().create(validated_data)
         if not create_login:
             return employee
 
-        from django.utils.text import slugify
+        direct = password is not None
+        if not direct:
+            base = slugify(employee.email.split("@", 1)[0]).replace("-", "_")[:140] or "staff"
+            username = base
+            suffix = 1
+            while User.objects.filter(username__iexact=username).exists():
+                username = f"{base}_{suffix}"
+                suffix += 1
 
-        from .auth_lifecycle import send_password_setup_email
-
-        base_username = slugify(employee.email.split("@", 1)[0]).replace("-", "_")[:140] or "staff"
-        username = base_username
-        suffix = 1
-        while User.objects.filter(username=username).exists():
-            username = f"{base_username[:135]}_{suffix}"
-            suffix += 1
-
+        # Internal logins follow owner provisioning. A contact address on an
+        # employee record is not proof of control of a recovery or Google account.
         user = User.objects.create_user(
             username=username,
-            email=employee.email.strip().lower(),
-            password=None,
+            email="" if direct else employee.email.strip().lower(),
+            password=password,
             first_name=employee.first_name,
             last_name=employee.last_name,
             organization=employee.organization,
             default_branch=employee.branch,
-            is_staff=True,
-            email_verified=False,
+            is_staff=not direct,
+            email_verified=direct,
         )
-        user.set_unusable_password()
-        user.save(update_fields=["password", "updated_at"])
         if employee.role:
             UserRole.objects.create(user=user, role=employee.role, branch=employee.branch)
         if employee.branch:
@@ -494,14 +535,17 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
         employee.user = user
         employee.save(update_fields=["user", "updated_at"])
         record_audit(
-            action="staff.account_invited",
+            action="staff.account_created" if direct else "staff.account_invited",
             entity_type="employee",
             entity_id=employee.pk,
             actor=self.context["request"].user,
             request=self.context["request"],
             after={"user_id": str(user.pk), "username": user.username, "email": user.email},
         )
-        transaction.on_commit(lambda: send_password_setup_email(user))
+        if not direct:
+            from .auth_lifecycle import send_password_setup_email
+
+            transaction.on_commit(lambda: send_password_setup_email(user))
         return employee
 
 
@@ -515,5 +559,3 @@ class AuditedTokenObtainPairSerializer(TokenObtainPairSerializer):
             actor=self.user, request=self.context.get("request"),
         )
         return data
-
-

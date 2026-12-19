@@ -360,10 +360,10 @@ class UserViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     queryset = User.objects.all()
 
     def create(self, request, *args, **kwargs):
-        """Accounts are provisioned only through owner onboarding or employee invitations."""
+        """Accounts are provisioned only through owner onboarding or employee creation."""
         raise MethodNotAllowed(
             "POST",
-            detail="Create an employee record and send a password setup invitation instead.",
+            detail="Create an employee and select Create login instead.",
         )
 
     def get_queryset(self):
@@ -709,5 +709,3 @@ class EmployeeViewSet(BranchScopedMixin, viewsets.ModelViewSet):
                 after={"status": emp.status, "deleted_at": str(emp.deleted_at)},
             )
         return Response(EmployeeSerializer(emp, context={"request": request}).data)
-
-
