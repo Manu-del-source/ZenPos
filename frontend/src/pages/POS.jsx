@@ -280,7 +280,9 @@ export default function POS() {
     api.get('/business-units/', { params: { branch: branchId, page_size: 100 } })
       .then(({ data }) => {
         if (cancelled) return;
-        const activeUnits = (data?.results || []).filter((unit) => unit.is_active);
+        const rows = Array.isArray(data) ? data : data?.results;
+        if (!Array.isArray(rows)) throw new Error('Invalid department response');
+        const activeUnits = rows.filter((unit) => unit.is_active);
         setBusinessUnits(activeUnits);
         setBusinessUnitId(activeUnits.length === 1 ? activeUnits[0].id : '');
       })
@@ -457,6 +459,10 @@ export default function POS() {
   // --- checkout ----------------------------------------------------------
   const openReview = () => {
     if (!cart.length || scanLock.current) return;
+    if (!branchId || businessUnitsError) {
+      toast.error('Select a branch and load its departments before checkout.');
+      return;
+    }
     if (businessUnitsLoading) {
       toast.error('Loading this branch\'s departments. Please wait.');
       return;
@@ -1309,29 +1315,23 @@ export default function POS() {
               </select>
             </label>
           )}
-          {businessUnits.length > 1 && (
-            <label className="flex items-center gap-2">
-              <span className="uppercase tracking-wider">Department</span>
-              <select
-                id="pos-business-unit"
-                className="input !w-auto !py-2"
-                value={businessUnitId}
-                disabled={cart.length > 0 || scanning || businessUnitsLoading}
-                onChange={(event) => setBusinessUnitId(event.target.value)}
-              >
-                <option value="">Select department…</option>
-                {businessUnits.map((unit) => (
-                  <option key={unit.id} value={unit.id}>{unit.name}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          {businessUnitsLoading && <span className="text-xs text-slate-500">Loading departments…</span>}
-          {businessUnitsError && <span className="text-xs text-red-700" role="alert">{businessUnitsError}</span>}
+
         </div>
       </div>
 
       <div className="grid gap-4">
+        <section className="rounded-xl border border-slate-200 bg-white p-4">
+          <label htmlFor="pos-business-unit" className="block text-sm font-semibold text-slate-900">Department</label>
+          <select id="pos-business-unit" className="input mt-2 w-full" value={businessUnitId}
+            disabled={!branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
+            onChange={(event) => setBusinessUnitId(event.target.value)}>
+            <option value="">{businessUnitsLoading ? "Loading departments…" : "Select department…"}</option>
+            {businessUnits.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+          </select>
+          {!branchId && <p className="mt-2 text-sm text-amber-800">Select a branch first.</p>}
+          {businessUnitsError && <p className="mt-2 text-sm text-red-700" role="alert">{businessUnitsError}</p>}
+          {branchId && !businessUnitsLoading && !businessUnitsError && !businessUnits.length && <p className="mt-2 text-sm text-slate-600">No active departments returned for this branch.</p>}
+        </section>
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/5">
           <div className="border-b border-slate-200 bg-white px-4 py-5 sm:px-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
