@@ -63,11 +63,6 @@ body { background: var(--zen-paper); color: var(--zen-ink); }
 .zen-app-shell { background: var(--zen-paper); color: var(--zen-ink); }
 .zen-main { min-width: 0; background: var(--zen-paper); }
 .zen-page { color: var(--zen-ink); }
-.zen-sidebar { background: var(--zen-ink); border-color: #302F2B; color: #F7F4ED; }
-.zen-sidebar-brand { border-color: #302F2B; }
-.zen-topbar { background: rgba(247, 244, 237, 0.94); border-color: var(--zen-line); color: var(--zen-ink); }
-.zen-topbar .text-white { color: var(--zen-ink); }
-.zen-topbar .text-slate-500, .zen-topbar .text-slate-600 { color: var(--zen-muted); }
 @layer components {
 .page-title { color: var(--zen-ink); }
 .page-subtitle { color: var(--zen-muted); }
@@ -102,16 +97,6 @@ body { background: var(--zen-paper); color: var(--zen-ink); }
   .hover\:bg-blue-500:hover { background-color: var(--zen-coral-hover) !important; }
   .text-blue-400, .text-blue-300 { color: var(--zen-coral-hover) !important; }
 }
-.zen-sidebar .bg-slate-950 { background-color: #171715 !important; }
-.zen-sidebar .bg-slate-900 { background-color: #242421 !important; }
-.zen-sidebar .bg-slate-800 { background-color: #302F2B !important; }
-.zen-sidebar .border-slate-800, .zen-sidebar .border-slate-700 { border-color: #302F2B !important; }
-.zen-sidebar .text-white, .zen-sidebar .text-slate-100 { color: #F7F4ED !important; }
-.zen-sidebar .text-slate-200, .zen-sidebar .text-slate-300 { color: #E4DED3 !important; }
-.zen-sidebar .text-slate-400, .zen-sidebar .text-slate-500, .zen-sidebar .text-slate-600 { color: #AAA398 !important; }
-.zen-sidebar .bg-blue-600 { background-color: var(--zen-coral) !important; }
-.zen-sidebar .hover\:bg-blue-500:hover { background-color: var(--zen-coral-hover) !important; }
-.zen-topbar .text-white { color: var(--zen-ink) !important; }
 
 /* Screen-specific finishing: inventory and checkout. */
 .zen-inventory-page h1 { color: var(--zen-ink); letter-spacing: -0.04em; }
