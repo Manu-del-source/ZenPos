@@ -30,7 +30,7 @@ beforeEach(async () => {
   vi.stubGlobal('document', { getElementById: () => null });
   vi.stubGlobal('navigator', { onLine: true });
   usePOSStore.getState().clearCart();
-  api.get.mockImplementation(async (url) => ({ data: url === '/auth/me/' ? { username: 'cashier' } : url === '/products/search/' ? product : { results: [] } }));
+  api.get.mockImplementation(async (url) => ({ data: url === '/auth/me/' ? { username: 'cashier', default_branch: 'branch-1', branch_ids: ['branch-1'] } : url === '/products/search/' ? product : url === '/business-units/' ? { results: [{ id: 'retail-1', name: 'Supermarket', is_active: true }] } : { results: [] } }));
   await act(async () => { view = create(<POS />); });
 });
 afterEach(() => { act(() => view?.unmount()); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -40,7 +40,7 @@ describe('cashier workflow', () => {
     await scan('123456');
     await scan('123456');
     expect(usePOSStore.getState().cart[0].quantity).toBe(2);
-    expect(api.get).toHaveBeenCalledWith('/products/search/', { params: { barcode: '123456', branch: undefined } });
+    expect(api.get).toHaveBeenCalledWith('/products/search/', { params: { barcode: '123456', branch: 'branch-1' } });
     expect(api.get.mock.calls.some(([url]) => url === '/products/')).toBe(false);
     expect(scanInput().props.value).toBe('');
   });
@@ -61,9 +61,9 @@ describe('cashier workflow', () => {
     await act(async () => { view = create(<POS />); });
     const department = view.root.findByProps({ id: 'pos-business-unit' });
     expect(department.props.value).toBe('');
-    act(() => department.props.onChange({ target: { value: 'restaurant-1' } }));
-
     await scan('123456');
+    expect(department.props.disabled).toBe(false);
+    act(() => department.props.onChange({ target: { value: 'restaurant-1' } }));
     act(() => scanInput().props.onKeyDown({ key: 'Enter', preventDefault() {} }));
     act(() => button('Cash').props.onClick());
     act(() => view.root.findByProps({ id: 'cash-received' }).props.onChange({ target: { value: '150' } }));
