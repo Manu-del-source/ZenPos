@@ -12,6 +12,8 @@ import Shift from './pages/Shift';
 import Login from './pages/Login';
 import PasswordReset from './pages/PasswordReset';
 import Dashboard from './pages/Dashboard';
+import ManagementShell from './components/ManagementShell';
+import { managementHome } from './lib/restaurantAccess';
 import Inventory from './pages/Inventory';
 import Orders from './pages/Orders';
 import Customers from './pages/Customers';
@@ -92,6 +94,8 @@ const allowsNavigation = (user, item) => {
 export const homePath = (user) => {
   const station = stationHome(user);
   if (station) return station;
+  const management = managementHome(user);
+  if (management) return management;
   const roleNames = Array.isArray(user?.roles) ? user.roles : [];
   if ((roleNames.includes('HR_MANAGER') || roleNames.includes('MANAGER')) &&
       (can(user, 'reports.view') || can(user, 'users.manage'))) return '/dashboard';
@@ -161,15 +165,20 @@ const AppLayout = ({ token, user, handleLogout }) => {
   const items = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].filter((item) =>
     allowsNavigation(user, item) && !(station && item.to === '/pos'));
 
+  const management = !station && managementHome(user) &&
+    !['/pos', '/shift', '/restaurant-orders', '/kitchen'].includes(pathname);
+  const Shell = management ? ManagementShell : React.Fragment;
+  const shellProps = management ? { user, items, onLogout: handleLogout } : {};
   return (
     <div className="zen-app-shell min-h-screen text-[#171715]">
-      <WorkspaceHeader
+      <Shell {...shellProps}>
+      {!management && <WorkspaceHeader
         key={pathname}
         user={user}
         home={homePath(user)}
         items={items}
         onLogout={handleLogout}
-      />
+      />}
       <div className="zen-main">
         <main className="zen-page min-h-[calc(100vh-4rem)]">
           <Routes>
@@ -192,13 +201,14 @@ const AppLayout = ({ token, user, handleLogout }) => {
             <Route path="/restaurant-orders" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.orders.view" restaurantOnly><RestaurantOrders user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/restaurant-setup" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.setup.manage" restaurantOnly><RestaurantSetup user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/kitchen" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.kitchen.view" restaurantOnly><KitchenDisplay user={user} /></PermissionRoute></ProtectedRoute>} />
-            <Route path="/dashboard" element={<ProtectedRoute><PermissionRoute user={user} permission={["reports.view", "users.manage"]}><Dashboard /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/dashboard" element={<ProtectedRoute><PermissionRoute user={user} permission={["reports.view", "users.manage"]}><Dashboard key={user.id} user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute><PermissionRoute user={user} permission="settings.manage"><SettingsPage user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/super-admin" element={<ProtectedRoute>{user?.is_superuser ? <SuperAdmin /> : <Navigate to={homePath(user) || '/login'} replace />}</ProtectedRoute>} />
             <Route path="*" element={<Navigate to={homePath(user) || '/login'} replace />} />
           </Routes>
         </main>
       </div>
+      </Shell>
     </div>
   );
 };
