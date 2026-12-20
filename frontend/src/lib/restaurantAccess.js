@@ -9,9 +9,20 @@ export const hasPermission = (user, code) =>
 
 export const restaurantRole = (name) => ['WAITER', 'KITCHEN_STAFF'].includes(name);
 
+export const managementHome = (user) => {
+  if (!user?.organization || user.is_superuser || user.cashier_station) return null;
+  const roles = user.roles || [];
+  if (roles.some(role => ['CASHIER', 'WAITER', 'KITCHEN_STAFF'].includes(role))) return null;
+  if (hasPermission(user, 'reports.view') || hasPermission(user, 'users.manage')) return '/dashboard';
+  if (hasPermission(user, 'inventory.view') && !hasPermission(user, 'sales.create')) return '/inventory';
+  return null;
+};
+
 export const loginDestination = (user) => {
   const station = stationHome(user);
   if (station) return station;
+  const management = managementHome(user);
+  if (management) return management;
   const roles = user?.roles || [];
   if (roles.includes('HR_MANAGER') || roles.includes('MANAGER')) return '/dashboard';
   if (restaurantEnabled(user) && !hasPermission(user, 'sales.create')) {

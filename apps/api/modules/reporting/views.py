@@ -129,6 +129,12 @@ class AnalyticsViewSet(ReportScopeMixin, viewsets.ViewSet):
         )
 
     @action(detail=False, methods=["get"])
+    def dashboard(self, request):
+        from .dashboard import overview
+
+        return Response(overview(self, request))
+
+    @action(detail=False, methods=["get"])
     def daily_sales_trend(self, request):
         # Materialised on purpose: a queryset inside a Response is only
         # serialisable by accident, and stops being so as soon as anything
