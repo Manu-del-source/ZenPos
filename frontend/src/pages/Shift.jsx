@@ -17,6 +17,7 @@ export default function Shift({ user = {} }) {
   const [tills, setTills] = useState([]);
   const [selectedTillId, setSelectedTillId] = useState(() => localStorage.getItem('pos.till') || '');
   const [openingCash, setOpeningCash] = useState('0.00');
+  const [cardTotal, setCardTotal] = useState('');
   const [countedCash, setCountedCash] = useState('');
   const [closeNotes, setCloseNotes] = useState('');
   const [lastClosed, setLastClosed] = useState(null);
@@ -32,6 +33,12 @@ export default function Shift({ user = {} }) {
   const openSession = selectedTill?.open_session || null;
   const ownOpenSession = openSession && openSession.opened_by === user.username ? openSession : null;
   const occupiedByOther = openSession && openSession.opened_by !== user.username;
+
+  useEffect(() => {
+    setCardTotal('');
+    setCountedCash('');
+    setCloseNotes('');
+  }, [ownOpenSession?.id]);
 
   const loadTills = useCallback(async (preferredId) => {
     setLoading(true);
@@ -98,6 +105,7 @@ export default function Shift({ user = {} }) {
       await loadTills(selectedTill.id);
       setOpeningCash('0.00');
       setCountedCash('');
+      setCardTotal('');
       setCloseNotes('');
       if (data?.id) localStorage.setItem('pos.cashSession', String(data.id));
     } catch (error) {
@@ -115,6 +123,7 @@ export default function Shift({ user = {} }) {
     try {
       const { data } = await api.post(`/cash-sessions/${ownOpenSession.id}/close/`, {
         counted_cash: countedCash,
+        card_total: cardTotal || '0.00',
         notes: closeNotes.trim(),
       });
       setLastClosed(data);
@@ -126,7 +135,7 @@ export default function Shift({ user = {} }) {
       setCountedCash('');
       setCloseNotes('');
     } catch (error) {
-      toast.error(apiError(error, 'Could not close this shift.'));
+      toast.error(error.response?.data?.card_total?.[0] || apiError(error, 'Could not close this shift.'));
       await loadTills(selectedTill.id);
     } finally {
       setSubmitting(false);
@@ -215,8 +224,21 @@ export default function Shift({ user = {} }) {
             <a href="/restaurant-orders" className="btn-primary inline-flex">Go to restaurant orders</a>}
           <form onSubmit={closeShift} className="space-y-4 border-t border-slate-200 pt-5">
             <h3 className="font-bold text-[#171715]">Close shift</h3>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <label className="block max-w-sm">
+                <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Card payments entered as cash (KES)</span>
+                <input aria-label="Card payments entered as cash (KES)" aria-describedby="card-help"
+                  className="input" type="number" inputMode="decimal" min="0" step="0.01" placeholder="0.00"
+                  value={cardTotal} disabled={submitting} onChange={event => setCardTotal(event.target.value)} />
+              </label>
+              <p id="card-help" className="mt-2 text-sm text-slate-600">Use the approved card slips for this till and shift only. Leave blank if none. Exclude M-Pesa, declined and voided payments.</p>
+              {Number(cardTotal) > 0 && <label className="mt-3 flex items-start gap-2 text-sm font-semibold">
+                <input key={cardTotal} type="checkbox" required className="mt-1" />
+                I checked KES {money(cardTotal)} against the terminal. Deduct it once from expected cash.
+              </label>}
+            </div>
             <label className="block max-w-sm">
-              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Physical cash counted (KES)</span>
+              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Physical cash counted, including float (KES)</span>
               <input className="input" type="number" min="0" step="0.01" required value={countedCash} onChange={(event) => setCountedCash(event.target.value)} placeholder="e.g. 12500.00" />
             </label>
             <label className="block">
@@ -256,13 +278,22 @@ export default function Shift({ user = {} }) {
       )}
 
       {lastClosed && (
-        <section className="panel space-y-4 border-slate-200 p-5 sm:p-6" aria-live="polite">
+        <section id="shift-receipt" className="panel space-y-4 border-slate-200 p-5 sm:p-6" aria-live="polite">
+          <style>{`@media print {
+            body * { visibility: hidden; }
+            #shift-receipt, #shift-receipt * { visibility: visible; }
+            #shift-receipt { position: absolute; inset: 0 auto auto 0; width: 100%; }
+            #shift-receipt button { display: none; }
+          }`}</style>
           <div className="flex items-center gap-3"><CheckCircle2 size={22} className="text-emerald-800" /><h2 className="text-xl font-bold text-[#171715]">Shift reconciliation</h2></div>
+          <p className="text-sm">{lastClosed.branch_name} · {lastClosed.till_name} · {lastClosed.opened_by_name} · {new Date(lastClosed.closed_at).toLocaleString('en-KE')}</p>
+          <p className="font-semibold">Card payments declared · KES {money(lastClosed.card_total)}</p>
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Expected cash</p><p className="mt-1 text-lg font-bold text-[#171715]">KES {money(lastClosed.expected_cash)}</p></div>
             <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Counted cash</p><p className="mt-1 text-lg font-bold text-[#171715]">KES {money(lastClosed.counted_cash)}</p></div>
             <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Variance</p><p className={`mt-1 text-lg font-black ${Number(lastClosed.cash_variance) < 0 ? 'text-red-700' : Number(lastClosed.cash_variance) > 0 ? 'text-amber-800' : 'text-emerald-800'}`}>KES {money(lastClosed.cash_variance)}</p></div>
           </div>
+          <button type="button" className="btn-secondary mr-2" onClick={() => window.print()}>Print closing receipt</button>
           <button type="button" className="btn-secondary" disabled={downloading} onClick={exportShift}>Download shift CSV</button>
           <p className="text-sm text-slate-600">{Number(lastClosed.cash_variance) < 0 ? 'The drawer is short. Notify your supervisor and explain the difference.' : Number(lastClosed.cash_variance) > 0 ? 'The drawer is over. Notify your supervisor and explain the difference.' : 'The physical count matches the expected drawer balance.'}</p>
         </section>

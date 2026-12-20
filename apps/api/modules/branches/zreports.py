@@ -173,7 +173,10 @@ def build_z_snapshot(branch, business_date):
         "expenses": str(expense_total),
         "cash": {
             "opening": session_totals["opening_cash"],
+            # Shift adjustments belong to close date. The sales section keeps
+            # original payment methods by sale date, even across midnight.
             "cash_sales": session_totals["cash_sales"],
+            "card_total": session_totals["card_total"],
             "cash_refunds": session_totals["cash_refunds"],
             "manual_in": session_totals["manual_in"],
             "manual_out": session_totals["manual_out"],
@@ -240,6 +243,7 @@ def build_x_snapshot(branch, business_date):
                     "closed_by": "",
                     "opened_at": session.created_at.astimezone(zone).isoformat(),
                     "closed_at": "OPEN",
+                    "card_total": "",
                     "currency": branch.organization.currency,
                     "opening_cash": str(session.opening_cash),
                     "expected_cash": str(live["expected_cash"]),
