@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw, Utensils } from 'lucide-react';
 import toast from 'react-hot-toast';
+import StationSetup from '../components/restaurant/StationSetup';
 import RecipeEditor from '../components/restaurant/RecipeEditor';
 import api, { apiError } from '../services/api';
 import {
@@ -207,14 +208,15 @@ function Menu({ unit, onBusy }) {
 }
 
 export default function RestaurantSetup({ user }) {
-  const workspace = useRestaurantWorkspace(user);
+  const workspace = useRestaurantWorkspace(user, true);
   const [tab, setTab] = useState('tables');
   const [busy, setBusy] = useState(false);
   return <div className="page-shell space-y-5 p-4 sm:p-6">
     <header className="flex items-center gap-3"><Utensils size={28} />
-      <div><h1 className="page-title">Restaurant setup</h1><p className="page-subtitle">Manage tables, the menu and recipes for each department.</p></div>
+      <div><h1 className="page-title">Restaurant setup</h1><p className="page-subtitle">Set up this computer, tables, menu and recipes.</p></div>
     </header>
     <WorkspacePicker workspace={workspace} locked={busy} />
+    <StationSetup user={user} workspace={workspace} busy={busy} />
     {workspace.unit && <>
       <div className="flex gap-2">
         <button type="button" className={tab === 'tables' ? 'btn-primary' : 'btn-secondary'} disabled={busy} onClick={() => setTab('tables')}>Tables</button>

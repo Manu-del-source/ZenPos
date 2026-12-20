@@ -401,6 +401,9 @@ export default function RestaurantOrders({ user }) {
       <header className="flex items-center gap-3"><Utensils size={28} />
         <div><h1 className="page-title">Restaurant orders</h1><p className="page-subtitle">Take, prepare, serve and settle orders.</p></div>
       </header>
+      {workspace.station && hasPermission(user, 'cash.open') && !dirty && !addition && (
+        <a className="btn-secondary inline-flex" href="/shift">My restaurant shift</a>
+      )}
       <WorkspacePicker workspace={workspace} locked={dirty || Boolean(addition)} />
       {workspace.unit && <div className={`grid gap-5 ${canCreate ? 'xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : ''}`}>
         {canCreate && <OrderComposer key={`${workspace.unit}:${addition?.id || 'new'}`} branch={workspace.branch} unit={workspace.unit}
