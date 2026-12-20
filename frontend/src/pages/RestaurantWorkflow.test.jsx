@@ -124,12 +124,22 @@ it('prints only the served items and authoritative total on an unpaid customer b
   act(() => { view = create(<SlipContent order={served} shop="Demo" />); });
   const rendered = JSON.stringify(view.toJSON());
   expect(rendered).toContain('UNPAID BILL');
+  expect(rendered).toContain('Bill number');
   expect(rendered).toContain('100.00');
   expect(rendered).toContain('Tea');
   expect(rendered).not.toContain('Coffee');
   expect(view.root.findByType('strong').children).toEqual(['AC1234BDEF-5']);
   expect(view.root.findAllByType('rect').length).toBeGreaterThan(30);
   expect(api.post).not.toHaveBeenCalled();
+});
+
+it('accepts spaces from printed bills while requiring the full order and revision', () => {
+  const spaced = 'F 0 B 9 A D 1 E 4 7 - 5';
+  expect(parseSlip(spaced)).toEqual({ number: 'R-F0B9AD1E47', revision: 5 });
+  expect(parseSlip(spaced)).toEqual(parseSlip('F0B9AD1E47-5'));
+  expect(parseSlip('F0B9AD1E47')).toBeNull();
+  expect(parseSlip('F0B9AD1E47 5')).toBeNull();
+  expect(parseSlip('F0B9AD1E4-5')).toBeNull();
 });
 
 it('waiter can print an unpaid bill without gaining any checkout controls', async () => {
@@ -150,7 +160,7 @@ it('only requests the exact printed number in the assigned restaurant after a co
   await vi.advanceTimersByTimeAsync(11000);
   expect(api.get.mock.calls.some(([path]) => path === '/restaurant-orders/')).toBe(false);
   expect(checkoutButton()).toBeUndefined();
-  await scan(' ac1234bdef-5 ');
+  await scan(' ac 12 34 bd ef - 5 ');
   expect(api.get).toHaveBeenLastCalledWith('/restaurant-orders/', { params: {
     business_unit: unit.id, order_number: served.order_number, page: 1, page_size: 24,
   } });

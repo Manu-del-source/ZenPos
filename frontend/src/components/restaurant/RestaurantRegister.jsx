@@ -76,7 +76,7 @@ function SlipLookup({ onLookUp }) {
     event.preventDefault();
     const slip = parseSlip(code);
     if (!slip) {
-      setError('Enter the complete number under the barcode, including the dash.');
+      setError('Enter the full bill number, including the dash and the digits after it.');
       return;
     }
     onLookUp(slip);
@@ -84,9 +84,9 @@ function SlipLookup({ onLookUp }) {
   return <form className="rt-lookup" onSubmit={submit}>
     <div className="rt-symbol"><ScanBarcode size={34} strokeWidth={1.8} /></div>
     <h2>Scan customer bill</h2>
-    <p>Scan the barcode or type the number printed below it.</p>
+    <p>Scan the barcode or enter the bill number printed below it.</p>
     <div className="rt-entry">
-      <input autoFocus aria-label="Bill number" autoComplete="off" spellCheck={false} maxLength={32}
+      <input autoFocus aria-label="Bill number" autoComplete="off" spellCheck={false} maxLength={64}
         placeholder="Bill number" value={code} onChange={e => { setCode(e.target.value); setError(''); }} />
       <button type="submit" className="btn-primary" disabled={!code.trim()}>Find bill <ArrowRight size={17} /></button>
     </div>
@@ -99,7 +99,7 @@ function BillDetails({ order }) {
   return <section className="rt-bill" aria-label="Customer bill">
     <div className="rt-summary">
       <div><h2>{orderName(order)}</h2><ReceiptText size={22} /></div>
-      <small>Bill {slipCode(order)}</small>
+      <small>Bill number {slipCode(order)}</small>
       <div className="rt-sum"><span>KES</span><strong>{amount(order.total_amount)}</strong></div>
       <div className="rt-breakdown">
         <span>Bill total</span>
