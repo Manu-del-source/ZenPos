@@ -41,6 +41,40 @@ class TestProductLookup:
         assert "barcodes" not in response.data
         assert "low_stock_threshold" not in response.data
 
+    def test_barcode_lookup_follows_cashier_station(
+        self, authenticated_client, cashier, branch, other_branch, till, product_barcode
+    ):
+        from modules.accounts.models import Employee
+        from modules.organizations.models import BusinessUnit
+
+        unit = BusinessUnit.objects.create(
+            organization=branch.organization,
+            branch=branch,
+            code="shop",
+            name="Shop",
+            unit_type=BusinessUnit.UnitType.RETAIL,
+        )
+        Employee.objects.create(
+            organization=branch.organization,
+            user=cashier,
+            branch=branch,
+            employee_number="C1",
+            first_name="Test",
+            last_name="Cashier",
+            assigned_unit=unit,
+            assigned_till=till,
+        )
+        url = f"{PRODUCTS_URL}search/"
+        barcode = product_barcode.barcode
+        assert authenticated_client.get(url, {"barcode": barcode}).status_code == 200
+        elsewhere = {"barcode": barcode, "branch": str(other_branch.pk)}
+        assert authenticated_client.get(url, elsewhere).status_code == 403
+
+        unit.unit_type = BusinessUnit.UnitType.RESTAURANT
+        unit.save(update_fields=["unit_type"])
+        for value in (barcode, "unknown"):
+            assert authenticated_client.get(url, {"barcode": value}).status_code == 403
+
     def test_weighted_barcode_returns_fractional_quantity(self, authenticated_client, organization):
         unit = Unit.objects.create(
             organization=organization, name="Kilogram", abbreviation="kg", allows_fraction=True

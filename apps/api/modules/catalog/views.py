@@ -5,7 +5,7 @@ from django.db.models.functions import Coalesce
 from django.http import StreamingHttpResponse
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
@@ -200,7 +200,8 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
         return queryset.filter(organization=organization)
 
-    def _scan_response(self, product, quantity=None):
+    def _scan_access(self):
+        """Check station and branch before resolving even an unknown barcode."""
         user = self.request.user
         branch_id = self.request.query_params.get("branch")
         assigned = station(user)
@@ -219,9 +220,10 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
         branch = None
         if branch_id:
-            branch = get_object_or_404(
-                Branch, pk=branch_id, organization=product.organization, is_active=True
-            )
+            branches = Branch.objects.filter(is_active=True)
+            if not user.is_superuser:
+                branches = branches.filter(organization=self.get_organization())
+            branch = get_object_or_404(branches, pk=branch_id)
             allowed = set(user.branch_access.values_list("branch_id", flat=True))
             if not user.is_superuser and allowed and branch.pk not in allowed:
                 raise PermissionDenied("You are not posted to this branch.")
@@ -229,7 +231,11 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         browse = user_has_permission_at_branch(user, "products.view", scope)
         if not browse and not user_has_permission_at_branch(user, "products.scan", scope):
             raise PermissionDenied("You cannot scan products at this branch.")
+        return branch, browse
 
+    def _scan_response(self, product, branch, browse, quantity=None):
+        if branch and branch.organization_id != product.organization_id:
+            raise NotFound("Product not found.")
         data = ProductSerializer(product).data
         if not browse:
             # Allowlist the fields needed for the cart. Keep costs, reorder levels,
@@ -264,13 +270,14 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
             raise PermissionDenied("Barcode lookup is not permitted.")
         barcode = request.query_params.get("barcode", "").strip()
         if barcode:
+            branch, browse = self._scan_access()
             match = (
                 self._barcode_queryset()
                 .filter(barcode=barcode, product__is_active=True, product__deleted_at__isnull=True)
                 .first()
             )
             if match:
-                return self._scan_response(match.product)
+                return self._scan_response(match.product, branch, browse)
 
             organization = self.get_organization()
             fmt = (
@@ -321,7 +328,7 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
                             quantity = quantity.quantize(
                                 Decimal(1).scaleb(-fmt.quantity_decimal_places)
                             )
-                            return self._scan_response(product, quantity)
+                            return self._scan_response(product, branch, browse, quantity)
 
         return Response(
             {"detail": "Product not found."},
