@@ -216,7 +216,7 @@ export default function RestaurantSetup({ user }) {
       <div><h1 className="page-title">Restaurant setup</h1><p className="page-subtitle">Set up this computer, tables, menu and recipes.</p></div>
     </header>
     <WorkspacePicker workspace={workspace} locked={busy} />
-    <StationSetup user={user} workspace={workspace} busy={busy} />
+    <StationSetup key={workspace.unit || workspace.branch} user={user} workspace={workspace} busy={busy} />
     {workspace.unit && <>
       <div className="flex gap-2">
         <button type="button" className={tab === 'tables' ? 'btn-primary' : 'btn-secondary'} disabled={busy} onClick={() => setTab('tables')}>Tables</button>

@@ -6,6 +6,8 @@ import { rowsOf } from './RestaurantWorkspace';
 export default function StationSetup({ user, workspace, busy }) {
   const { branch, unit, units, branches } = workspace;
   const [saved, setSaved] = useState(() => readStation(user));
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
   const [rows, setRows] = useState([]);
   const [selected, setSelected] = useState('');
   const [error, setError] = useState('');
@@ -29,6 +31,27 @@ export default function StationSetup({ user, workspace, busy }) {
     return () => { active = false; };
   }, [branch, unit, revision]);
 
+  async function createTill(event) {
+    event.preventDefault();
+    if (busy || loading || creating || !name.trim() || !user.permissions?.includes('tills.manage')) return;
+    setCreating(true);
+    setError('');
+    try {
+      const { data } = await api.post('/tills/', { branch, name: name.trim(), is_active: true });
+      if (data.branch !== branch || !data.id || !data.is_active) {
+        setError('Refresh tills to confirm the new register before selecting it.');
+        return;
+      }
+      setRows(current => [...current.filter(row => row.id !== data.id), data]);
+      setSelected(data.id);
+      setName('');
+    } catch (err) {
+      setError(apiError(err, 'Could not confirm the new till. Refresh tills before retrying.'));
+    } finally {
+      setCreating(false);
+    }
+  }
+
   function apply(config) {
     try {
       saveStation(user, config);
@@ -50,20 +73,33 @@ export default function StationSetup({ user, workspace, busy }) {
     <p className="text-sm text-slate-600">Close shifts before switching. Changing this setting does not close a drawer or change employee permissions.</p>
     {unit && <div className="flex flex-wrap items-end gap-3">
       <label className="min-w-0 flex-1 text-sm font-bold">Restaurant till
-        <select className="input mt-1 w-full" disabled={loading || busy} value={selected} onChange={e => setSelected(e.target.value)}>
+        <select aria-label="Restaurant till" className="input mt-1 w-full" disabled={loading || busy || creating} value={selected} onChange={e => setSelected(e.target.value)}>
           <option value="">{loading ? 'Loading tills…' : 'Choose a dedicated till'}</option>
           {rows.map(row => <option key={row.id} value={row.id} disabled={!!row.open_session}>
             {row.name}{row.open_session ? ' (shift open)' : ''}
           </option>)}
         </select>
       </label>
-      <button type="button" className="btn-primary" disabled={busy || loading || !till || !!till.open_session}
+      <button type="button" className="btn-primary" disabled={busy || loading || creating || !till || !!till.open_session}
         onClick={() => apply({ branch, unit, till: till.id, tillName: till.name,
           branchName: branches.find(row => row.id === branch)?.name,
           unitName: units.find(row => row.id === unit)?.name })}>Use this restaurant till</button>
-      <button type="button" className="btn-secondary" disabled={loading || busy} onClick={() => setRevision(n => n + 1)}>Refresh tills</button>
+      <button type="button" className="btn-secondary" disabled={loading || busy || creating} onClick={() => setRevision(n => n + 1)}>Refresh tills</button>
     </div>}
     {unit && !loading && !error && !rows.length && <p className="text-sm">Create an active restaurant till for this branch first.</p>}
+    {unit && user.permissions?.includes('tills.manage') && <details>
+      <summary className="cursor-pointer text-sm font-bold">Register a new till</summary>
+      <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={createTill}>
+        <label className="text-sm">New till name
+          <input aria-label="New till name" className="input mt-1 w-full" maxLength={64} required
+            placeholder="Restaurant 01" disabled={creating} value={name} onChange={e => setName(e.target.value)} />
+        </label>
+        <button className="btn-secondary" disabled={creating || busy || loading || !name.trim()} type="submit">
+          {creating ? 'Registering…' : 'Create till'}
+        </button>
+      </form>
+      <p className="mt-2 text-sm">This creates a shared branch register. Choose Use this restaurant till to assign it to this browser.</p>
+    </details>}
     {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
     {saved && <button type="button" className="btn-secondary" disabled={busy}
       onClick={() => apply(null)}>Restore standard workspace</button>}
