@@ -266,6 +266,54 @@ def served_order(client, unit, product, *, quantity=2):
     return order_url, response.data
 
 
+def test_assigned_restaurant_till_only_finds_exact_served_slips(
+    manager_client, cashier, till, restaurant_units, product
+):
+    from modules.accounts.models import Employee
+
+    unit, other = restaurant_units
+    _, served = served_order(manager_client, unit, product)
+    other_order = manager_client.post(URL, payload(other, product, "other"), format="json")
+    assert other_order.status_code == 201
+    for action in ("send", "ready", "serve"):
+        response = manager_client.post(
+            f"{URL}{other_order.data['id']}/{action}/", {}, format="json"
+        )
+        assert response.status_code == 200
+    takeaway = {**payload(unit, product, "next"), "order_type": "TAKEAWAY", "table_reference": ""}
+    draft = manager_client.post(URL, takeaway, format="json")
+    assert draft.status_code == 201
+    Employee.objects.create(
+        organization=unit.organization,
+        branch=unit.branch,
+        assigned_unit=unit,
+        assigned_till=till,
+        employee_number="RC1",
+        user=cashier,
+        first_name="Test",
+        last_name="Cashier",
+    )
+    manager_client.force_authenticate(user=cashier)
+    number = served["order_number"]
+    for params in (
+        {},
+        {"search": "T1"},
+        {"order_number": ""},
+        {"order_number": number[:-1]},
+        {"order_number": "T1"},
+        {"order_number": draft.data["order_number"]},
+        {"order_number": other_order.data["order_number"]},
+        {"order_number": number, "business_unit": str(other.pk)},
+    ):
+        assert manager_client.get(URL, params).data["count"] == 0
+    result = manager_client.get(
+        URL, {"business_unit": str(unit.pk), "order_number": number.lower()}
+    )
+    assert result.data["count"] == 1
+    assert result.data["results"][0]["id"] == served["id"]
+    assert result.data["results"][0]["total_amount"] == served["total_amount"]
+
+
 def test_cash_checkout_preserves_snapshot_records_shift_and_is_idempotent(
     manager_client, cashier, open_till, restaurant_units, product
 ):
@@ -291,6 +339,8 @@ def test_cash_checkout_preserves_snapshot_records_shift_and_is_idempotent(
     first = manager_client.post(f"{order_url}checkout/", data, format="json")
     assert first.status_code == 201, first.data
     assert first.data["billing"]["status"] == "PAID"
+    lookup = manager_client.get(URL, {"order_number": order["order_number"]})
+    assert lookup.data["results"][0]["billing"]["status"] == "PAID"
     retry = manager_client.post(f"{order_url}checkout/", data, format="json")
     assert retry.status_code == 200, retry.data
     assert retry.data["billing"]["sale_id"] == first.data["billing"]["sale_id"]

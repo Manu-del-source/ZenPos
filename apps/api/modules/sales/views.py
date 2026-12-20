@@ -551,6 +551,13 @@ class RestaurantOrderViewSet(
                 raise ValidationError({"business_unit": "Invalid business unit."}) from exc
             queryset = queryset.filter(business_unit_id=unit_id)
         if self.action == "list":
+            # A fixed restaurant till receives one customer's slip at a time.
+            # Never fall back to a table or partial match for payment.
+            if "order_number" in self.request.query_params or employee:
+                number = self.request.query_params.get("order_number", "").strip().upper()
+                if not number or len(number) > 40 or "\x00" in number:
+                    return queryset.none()
+                return queryset.filter(order_number=number, status=RestaurantOrder.Status.SERVED)
             search = self.request.query_params.get("search", "").strip()
             if search:
                 queryset = queryset.filter(

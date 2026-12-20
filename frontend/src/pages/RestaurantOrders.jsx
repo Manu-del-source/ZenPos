@@ -5,6 +5,8 @@ import api, { apiError } from '../services/api';
 import RestaurantBilling from '../components/restaurant/RestaurantBilling';
 import { hasPermission, lineActions, orderActions, restaurantCheckoutOnly } from '../lib/restaurantAccess';
 import RestaurantRegister from '../components/restaurant/RestaurantRegister';
+import PaymentSlip from '../components/restaurant/PaymentSlip';
+import { printableSlip } from '../lib/restaurantSlip';
 import {
   money, OrderPager, rowsOf, statusText, useRestaurantFeed,
   useRestaurantWorkspace, WorkspacePicker,
@@ -349,6 +351,9 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
             </li>;
           })}</ul>
           <div className="flex flex-wrap gap-2">
+            {(hasPermission(user, 'restaurant.orders.serve') || hasPermission(user, 'restaurant.orders.create')) &&
+              printableSlip(order) && <PaymentSlip key={order.revision} order={order} shop={user.organization_name}
+                disabled={adding || Boolean(busyId) || Boolean(busyLine) || Boolean(feed.error) || feed.loading} />}
             {hasPermission(user, 'restaurant.orders.create') && order.billing?.status === 'UNBILLED' &&
               !order.billing?.split && ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
               <button type="button" className="btn-secondary" disabled={composerLocked || Boolean(busyId) || Boolean(feed.error) || feed.loading}
