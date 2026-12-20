@@ -18,7 +18,9 @@ const paper = `<!doctype html><html lang="en"><head><title>Unpaid restaurant bil
   .due {font: bold 12pt/1.2 sans-serif; margin-bottom: 2mm}
   footer {break-inside: avoid}
   svg {display: block; width: 100%; height: 12mm; margin: 2.5mm auto 1mm}
-  strong {letter-spacing: .4mm}
+  .bill-label {font: bold 9pt/1.4 sans-serif}
+  strong {display: block; font-size: 13pt}
+  strong.long-code {font-size: 10pt}
   small {display: block; font-size: 9pt; margin-top: 1.5mm}
 </style></head><body></body></html>`;
 
@@ -47,7 +49,8 @@ export function SlipContent({ order, shop }) {
         {[...bars.matchAll(/1+/g)].map(run =>
           <rect key={run.index} x={10 + run.index} width={run[0].length} height="40" />)}
       </svg>
-      <strong>{code}</strong>
+      <div className="bill-label">Bill number</div>
+      <strong className={code.length > 16 ? 'long-code' : undefined}>{code}</strong>
       <small>Pay at the cashier</small>
     </footer>
   </>;

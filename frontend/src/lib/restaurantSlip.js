@@ -7,7 +7,8 @@ export const slipCode = order =>
   order.order_number.replace(/^R-/, '') + '-' + (order.billing?.split ? order.revision - 1 : order.revision);
 
 export function parseSlip(value) {
-  const match = /^(?:R-)?([A-F0-9]{10})-(\d{1,10})$/.exec(value.trim().toUpperCase());
+  // PDF readers can insert spaces between the characters under the barcode.
+  const match = /^(?:R-)?([A-F0-9]{10})-(\d{1,10})$/.exec(value.replace(/\s+/g, '').toUpperCase());
   return match ? { number: 'R-' + match[1], revision: Number(match[2]) } : null;
 }
 
