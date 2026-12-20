@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
 from modules.accounts.permissions import user_has_permission
+from modules.accounts.stations import check_sale, station
 from modules.branches.models import Branch
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
@@ -87,6 +88,12 @@ class PaymentViewSet(
         always did.
         """
         queryset = super().get_queryset()
+        employee = station(self.request.user)
+        if employee:
+            queryset = queryset.filter(
+                sale__business_unit_id=employee.assigned_unit_id,
+                sale__till_id=employee.assigned_till_id,
+            )
         params = self.request.query_params
 
         sale = params.get("sale")
@@ -132,6 +139,7 @@ class PaymentViewSet(
             raise NotFound("Sale not found.")
         self.assert_branch_access(sale.branch_id)
         self.assert_branch_permissions(sale.branch_id)
+        check_sale(request.user, sale)
         payment, created = confirm_manual_mpesa(
             sale=sale, account_id=data["account"], receipt=data["receipt"], amount=data["amount"],
             user=request.user, request=request,
@@ -236,6 +244,7 @@ class PaymentViewSet(
         method = serializer.validated_data["method"]
         sale_for_scope = serializer.validated_data.get("sale")
         if sale_for_scope is not None:
+            check_sale(self.request.user, sale_for_scope)
             if sale_for_scope.branch_id is not None:
                 self.assert_branch_access(sale_for_scope.branch_id)
             self.assert_branch_permissions(sale_for_scope.branch_id)
@@ -481,6 +490,7 @@ def unmatched_till_transactions(request):
             return Response({"detail": "Sale not found."}, status=404)
         if branch_ids and sale.branch_id and sale.branch_id not in branch_ids:
             return Response({"detail": "You do not have access to this sale's branch."}, status=403)
+        check_sale(user, sale)
         queryset = queryset.filter(amount__lte=outstanding_for(sale))
         if sale.branch_id:
             queryset = queryset.filter(models.Q(account__branch__isnull=True) | models.Q(account__branch_id=sale.branch_id))  # noqa: E501
@@ -528,6 +538,7 @@ def match_till_transaction(request):
                 )
             except (Sale.DoesNotExist, ValueError):
                 return Response({"detail": "Eligible sale not found."}, status=404)
+            check_sale(user, sale)
             if not user_has_permission(user, "sales.create", branch_id=sale.branch_id):
                 return Response({"detail": "You do not have permission to match payments for this sale."}, status=403)  # noqa: E501
             branch_ids = list(user.branch_access.values_list("branch_id", flat=True))

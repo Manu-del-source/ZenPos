@@ -26,9 +26,11 @@ const change = (name, value, type = 'input') => act(() => {
 });
 const submit = () => act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
 
-async function addEmployee() {
+async function addEmployee(business_type = 'RETAIL') {
   api.get.mockImplementation(async (path) => ({ data: { results:
     path === '/branches/' ? [{ id: 'branch', name: 'Westlands' }]
+      : path === '/business-units/' ? [{ id: 'dining', name: 'Dining', branch: 'branch', is_active: true }]
+      : path === '/tills/' ? [{ id: 't1', name: 'Till 1', branch: 'branch', is_active: true }]
       : path === '/roles/' ? [{ id: 'cashier-role', name: 'CASHIER' }] : [],
   } }));
   api.post.mockResolvedValue({ data: { id: 'employee' } });
@@ -37,7 +39,7 @@ async function addEmployee() {
       <MemoryRouter initialEntries={['/access']}>
         <Routes>
           <Route path="/access" element={<AccessManagement />} />
-          <Route path="/staff" element={<Staff user={{ business_type: 'RETAIL' }} />} />
+          <Route path="/staff" element={<Staff user={{ business_type }} />} />
         </Routes>
       </MemoryRouter>,
     );
@@ -49,6 +51,21 @@ async function addEmployee() {
   change('Last name', 'Otieno');
   change('Employee role', 'cashier-role', 'select');
 }
+
+it('requires and submits the hybrid cashier station', async () => {
+  await addEmployee('HYBRID');
+  change('Username', 'amina01');
+  change('Permanent password', 'Garden!48-House');
+  change('Confirm password', 'Garden!48-House');
+  await submit();
+  expect(api.post).not.toHaveBeenCalled();
+  change('Assigned department', 'dining', 'select');
+  change('Assigned till', 't1', 'select');
+  await submit();
+  expect(api.post).toHaveBeenCalledWith('/employees/', expect.objectContaining({
+    assigned_unit: 'dining', assigned_till: 't1',
+  }));
+});
 
 it('opens direct staff access and submits a username and password without email', async () => {
   await addEmployee();

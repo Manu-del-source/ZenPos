@@ -5,6 +5,7 @@ from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 from modules.accounts.permissions import user_has_permission_at_branch
+from modules.accounts.stations import check_sale, restaurant, station
 from modules.branches.models import Branch, CashMovement, CashSession, Till
 from modules.branches.services import record_cash_movement
 from modules.catalog.models import Product
@@ -303,6 +304,13 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         attrs = super().validate(attrs)
         till = attrs.get("till")
         branch = attrs.get("branch")
+        employee = station(self.request_user)
+        if employee and (
+            till != employee.assigned_till or branch != employee.branch
+            or attrs.get("business_unit") != employee.assigned_unit
+            or restaurant(employee) != bool(self.context.get("restaurant_order"))
+        ):
+            raise serializers.ValidationError("Use your assigned workspace, department and till.")
         if till is not None and branch is not None and till.branch_id != branch.pk:
             raise serializers.ValidationError(
                 {"till": "That till is at a different branch than the one you selected."}
@@ -409,6 +417,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
                 organization_id=cashier.organization_id, client_reference=reference
             ).first()
             if existing is not None:
+                check_sale(cashier, existing)
                 self._replayed = True
                 return existing
         cash_received = validated_data.pop("cash_received", None)
@@ -448,6 +457,8 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         if till is not None:
             branch = till.branch
             cash_session = self._open_session_for_till(till)
+            if station(cashier) and (not cash_session or cash_session.opened_by_id != cashier.pk):
+                raise serializers.ValidationError({"till": "Open your own assigned shift first."})
 
         business_unit = validated_data.pop("business_unit", None)
         if business_unit is None and branch is not None:
@@ -522,6 +533,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             ).first()
             if replay is None:
                 raise
+            check_sale(cashier, replay)
             self._replayed = True
             return replay
 
@@ -746,6 +758,7 @@ class SaleReturnSerializer(OrganizationScopedSerializerMixin, serializers.ModelS
         if not lines:
             raise serializers.ValidationError({"lines": "Select at least one item to return."})
         sale = validated_data["sale"]
+        check_sale(self.context["request"].user if "request" in self.context else None, sale)
         built = []
         refund = Decimal("0.00")
         for line in lines:
@@ -1136,6 +1149,9 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         user = self.request_user
         branch = attrs.get("branch")
         unit = attrs.get("business_unit")
+        employee = station(user)
+        if employee and (not restaurant(employee) or unit != employee.assigned_unit):
+            raise serializers.ValidationError("Use your assigned restaurant department.")
         order_type = attrs.get("order_type")
         table_reference = (attrs.get("table_reference") or "").strip()
         table = attrs.get("table")

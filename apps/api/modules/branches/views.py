@@ -7,6 +7,7 @@ from rest_framework.exceptions import MethodNotAllowed, PermissionDenied, Valida
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
+from modules.accounts.stations import station
 from modules.core.audit import record_audit, snapshot
 from modules.core.mixins import BranchScopedMixin
 
@@ -155,6 +156,12 @@ class TillViewSet(BranchScopedMixin, viewsets.ModelViewSet):
 
     queryset = Till.objects.select_related("branch", "organization").all()
     serializer_class = TillSerializer
+
+    def get_queryset(self):
+        rows = super().get_queryset()
+        employee = station(self.request.user)
+        return rows.filter(pk=employee.assigned_till_id) if employee else rows
+
     branch_field = "branch"
 
     required_permissions = ("branches.view",)
@@ -222,6 +229,12 @@ class CashSessionViewSet(
         "till", "branch", "organization", "opened_by", "closed_by", "reviewed_by"
     ).all()
     serializer_class = CashSessionSerializer
+
+    def get_queryset(self):
+        rows = super().get_queryset()
+        employee = station(self.request.user)
+        return rows.filter(till_id=employee.assigned_till_id) if employee else rows
+
     branch_field = "branch"
 
     required_permissions = ("cash.review",)
@@ -243,6 +256,9 @@ class CashSessionViewSet(
         serializer = OpenCashSessionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         till = serializer.validated_data["till"]
+        employee = station(request.user)
+        if employee and employee.assigned_till_id != till.pk:
+            raise PermissionDenied("Open your assigned till only.")
         # The till comes from the payload, not an org-scoped queryset, so the
         # tenant check is explicit: a user with no branch postings is
         # organization-wide *within their own organization* — never across it.

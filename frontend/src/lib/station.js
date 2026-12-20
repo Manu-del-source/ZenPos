@@ -7,6 +7,7 @@ const keyFor = (user) => {
 };
 
 export function readStation(user) {
+  if (user?.cashier_station) return user.cashier_station.restaurant ? user.cashier_station : null;
   const key = keyFor(user);
   if (!key || typeof window === 'undefined') return null;
   try {
@@ -38,7 +39,7 @@ export function stationHome(user) {
 }
 
 export function stationTills(rows, user) {
-  const station = readStation(user);
+  const station = user?.cashier_station || readStation(user);
   return rows.filter(row => row.is_active && (!station ||
     (station.till === row.id && station.branch === row.branch)));
 }

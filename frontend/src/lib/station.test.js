@@ -5,6 +5,17 @@ import { loginDestination } from './restaurantAccess';
 const user = { organization: 'shop', business_type: 'HYBRID', username: 'sam',
   permissions: ['restaurant.orders.view', 'sales.create'] };
 const config = { branch: 'b', unit: 'cafe', till: 'dining' };
+it('prioritizes cashier assignment over a restaurant PC preference', () => {
+  saveStation(user, config);
+  const retail = { ...user, cashier_station: { branch: 'b', unit: 'shop', till: 'retail', restaurant: false } };
+  expect(loginDestination(retail)).toBe('/pos');
+  expect(stationTills(tills, retail).map(row => row.id)).toEqual(['retail']);
+  saveStation(user, null);
+  const dining = { ...user, cashier_station: { ...config, restaurant: true } };
+  expect(loginDestination(dining)).toBe('/restaurant-orders');
+  expect(stationTills(tills, dining).map(row => row.id)).toEqual(['dining']);
+});
+
 const tills = ['retail', 'dining'].map(id => ({
   id, branch: 'b', is_active: true, open_session: { opened_by: 'sam' },
 }));

@@ -45,6 +45,7 @@ import { Toaster } from 'react-hot-toast';
 export const can = (user, code) => {
   if (!user) return false;
   if (user.is_superuser) return true;
+  if (user.cashier_station && !user.cashier_station.restaurant && code.startsWith('restaurant.')) return false;
   return Array.isArray(user.permissions) && user.permissions.includes(code);
 };
 
