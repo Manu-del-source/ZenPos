@@ -5,6 +5,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
+from modules.accounts.stations import station
 from modules.core.audit import record_audit, snapshot
 
 from .models import BusinessUnit, Organization
@@ -73,6 +74,9 @@ class BusinessUnitViewSet(
     def get_queryset(self):
         user = self.request.user
         queryset = BusinessUnit.objects.select_related("organization", "branch")
+        employee = station(user)
+        if employee:
+            queryset = queryset.filter(pk=employee.assigned_unit_id)
         branch_id = self.request.query_params.get("branch")
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)

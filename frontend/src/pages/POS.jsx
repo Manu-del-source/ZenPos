@@ -249,7 +249,8 @@ export default function POS() {
         setMe(data);
         localStorage.setItem('user', JSON.stringify(data));
         const ids = data?.branch_ids || [];
-        if (!branchId && data?.default_branch) setBranchId(data.default_branch);
+        if (data?.cashier_station) setBranchId(data.cashier_station.branch);
+        else if (!branchId && data?.default_branch) setBranchId(data.default_branch);
         else if (!branchId && ids.length === 1) setBranchId(ids[0]);
       })
       .catch(() => setMe(null));
@@ -476,6 +477,14 @@ export default function POS() {
   // --- checkout ----------------------------------------------------------
   const checkoutReady = () => {
     if (!cart.length || scanLock.current) return;
+    if (me?.cashier_station && (
+      branchId !== me.cashier_station.branch || businessUnitId !== me.cashier_station.unit ||
+      localStorage.getItem('pos.till') !== me.cashier_station.till ||
+      localStorage.getItem('pos.till.branch') !== branchId
+    )) {
+      toast.error('Open My Shift at your assigned till before checkout.');
+      return;
+    }
     if (!branchId || businessUnitsError) {
       toast.error('Select a branch and load its departments before checkout.');
       return;
@@ -928,7 +937,7 @@ export default function POS() {
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, cart.length, method, outcome, showShortcuts, cashReceived, cash, total, busy, phone,
-    branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError,
+    me, branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError,
     selectedPrinter, paper, receiptStage, printerDiscoveryBusy]);
 
   useEffect(() => {
@@ -1383,7 +1392,7 @@ export default function POS() {
               <label className="min-w-0 text-sm font-semibold">
                 Branch
                 <select id="pos-branch" className="input mt-1 truncate !px-3 !py-2.5" value={branchId}
-                  disabled={cart.length > 0 || scanning} onChange={(event) => setBranchId(event.target.value)}>
+                  disabled={Boolean(me?.cashier_station) || cart.length > 0 || scanning} onChange={(event) => setBranchId(event.target.value)}>
                   <option value="">Select branch…</option>
                   {branchOptions.map((branch) => (
                     <option key={branch.id} value={branch.id}>{branch.name}</option>
@@ -1394,13 +1403,16 @@ export default function POS() {
             <label className="min-w-0 text-sm font-semibold" htmlFor="pos-business-unit">
               Department
               <select id="pos-business-unit" className="input mt-1 truncate !px-3 !py-2.5" value={businessUnitId}
-                disabled={!branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
+                disabled={Boolean(me?.cashier_station) || !branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
                 onChange={(event) => setBusinessUnitId(event.target.value)}>
                 <option value="">{businessUnitsLoading ? 'Loading…' : 'Select department…'}</option>
                 {businessUnits.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
               </select>
             </label>
           </div>
+          {me?.cashier_station && <p className="mt-2 text-sm font-semibold">
+            {me.cashier_station.unitName} · {me.cashier_station.tillName}
+          </p>}
           {!branchId && <p className="mt-2 text-sm text-amber-800">{branchOptions.length ? 'Select a branch first.' : 'No branch selected. Check your branch access.'}</p>}
           {businessUnitsError && <p className="mt-2 text-sm text-red-700" role="alert">{businessUnitsError}</p>}
           {branchId && !businessUnitsLoading && !businessUnitsError && !businessUnits.length && <p className="mt-2 text-sm text-slate-600">No active departments returned for this branch.</p>}

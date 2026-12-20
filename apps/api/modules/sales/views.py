@@ -14,6 +14,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
 
+from modules.accounts.stations import check_sale, restaurant, station
 from modules.branches.models import Branch, CashSession
 from modules.catalog.models import Product
 from modules.core.audit import record_audit
@@ -98,6 +99,12 @@ class SaleViewSet(
 
     def get_queryset(self):
         queryset = super().get_queryset()
+        employee = station(self.request.user)
+        if employee:
+            queryset = queryset.filter(
+                business_unit_id=employee.assigned_unit_id,
+                till_id=employee.assigned_till_id,
+            )
         params = self.request.query_params
 
         status_param = params.get("status")
@@ -177,6 +184,7 @@ class SaleViewSet(
                 if existing.branch_id is not None:
                     self.assert_branch_access(existing.branch_id)
                 self.assert_branch_permissions(existing.branch_id)
+                check_sale(request.user, existing)
                 return Response(self.get_serializer(existing).data, status=200)
 
         self.perform_create(serializer)
@@ -340,6 +348,12 @@ class SaleReturnViewSet(
 
     def get_queryset(self):
         queryset = super().get_queryset()
+        employee = station(self.request.user)
+        if employee:
+            queryset = queryset.filter(
+                sale__business_unit_id=employee.assigned_unit_id,
+                sale__till_id=employee.assigned_till_id,
+            )
         params = self.request.query_params
         status_param = params.get("status")
         if status_param:
@@ -521,6 +535,11 @@ class RestaurantOrderViewSet(
                 )
             )
         )
+        employee = station(self.request.user)
+        if employee:
+            if not restaurant(employee):
+                return queryset.none()
+            queryset = queryset.filter(business_unit_id=employee.assigned_unit_id)
         status_value = self.request.query_params.get("status")
         unit_id = self.request.query_params.get("business_unit")
         if status_value:
@@ -563,6 +582,9 @@ class RestaurantOrderViewSet(
             branch=branch,
             organization_id=branch.organization_id,
         )
+        employee = station(request.user)
+        if employee and employee.assigned_unit_id != unit.pk:
+            raise ValidationError({"business_unit": "Use your assigned department."})
         products = Product.objects.filter(
             organization_id=branch.organization_id,
             is_active=True,
@@ -1149,6 +1171,9 @@ class RestaurantOrderViewSet(
         checkout.is_valid(raise_exception=True)
         data = checkout.validated_data
         till = data["till"]
+        employee = station(request.user)
+        if employee and employee.assigned_till_id != till.pk:
+            raise ValidationError({"till": "Use your assigned till."})
         # Lock the current shift through sale creation; a simultaneous close
         # must not leave recorded cash outside a shift.
         session = (

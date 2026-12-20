@@ -15,6 +15,7 @@ from modules.organizations.models import Organization
 
 from .models import Employee, Permission, Role, User, UserBranchAccess, UserRole
 from .permissions import permission_codes_for
+from .stations import restaurant, station
 
 SAFE_USER_FIELDS = (
     "username",
@@ -106,6 +107,7 @@ class SetRolePermissionsSerializer(serializers.Serializer):
 class UserSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(read_only=True, format="hex_verbose")
     organization = serializers.SerializerMethodField()
+    cashier_station = serializers.SerializerMethodField()
     business_type = serializers.SerializerMethodField()
     default_branch = serializers.SerializerMethodField()
     roles = serializers.SerializerMethodField()
@@ -116,13 +118,30 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = (
             "id", "username", "email", "first_name", "last_name",
-            "organization", "business_type", "default_branch", "roles", "branch_ids",
+            "organization", "business_type", "cashier_station", "default_branch",
+            "roles", "branch_ids",
             "permissions", "is_active", "is_superuser", "email_verified",
         )
         read_only_fields = fields
 
     def get_organization(self, obj):
         return str(obj.organization_id) if obj.organization_id else None
+
+    def get_cashier_station(self, obj):
+        request = self.context.get("request")
+        if not request or (request.user.is_authenticated and request.user != obj):
+            return None
+        employee = station(obj)
+        if not employee:
+            return None
+        return {
+            "branch": str(employee.branch_id),
+            "unit": str(employee.assigned_unit_id),
+            "unitName": employee.assigned_unit.name,
+            "till": str(employee.assigned_till_id),
+            "tillName": employee.assigned_till.name,
+            "restaurant": restaurant(employee),
+        }
 
     def get_business_type(self, obj):
         return obj.organization.business_type if obj.organization_id else None
@@ -359,7 +378,9 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
     branch_name = serializers.CharField(source="branch.name", read_only=True)
     role_name = serializers.CharField(source="role.name", read_only=True)
     user_username = serializers.CharField(source="user.username", read_only=True)
-    organization_bound_fields = ("branch", "user")
+    assigned_unit_name = serializers.ReadOnlyField(source="assigned_unit.name")
+    assigned_till_name = serializers.ReadOnlyField(source="assigned_till.name")
+    organization_bound_fields = ("branch", "user", "assigned_unit", "assigned_till")
     create_login = serializers.BooleanField(write_only=True, required=False, default=False)
     username = serializers.CharField(write_only=True, required=False, max_length=150)
     password = serializers.CharField(
@@ -372,6 +393,10 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             "id",
             "organization",
             "employee_number",
+            "assigned_unit",
+            "assigned_till",
+            "assigned_unit_name",
+            "assigned_till_name",
             "first_name",
             "last_name",
             "full_name",
@@ -438,6 +463,42 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
 
         if "user" in attrs and attrs["user"] != getattr(self.instance, "user", None):
             raise serializers.ValidationError({"user": "Login links cannot be reassigned here."})
+
+        previous = self.instance
+        unit = attrs.get("assigned_unit", getattr(previous, "assigned_unit", None))
+        till = attrs.get("assigned_till", getattr(previous, "assigned_till", None))
+        branch = attrs.get("branch", getattr(previous, "branch", None))
+        assigned = previous and previous.assigned_unit_id
+        if assigned and (not unit or not till):
+            raise serializers.ValidationError("Reassign both department and till together.")
+        if unit or till:
+            if not unit or not till or not branch or not role or role.name != "CASHIER":
+                raise serializers.ValidationError("Choose a cashier, branch, department and till.")
+            if previous and previous.user_id and (
+                previous.branch_id != branch.pk or previous.role_id != role.pk
+            ):
+                raise serializers.ValidationError("Linked branch and role cannot change here.")
+            changed = not assigned or (
+                previous.assigned_unit_id != unit.pk or previous.assigned_till_id != till.pk
+            )
+            if changed:
+                if not branch.is_active or any(
+                    not item.is_active or item.branch_id != branch.pk
+                    or item.organization_id != branch.organization_id for item in (unit, till)
+                ):
+                    raise serializers.ValidationError("Use active choices at this branch.")
+                if previous and previous.user_id:
+                    from modules.branches.models import CashSession
+
+                    if CashSession.objects.filter(
+                        opened_by_id=previous.user_id, status=CashSession.Status.OPEN
+                    ).exists():
+                        raise serializers.ValidationError("Close the shift before reassignment.")
+        elif (
+            attrs.get("create_login") and role and role.name == "CASHIER"
+            and branch and branch.organization.business_type == "HYBRID"
+        ):
+            raise serializers.ValidationError("Choose a department and till for this cashier.")
 
         direct = "username" in attrs or "password" in attrs
         if direct and not attrs.get("create_login"):

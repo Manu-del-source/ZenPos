@@ -283,6 +283,14 @@ class Employee(SoftDeleteModel):
         related_name="employee",
         on_delete=models.SET_NULL,
     )
+    assigned_unit = models.ForeignKey(
+        "organizations.BusinessUnit", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="assigned_cashiers",
+    )
+    assigned_till = models.ForeignKey(
+        "branches.Till", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="assigned_cashiers",
+    )
     employee_number = models.CharField(max_length=32)
     first_name = models.CharField(max_length=150)
     last_name = models.CharField(max_length=150)
