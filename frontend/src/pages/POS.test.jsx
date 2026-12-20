@@ -44,6 +44,139 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => view?.unmount()); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+describe('supermarket register', () => {
+  const press = key => {
+    const handler = window.addEventListener.mock.calls.filter(([name]) => name === 'keydown').at(-1)[1];
+    act(() => handler({ key, preventDefault() {} }));
+  };
+  async function assignedRegister(openedBy = 'cashier') {
+    act(() => view.unmount());
+    vi.stubGlobal('HTMLElement', class {});
+    const baskets = new Map();
+    vi.stubGlobal('sessionStorage', {
+      setItem: (key, value) => baskets.set(key, value),
+      getItem: key => baskets.get(key) ?? null,
+      removeItem: key => baskets.delete(key),
+    });
+    const local = { 'pos.till': 't1', 'pos.till.branch': 'b1', 'pos.cashSession': 's1' };
+    localStorage.getItem = key => local[key] ?? null;
+    const routes = {
+      '/auth/me/': {
+        username: 'cashier', id: 'u1', organization: 'o1', permissions: ['cash.open', 'sales.view'],
+        cashier_station: { branch: 'b1', unit: 'retail', unitName: 'Supermarket', till: 't1', tillName: 'Till 01' },
+      },
+      '/branches/': [{ id: 'b1', name: 'Main branch' }],
+      '/tills/t1/': { id: 't1', branch: 'b1', is_active: true, open_session: { id: 's1', opened_by: openedBy } },
+      '/business-units/': [
+        { id: 'restaurant', name: 'Restaurant', is_active: true },
+        { id: 'retail', name: 'Supermarket', is_active: true },
+      ],
+      '/products/search/': product,
+    };
+    api.get.mockImplementation(async url => ({ data: routes[url] ?? { results: [] } }));
+    await act(async () => { view = create(<POS />); });
+    return baskets;
+  }
+
+  it('locks the hybrid branch assignment and uses it for cash checkout', async () => {
+    await assignedRegister();
+    expect(view.root.findAllByType('select')).toHaveLength(0);
+    expect(nodeText(view.root)).toContain('Main branchSupermarketTill 01');
+    await scan('001');
+    await scan('001');
+    expect(view.root.findAllByType('li')).toHaveLength(1);
+    press('F8');
+    act(() => view.root.findByProps({ id: 'cash-received' }).props.onChange({ target: { value: '500' } }));
+    expect(nodeText(view.root)).toContain('KES 300.00');
+    api.post.mockResolvedValueOnce({ data: { id: 'cash1', sale_number: '001', total_amount: '200.00' } });
+    await act(async () => button('Complete cash sale').props.onClick());
+    expect(api.post).toHaveBeenCalledWith('/sales/', expect.objectContaining({
+      branch: 'b1', business_unit: 'retail', till: 't1', payment_method: 'CASH', cash_received: '500.00',
+      items: [{ product: 'p1', quantity: 2 }],
+    }));
+  });
+
+  it('blocks checkout and shortcuts if a different cashier owns the saved shift', async () => {
+    await assignedRegister('someone else');
+    await scan('001');
+    expect(button('Checkout').props.disabled).toBe(true);
+    for (const key of ['F3', 'F4', 'F8']) press(key);
+    expect(scanInput()).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('opens the selected payment without charging and returns to the originating step', async () => {
+    await assignedRegister();
+    await scan('001');
+    act(() => button('M-Pesa').props.onClick());
+    act(() => scanInput().props.onChange({ target: { value: 'unscanned' } }));
+    press('F8');
+    expect(scanInput().props.value).toBe('unscanned');
+    act(() => scanInput().props.onChange({ target: { value: '' } }));
+    press('F8');
+    expect(view.root.findByProps({ id: 'mpesa-phone' })).toBeTruthy();
+    press('Escape');
+    expect(button('M-Pesa').props['aria-pressed']).toBe(true);
+    await scan('');
+    act(() => button('Cash').props.onClick());
+    act(() => button('Back').props.onClick());
+    expect(view.root.findAllByType('table')).toHaveLength(1);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('rechecks stock and prices before swapping baskets and keeps both on failure', async () => {
+    const baskets = await assignedRegister();
+    await scan('001');
+    await scan('001');
+    act(() => button('Hold sale').props.onClick());
+    const original = [...baskets.values()][0];
+    expect(JSON.parse(original)[0].lines).toEqual([{ id: 'p1', name: 'Milk', barcode: '001', quantity: 2 }]);
+    expect(usePOSStore.getState().cart).toEqual([]);
+    api.get.mockResolvedValueOnce({ data: { ...product, id: 'p2', name: 'Bread' } });
+    await scan('002');
+    act(() => button('Held sales').props.onClick());
+    api.get.mockResolvedValueOnce({ data: { ...product, stock_level: 1 } });
+    await act(async () => button('Resume').props.onClick());
+    expect(nodeText(view.root)).toContain('Insufficient stock');
+    expect([...baskets.values()]).toEqual([original]);
+    expect(usePOSStore.getState().cart[0].id).toBe('p2');
+    api.get.mockResolvedValueOnce({ data: { ...product, price: '110.00' } });
+    await act(async () => button('Resume').props.onClick());
+    expect(usePOSStore.getState().getTotal()).toBe(220);
+    expect(JSON.parse([...baskets.values()][0])[0].lines[0].id).toBe('p2');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('keeps the current sale on storage failure and requires confirmation before clearing', async () => {
+    await assignedRegister();
+    await scan('001');
+    sessionStorage.setItem = () => { throw new Error('Quota exceeded'); };
+    act(() => button('Hold sale').props.onClick());
+    act(() => button('Clear sale').props.onClick());
+    act(() => button('Cancel').props.onClick());
+    expect(usePOSStore.getState().cart).toHaveLength(1);
+    act(() => button('Clear sale').props.onClick());
+    act(() => view.root.findByProps({ className: 'reg-confirm' }).props.onClick());
+    expect(usePOSStore.getState().cart).toEqual([]);
+  });
+
+  it('requires receipt access and only lists completed paid sales for the department', async () => {
+    expect(button('Receipts')).toBeUndefined();
+    await assignedRegister();
+    api.get.mockResolvedValueOnce({ data: { results: [
+      { id: 'unpaid', sale_number: 'S1', status: 'COMPLETED', payment_status: 'PENDING' },
+      { id: 'paid', sale_number: 'S2', status: 'COMPLETED', payment_status: 'PAID', total_amount: '200.00' },
+    ] } });
+    await act(async () => button('Receipts').props.onClick());
+    expect(api.get).toHaveBeenCalledWith('/sales/', expect.objectContaining({
+      params: expect.objectContaining({ branch: 'b1', business_unit: 'retail', status: 'COMPLETED' }),
+    }));
+    expect(nodeText(view.root)).not.toContain('S1');
+    act(() => button('View').props.onClick());
+    expect(view.root.findByType(SaleReceipt).props.saleId).toBe('paid');
+  });
+});
+
 describe('cashier workflow', () => {
   it('lets a cashier choose a sole branch when the account has no default', async () => {
     act(() => view.unmount());
