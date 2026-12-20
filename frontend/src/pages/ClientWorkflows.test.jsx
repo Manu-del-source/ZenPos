@@ -62,3 +62,27 @@ it.each([{}, { sale: 'other' }, { amount: '90.00' }, { manual_shortcode: '9999' 
     expect(onConfirmed).toHaveBeenCalledTimes(Object.keys(override).length ? 0 : 1);
   },
 );
+
+it('submits the card portion separately from counted notes and coins at close', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
+  const till = { id: 't1', branch: 'b1', name: 'Restaurant', is_active: true };
+  api.get.mockResolvedValueOnce({ data: [{ ...till, open_session: { id: 's1', opened_by: 'sam' } }] })
+    .mockResolvedValueOnce({ data: [till] });
+  api.post.mockResolvedValueOnce({ data: {
+    id: 's1', card_total: '250.00', counted_cash: '750.00', expected_cash: '750.00',
+    cash_variance: '0.00', closed_at: '2026-12-19T12:00:00Z', till_name: 'Restaurant',
+  } });
+  await act(async () => { view = create(<Shift user={{ username: 'sam' }} />); });
+  act(() => {
+    view.root.findByProps({ 'aria-label': 'Card payments entered as cash (KES)' })
+      .props.onChange({ target: { value: '250.00' } });
+    view.root.findByProps({ placeholder: 'e.g. 12500.00' })
+      .props.onChange({ target: { value: '750.00' } });
+  });
+  expect(view.root.findByProps({ type: 'checkbox' }).props.required).toBe(true);
+  await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  expect(api.post).toHaveBeenCalledWith('/cash-sessions/s1/close/', {
+    card_total: '250.00', counted_cash: '750.00', notes: '',
+  });
+  expect(JSON.stringify(view.toJSON())).toContain('Print closing receipt');
+});

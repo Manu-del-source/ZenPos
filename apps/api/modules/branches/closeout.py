@@ -13,6 +13,7 @@ from .models import CashMovement
 
 MONEY_FIELDS = ("opening_cash", "expected_cash", "counted_cash", "cash_variance")
 MOVEMENT_FILTERS = {
+    "card_total": Q(movements__movement_type="CASH_OUT", movements__source="CARD"),
     "cash_sales": Q(movements__movement_type="CASH_IN", movements__source="SALE"),
     "cash_refunds": Q(movements__movement_type="CASH_OUT", movements__source="REFUND"),
     "manual_in": Q(
@@ -60,6 +61,7 @@ def annotate_movements(sessions):
 def session_row(session):
     zone = organization_zone(session.organization)
     fields = {key: getattr(session, key) for key in (*MONEY_FIELDS, *MOVEMENT_FILTERS)}
+    fields["cash_sales"] -= fields["card_total"]
     return {
         "session_id": str(session.pk),
         "branch": session.branch.name,
@@ -79,7 +81,9 @@ def session_row(session):
 def report_summary(sessions):
     keys = (*MONEY_FIELDS, *MOVEMENT_FILTERS)
     totals = sessions.aggregate(**{f"total_{key}": Sum(key) for key in keys})
-    return {key: str(totals[f"total_{key}"] or Decimal("0.00")) for key in keys}
+    values = {key: totals[f"total_{key}"] or Decimal("0.00") for key in keys}
+    values["cash_sales"] -= values["card_total"]
+    return {key: str(value) for key, value in values.items()}
 
 
 def spreadsheet_text(value):

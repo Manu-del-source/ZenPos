@@ -707,3 +707,70 @@ class TestSessionAudit:
         assert closed.actor_id == supervisor.pk
         assert closed.branch_id == till.branch_id
         assert closed.after["cash_variance"] == "-50.00"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("counted", "variance"), [("199.75", "0.00"), ("189.75", "-10.00")])
+def test_card_declaration_adjusts_drawer_once(
+    cashier, till, product, manager_client, counted, variance
+):
+    from modules.branches.zreports import build_z_snapshot, business_date_for
+
+    client = client_for(cashier)
+    session = CashSession.objects.get(pk=open_session(client, till, "100.00").data["id"])
+    assert make_sale(client, product, till=till, quantity=3).status_code == 201
+    url = f"{SESSIONS_URL}{session.pk}/close/"
+    payload = {"counted_cash": counted, "card_total": "200.25"}
+    result = client.post(url, payload, format="json")
+    assert result.status_code == 200, result.data
+    assert result.data["card_total"] == "200.25"
+    assert result.data["expected_cash"] == "199.75"
+    assert result.data["cash_variance"] == variance
+    assert client.post(url, payload, format="json").status_code == 400
+    adjustment = session.movements.get(source=CashMovement.Source.CARD)
+    assert adjustment.signed_amount == Decimal("-200.25")
+    assert adjustment.created_by == cashier
+    details = manager_client.get(f"{SESSIONS_URL}{session.pk}/reconciliation/")
+    assert details.status_code == 200
+    assert details.data["cash_out_manual"] == "0.00"
+    assert details.data["card_total"] == "200.25"
+    assert details.data["cash_in_sales"] == "99.75"
+    assert details.data["expected_cash"] == "199.75"
+    report = build_z_snapshot(till.branch, business_date_for(till.branch))
+    assert Decimal(report["sales"]["total"]) == Decimal("300.00")
+    assert Decimal(report["cash"]["card_total"]) == Decimal("200.25")
+    assert Decimal(report["cash"]["cash_sales"]) == Decimal("99.75")
+    assert Decimal(report["cash"]["variance"]) == Decimal(variance)
+    assert Decimal(report["sessions"][0]["card_total"]) == Decimal("200.25")
+
+
+@pytest.mark.django_db
+def test_invalid_card_totals_do_not_close_or_adjust_shift(cashier, till, product):
+    client = client_for(cashier)
+    session = CashSession.objects.get(pk=open_session(client, till).data["id"])
+    assert make_sale(client, product, till=till).status_code == 201
+    for value in ("-1", "1.123", "100.01", "nan"):
+        response = client.post(
+            f"{SESSIONS_URL}{session.pk}/close/",
+            {"counted_cash": "2000.00", "card_total": value},
+            format="json",
+        )
+        assert response.status_code == 400, response.data
+        assert "card_total" in response.data
+    session.refresh_from_db()
+    assert session.status == CashSession.Status.OPEN
+    assert not session.movements.filter(source=CashMovement.Source.CARD).exists()
+
+
+@pytest.mark.django_db
+def test_only_the_shift_owner_can_declare_card_receipts(cashier, other_cashier, till, product):
+    client = client_for(cashier)
+    session_id = open_session(client, till).data["id"]
+    assert make_sale(client, product, till=till).status_code == 201
+    response = client_for(other_cashier).post(
+        f"{SESSIONS_URL}{session_id}/close/",
+        {"counted_cash": "2000.00", "card_total": "100.00"},
+        format="json",
+    )
+    assert response.status_code == 403
+    assert CashSession.objects.get(pk=session_id).status == CashSession.Status.OPEN

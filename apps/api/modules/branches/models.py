@@ -202,6 +202,7 @@ class CashMovement(BaseModel):
         MANUAL = "MANUAL", "Manual movement"
         SALE = "SALE", "Cash sale"
         REFUND = "REFUND", "Cash refund"
+        CARD = "CARD", "Card declared at close"
 
     session = models.ForeignKey(
         CashSession,

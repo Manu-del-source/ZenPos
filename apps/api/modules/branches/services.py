@@ -7,7 +7,7 @@ always has an audit row and a rolled-back one leaves none.
 The money rule of this module: the drawer changes only through ``CashMovement``
 rows. ``expected_cash`` is therefore always derivable — opening float plus the
 signed sum of the session's movements — and the close compares that with the
-physical count. The client may supply the physical count and a reason; it can
+physical count. The client may declare card receipts and the physical count but can
 never supply the expected figure.
 """
 
@@ -145,6 +145,7 @@ def session_cash_totals(session: CashSession) -> dict:
     sums = {
         "cash_in_manual": Decimal("0.00"),
         "cash_in_sales": Decimal("0.00"),
+        "card_total": Decimal("0.00"),
         "cash_out_manual": Decimal("0.00"),
         "cash_out_refunds": Decimal("0.00"),
         "cash_drops": Decimal("0.00"),
@@ -159,11 +160,16 @@ def session_cash_totals(session: CashSession) -> dict:
             key = "cash_in_sales" if source == CashMovement.Source.SALE else "cash_in_manual"
             sums[key] += amount
         elif movement_type == CashMovement.Type.CASH_OUT:
+            if source == CashMovement.Source.CARD:
+                sums["card_total"] += amount
+                continue
             key = "cash_out_refunds" if source == CashMovement.Source.REFUND else "cash_out_manual"
             sums[key] += amount
         else:
             sums["cash_drops"] += amount
 
+    # Reclassify the card portion once. It is neither a payout nor a refund.
+    sums["cash_in_sales"] -= sums["card_total"]
     net = (
         sums["cash_in_manual"]
         + sums["cash_in_sales"]
@@ -182,6 +188,7 @@ def close_cash_session(
     session: CashSession,
     actor,
     counted_cash: Decimal,
+    card_total: Decimal = Decimal("0.00"),
     notes: str = "",
     request=None,
 ) -> CashSession:
@@ -198,6 +205,35 @@ def close_cash_session(
         raise ValidationError({"detail": "This session is already closed."})
 
     totals = session_cash_totals(session)
+    if card_total:
+        from modules.payments.models import Payment
+        from modules.sales.models import Sale
+
+        # The float, M-Pesa, manual deposits and voided sales cannot back a declaration.
+        eligible = Payment.objects.filter(
+            sale__cash_session=session,
+            sale__status=Sale.Status.COMPLETED,
+            method=Payment.Method.CASH,
+            status=Payment.Status.COMPLETED,
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+        if card_total < 0 or card_total > min(eligible, totals["cash_in_sales"]):
+            raise ValidationError(
+                {"card_total": "Card total must be within this shift's completed cash sales."}
+            )
+        if card_total > totals["expected_cash"]:
+            raise ValidationError(
+                {"card_total": "Check the card total and cash movements with a supervisor."}
+            )
+        record_cash_movement(
+            session=session,
+            movement_type=CashMovement.Type.CASH_OUT,
+            source=CashMovement.Source.CARD,
+            amount=card_total,
+            reason="Card receipts originally entered as cash, declared at shift close",
+            actor=actor,
+            request=request,
+        )
+        totals = session_cash_totals(session)
     counted = _money(counted_cash)
 
     session.counted_cash = counted

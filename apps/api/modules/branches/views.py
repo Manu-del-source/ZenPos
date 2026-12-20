@@ -275,14 +275,23 @@ class CashSessionViewSet(
         self._assert_session_branch_access(session)
         serializer = CloseCashSessionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if (
+            serializer.validated_data["card_total"]
+            and session.opened_by_id != request.user.pk
+        ):
+            raise PermissionDenied("Only the shift owner can declare card payments.")
         session = close_cash_session(
             session=session,
             actor=request.user,
             counted_cash=serializer.validated_data["counted_cash"],
+            card_total=serializer.validated_data["card_total"],
             notes=serializer.validated_data.get("notes", ""),
             request=request,
         )
-        return Response(CashSessionSerializer(session).data)
+        return Response({
+            **CashSessionSerializer(session).data,
+            "card_total": str(serializer.validated_data["card_total"]),
+        })
 
     @action(detail=True, methods=["post"], url_path="movements")
     def movements(self, request, pk=None):

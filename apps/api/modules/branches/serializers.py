@@ -179,6 +179,13 @@ class RecordCashMovementSerializer(serializers.Serializer):
 
 
 class CloseCashSessionSerializer(serializers.Serializer):
+    card_total = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        min_value=Decimal("0.00"),
+        default=Decimal("0.00"),
+        help_text="Approved card payments entered as cash on this till during this shift.",
+    )
     counted_cash = serializers.DecimalField(
         max_digits=14,
         decimal_places=2,
