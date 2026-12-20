@@ -123,6 +123,9 @@ export default function WorkspaceHeader({ user, home, items, onLogout }) {
         })}
       </nav>
       {current && <span className="workspace-current">{pageLabel(current, roles)}</span>}
+      {home === '/restaurant-orders' && byPath.has(home) && !byPath.has('/pos') && (
+        <NavLink to={home} className="workspace-sale" onClick={close}>Restaurant orders</NavLink>
+      )}
       {byPath.has('/pos') && (
         <NavLink to="/pos" className="workspace-sale" onClick={close}>
           <ShoppingCart size={17} aria-hidden="true" /> New sale

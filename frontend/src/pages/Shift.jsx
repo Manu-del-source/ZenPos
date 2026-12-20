@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Clock3, Wallet, RefreshCw, CheckCircle2, AlertTriangle, Store } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
+import { readStation, stationTills } from '../lib/station';
 import { saveCsv } from '../lib/csvDownload';
 
 const money = (value) => Number(value || 0).toLocaleString('en-KE', {
@@ -10,6 +11,9 @@ const money = (value) => Number(value || 0).toLocaleString('en-KE', {
 });
 
 export default function Shift({ user = {} }) {
+  const station = readStation(user);
+  const stationId = station?.till;
+  const stationBranch = station?.branch;
   const [tills, setTills] = useState([]);
   const [selectedTillId, setSelectedTillId] = useState(() => localStorage.getItem('pos.till') || '');
   const [openingCash, setOpeningCash] = useState('0.00');
@@ -34,7 +38,7 @@ export default function Shift({ user = {} }) {
     setLoadError('');
     try {
       const { data } = await api.get('/tills/', { params: { page_size: 100 }, timeout: 20000 });
-      const available = (data?.results || (Array.isArray(data) ? data : [])).filter((till) => till.is_active);
+      const available = stationTills(data?.results || (Array.isArray(data) ? data : []), user);
       setTills(available);
       const preferred = preferredId || localStorage.getItem('pos.till') || '';
       if (preferred && available.some((till) => String(till.id) === String(preferred))) {
@@ -50,7 +54,7 @@ export default function Shift({ user = {} }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [stationId, stationBranch, user.id]);
 
   useEffect(() => { loadTills(); }, [loadTills]);
 
@@ -78,6 +82,7 @@ export default function Shift({ user = {} }) {
 
   const openShift = async (event) => {
     event.preventDefault();
+    if (selectedTill && !stationTills([selectedTill], user).length) return toast.error('The assigned till changed. Reload this page.');
     if (!selectedTill) return toast.error('Select a till first.');
     setSubmitting(true);
     try {
@@ -145,6 +150,7 @@ export default function Shift({ user = {} }) {
         <div>
           <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-[#FF5938]">Cash control</p>
           <h1 className="text-3xl font-black tracking-tight text-[#171715]">My Shift</h1>
+          {station && <p className="mt-2 font-bold">Restaurant · {station.tillName}</p>}
           <p className="mt-2 max-w-2xl text-sm text-slate-600">Open your till with a counted float, work sales through POS, then close with the physical cash count. ZenPOS calculates the expected amount and variance.</p>
         </div>
         <button type="button" onClick={() => loadTills(selectedTillId)} disabled={loading || submitting} className="btn-secondary flex items-center gap-2">
@@ -169,7 +175,7 @@ export default function Shift({ user = {} }) {
         {!loading && !loadError && tills.length === 0 && (
           <div className="flex items-start gap-3 rounded-xl border border-amber-800/60 bg-amber-500/10 p-4 text-sm text-amber-900">
             <AlertTriangle size={18} className="mt-0.5 shrink-0" />
-            <p>No active till is available for your account. Ask a manager to create a till for your branch and confirm your branch access.</p>
+            <p>{station ? 'Assigned restaurant till unavailable. Ask a manager to check this computer and your branch access.' : 'No active till is available for your account. Ask a manager to create a till for your branch and confirm your branch access.'}</p>
           </div>
         )}
         {tills.length > 0 && (
@@ -205,6 +211,8 @@ export default function Shift({ user = {} }) {
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
             Your POS sales will be assigned to this till while it remains selected. Cash sales and refunds are recorded in the drawer ledger automatically; M-Pesa does not increase the cash drawer.
           </div>
+          {station && user.permissions?.includes('restaurant.orders.view') &&
+            <a href="/restaurant-orders" className="btn-primary inline-flex">Go to restaurant orders</a>}
           <form onSubmit={closeShift} className="space-y-4 border-t border-slate-200 pt-5">
             <h3 className="font-bold text-[#171715]">Close shift</h3>
             <label className="block max-w-sm">

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { readStation } from '../../lib/station';
 import api, { apiError } from '../../services/api';
 
 export const restaurantUnits = (rows) =>
@@ -12,7 +13,10 @@ export const statusText = {
   OPEN: 'Open', SENT: 'Sent to kitchen', READY: 'Ready', SERVED: 'Served', CANCELLED: 'Cancelled',
 };
 
-export function useRestaurantWorkspace(user) {
+export function useRestaurantWorkspace(user, configuring = false) {
+  const station = configuring ? null : readStation(user);
+  const fixedBranch = station ? station.branch || 'invalid' : '';
+  const fixedUnit = station ? station.unit || 'invalid' : '';
   const [branches, setBranches] = useState([]);
   const [units, setUnits] = useState([]);
   const [branch, setBranch] = useState('');
@@ -30,12 +34,15 @@ export function useRestaurantWorkspace(user) {
       const list = rowsOf(data).filter((row) => row.is_active !== false);
       setBranches(list);
       const preferred = list.find((row) => row.id === user?.default_branch);
-      setBranch(preferred?.id || list[0]?.id || '');
+      if (fixedBranch && !list.some(row => row.id === fixedBranch)) {
+        setBranch('');
+        setError('The assigned restaurant branch is unavailable. Ask a manager to check this computer.');
+      } else setBranch(fixedBranch || preferred?.id || list[0]?.id || '');
     }).catch((err) => {
       if (!cancelled) setError(apiError(err, 'Could not load branches.'));
     }).finally(() => { if (!cancelled) setLoadingBranches(false); });
     return () => { cancelled = true; };
-  }, [user?.id, user?.default_branch]);
+  }, [user?.id, user?.default_branch, fixedBranch]);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,12 +58,14 @@ export function useRestaurantWorkspace(user) {
       if (cancelled) return;
       const list = restaurantUnits(rowsOf(data)).filter((row) => row.branch === branch);
       setUnits(list);
-      setUnit(list[0]?.id || '');
+      if (fixedUnit && !list.some(row => row.id === fixedUnit)) {
+        setError('The assigned restaurant department is unavailable. Ask a manager to check this computer.');
+      } else setUnit(fixedUnit || list[0]?.id || '');
     }).catch((err) => {
       if (!cancelled) setError(apiError(err, 'Could not load restaurant departments.'));
     }).finally(() => { if (!cancelled) setLoadingUnits(false); });
     return () => { cancelled = true; };
-  }, [branch]);
+  }, [branch, fixedUnit]);
 
   const changeBranch = (value) => {
     setUnit('');
@@ -64,7 +73,7 @@ export function useRestaurantWorkspace(user) {
     setBranch(value);
   };
 
-  return { branches, units, branch, unit, changeBranch, setUnit, error,
+  return { station, branches, units, branch, unit, changeBranch, setUnit, error,
     loading: loadingBranches || loadingUnits };
 }
 
@@ -75,7 +84,7 @@ export function WorkspacePicker({ workspace, locked = false }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-bold text-slate-500">
           Branch
-          <select className="input mt-1 w-full" value={branch} disabled={locked || loading}
+          <select className="input mt-1 w-full" value={branch} disabled={!!workspace.station || locked || loading}
             onChange={(event) => changeBranch(event.target.value)}>
             <option value="">Choose branch</option>
             {branches.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
@@ -83,13 +92,14 @@ export function WorkspacePicker({ workspace, locked = false }) {
         </label>
         <label className="text-xs font-bold text-slate-500">
           Department
-          <select className="input mt-1 w-full" value={unit} disabled={locked || loading || !branch}
+          <select className="input mt-1 w-full" value={unit} disabled={!!workspace.station || locked || loading || !branch}
             onChange={(event) => setUnit(event.target.value)}>
             <option value="">Choose restaurant</option>
             {units.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
           </select>
         </label>
       </div>
+      {workspace.station && <p className="mt-3 text-sm font-bold">Restaurant till · {workspace.station.tillName}</p>}
       {error && <p role="alert" className="mt-3 text-sm text-red-500">{error}</p>}
       {!loading && !error && !unit && <p className="mt-3 text-sm text-slate-500">No active restaurant or café department at this branch.</p>}
       {locked && <p className="mt-3 text-xs text-slate-500">Finish or clear the current order before changing departments.</p>}

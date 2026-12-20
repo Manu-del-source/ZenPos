@@ -80,3 +80,31 @@ it('edits a recipe in the selected department with decimal ingredient quantities
     ingredients: [{ ingredient: rice.id, quantity: '0.250' }],
   });
 });
+
+it('registers a new restaurant till without assigning it until the manager confirms', async () => {
+  const storage = new Map();
+  vi.stubGlobal('window', {
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key),
+    },
+    dispatchEvent: vi.fn(),
+  });
+  try {
+    const manager = { ...user, permissions: ['restaurant.setup.manage', 'tills.manage'] };
+    await act(async () => { view = create(<RestaurantSetup user={manager} />); });
+    act(() => change('New till name', 'Restaurant 01'));
+    api.post.mockResolvedValueOnce({ data: { id: 't-1', name: 'Restaurant 01', branch: branch.id, is_active: true } });
+    const form = view.root.findAllByType('form').find(node => node.findAllByProps({ 'aria-label': 'New till name' }).length);
+    await act(async () => { await form.props.onSubmit({ preventDefault() {} }); });
+    expect(api.post).toHaveBeenCalledWith('/tills/', { branch: branch.id, name: 'Restaurant 01', is_active: true });
+    expect(storage.size).toBe(0);
+    expect(view.root.findByProps({ 'aria-label': 'Restaurant till' }).props.value).toBe('t-1');
+    const save = view.root.findAllByType('button').find(node => node.children.includes('Use this restaurant till'));
+    act(() => save.props.onClick());
+    expect(JSON.parse([...storage.values()][0])).toMatchObject({ branch: branch.id, unit: unit.id, till: 't-1' });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

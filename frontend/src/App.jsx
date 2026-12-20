@@ -34,6 +34,7 @@ import SuperAdmin from './pages/SuperAdmin';
 import RestaurantSetup from './pages/RestaurantSetup';
 import RestaurantOrders from './pages/RestaurantOrders';
 import KitchenDisplay from './pages/KitchenDisplay';
+import { stationHome } from './lib/station';
 import { restaurantEnabled } from './lib/restaurantAccess';
 import { logout } from './services/api';
 import useOfflineSync from './hooks/useOfflineSync';
@@ -88,6 +89,8 @@ const allowsNavigation = (user, item) => {
 
 /** The first screen this account may actually open. */
 export const homePath = (user) => {
+  const station = stationHome(user);
+  if (station) return station;
   const roleNames = Array.isArray(user?.roles) ? user.roles : [];
   if ((roleNames.includes('HR_MANAGER') || roleNames.includes('MANAGER')) &&
       (can(user, 'reports.view') || can(user, 'users.manage'))) return '/dashboard';
@@ -153,7 +156,9 @@ const AppLayout = ({ token, user, handleLogout }) => {
     );
   }
 
-  const items = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].filter((item) => allowsNavigation(user, item));
+  const station = stationHome(user);
+  const items = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].filter((item) =>
+    allowsNavigation(user, item) && !(station && item.to === '/pos'));
 
   return (
     <div className="zen-app-shell min-h-screen text-[#171715]">
@@ -167,7 +172,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
       <div className="zen-main">
         <main className="zen-page min-h-[calc(100vh-4rem)]">
           <Routes>
-            <Route path="/pos" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.create"><POS /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/pos" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.create">{station ? <Navigate to={station} replace /> : <POS />}</PermissionRoute></ProtectedRoute>} />
             <Route path="/shift" element={<ProtectedRoute><PermissionRoute user={user} permission="cash.open"><Shift user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/inventory" element={<ProtectedRoute><PermissionRoute user={user} permission={['inventory.view', 'products.view']}><Inventory user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/suppliers" element={<ProtectedRoute><PermissionRoute user={user} permission={["purchases.view", "purchases.create"]}><Suppliers /></PermissionRoute></ProtectedRoute>} />

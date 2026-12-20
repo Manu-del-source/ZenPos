@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../../services/api';
+import { checkoutTills } from '../../lib/station';
 import SaleReceipt from '../SaleReceipt';
 import ManualMpesaPayment from '../ManualMpesaPayment';
 import { hasPermission } from '../../lib/restaurantAccess';
@@ -215,6 +216,10 @@ function BillCheckout({ order, bill, user, tills, till, setTill, refresh, disabl
     inFlight.current = true;
     setBusy(true);
     try {
+      if (!checkoutTills(tills, user, order.branch).some(row => row.id === till)) {
+        toast.error('Open your assigned till and reload the order before payment.');
+        return;
+      }
       const payload = { till, payment_method: method };
       if (order.revision !== undefined) payload.revision = order.revision;
       if (method === 'CASH') payload.cash_received = cash;
@@ -495,11 +500,12 @@ export default function RestaurantBilling({ order, user, refresh, disabled }) {
     if (!open || billing.status !== 'UNBILLED' || billing.split) return undefined;
     let disposed = false;
     setTillError('');
+    setTills([]);
+    setTill('');
     api.get('/tills/', { params: { branch: order.branch, page_size: 100 } })
       .then(({ data }) => {
         if (disposed) return;
-        const available = rowsOf(data).filter((row) => row.branch === order.branch &&
-          row.is_active && row.open_session?.opened_by === user.username);
+        const available = checkoutTills(rowsOf(data), user, order.branch);
         setTills(available);
         setTill(available[0]?.id || '');
         if (!available.length) setTillError('Open your own till shift at this branch first.');
@@ -512,11 +518,12 @@ export default function RestaurantBilling({ order, user, refresh, disabled }) {
   useEffect(() => {
     if (!splitBills.length) return undefined;
     let disposed = false;
+    setTills([]);
+    setTill('');
     api.get('/tills/', { params: { branch: order.branch, page_size: 100 } })
       .then(({ data }) => {
         if (disposed) return;
-        const available = rowsOf(data).filter((row) => row.branch === order.branch &&
-          row.is_active && row.open_session?.opened_by === user.username);
+        const available = checkoutTills(rowsOf(data), user, order.branch);
         setTills(available);
         setTill(available[0]?.id || '');
       }).catch(() => { /* the checkout form surfaces the missing till */ });
@@ -540,6 +547,10 @@ export default function RestaurantBilling({ order, user, refresh, disabled }) {
   const createBill = (event) => {
     event.preventDefault();
     return run(async () => {
+      if (!checkoutTills(tills, user, order.branch).some(row => row.id === till)) {
+        toast.error('Open your assigned till and reload the order before payment.');
+        return;
+      }
       const payload = { till, payment_method: method };
       if (order.revision !== undefined) payload.revision = order.revision;
       if (method === 'CASH') payload.cash_received = cash;

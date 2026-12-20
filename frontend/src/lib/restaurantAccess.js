@@ -1,3 +1,5 @@
+import { stationHome } from './station';
+
 export const restaurantEnabled = (user) =>
   Boolean(user?.organization && !user?.is_superuser &&
     ['RESTAURANT', 'HYBRID'].includes(user?.business_type));
@@ -8,6 +10,8 @@ export const hasPermission = (user, code) =>
 export const restaurantRole = (name) => ['WAITER', 'KITCHEN_STAFF'].includes(name);
 
 export const loginDestination = (user) => {
+  const station = stationHome(user);
+  if (station) return station;
   const roles = user?.roles || [];
   if (roles.includes('HR_MANAGER') || roles.includes('MANAGER')) return '/dashboard';
   if (restaurantEnabled(user) && !hasPermission(user, 'sales.create')) {
