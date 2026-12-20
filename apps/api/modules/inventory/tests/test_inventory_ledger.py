@@ -14,10 +14,15 @@ ADJUSTMENTS_URL = "/api/v2/adjustments/"
 
 
 class TestLedgerIsAppendOnly:
-    def test_list_requires_inventory_view(self, api_client, cashier):
-        api_client.force_authenticate(user=cashier)
-        # Cashiers hold inventory.view.
-        assert api_client.get(MOVEMENTS_URL).status_code == 200
+    @pytest.mark.parametrize(
+        "url",
+        [MOVEMENTS_URL, ADJUSTMENTS_URL, "/api/v2/stock-counts/", "/api/v2/transfers/"],
+    )
+    def test_cashier_has_no_stock_workspace_access(self, authenticated_client, url):
+        assert authenticated_client.get(url).status_code == 403
+
+    def test_manager_can_read_ledger(self, manager_client):
+        assert manager_client.get(MOVEMENTS_URL).status_code == 200
 
     def test_create_is_not_allowed(self, supervisor_client):
         assert supervisor_client.post(MOVEMENTS_URL, {}, format="json").status_code == 405
@@ -45,9 +50,7 @@ class TestLedgerIsAppendOnly:
     def test_anonymous_list_rejected(self, api_client):
         assert api_client.get(MOVEMENTS_URL).status_code in (401, 403)
 
-    def test_rival_cannot_read_movements(
-        self, supervisor_client, product, rival_client
-    ):
+    def test_rival_cannot_read_movements(self, supervisor_client, product, rival_client):
         supervisor_client.post(
             ADJUSTMENTS_URL,
             {"product": product.id, "quantity": 1, "type": "ADJUST", "notes": "x"},

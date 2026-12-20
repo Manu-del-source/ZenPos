@@ -83,6 +83,66 @@ it('kitchen staff receive preparation tickets and mark them ready without prices
   expect(view.root.findAllByType('button').some((button) => button.children.includes('Mark ready'))).toBe(false);
 });
 
+const restaurantCashier = {
+  ...user, roles: ['CASHIER'], username: 'cashier',
+  permissions: ['restaurant.orders.view', 'sales.create', 'sales.view', 'cash.open'],
+  cashier_station: { branch: branch.id, unit: unit.id, unitName: unit.name, till: 'till1', tillName: 'Restaurant Till 01', restaurant: true },
+};
+const served = {
+  id: 'order-a', order_number: 'ORD-A', branch: branch.id, status: 'SERVED', table_reference: 'Table 4',
+  total_amount: '100.00', billing: { status: 'UNBILLED' },
+  items: [
+    { id: 1, product_name: 'Tea', quantity: 2, line_total: '100.00' },
+    { id: 2, product_name: 'Coffee', quantity: 1, preparation_status: 'CANCELLED' },
+  ],
+};
+
+function queueFixture(getRows) {
+  api.get.mockImplementation(async (path, options) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/restaurant-orders/') return paginated(getRows(options.params));
+    return paginated([]);
+  });
+}
+
+it('uses the assigned restaurant and searches within the selected department and status', async () => {
+  queueFixture(params => params.search === 'T9' ? [] : [served]);
+  await act(async () => { view = create(<RestaurantOrders user={restaurantCashier} />); });
+  expect(view.root.findAllByProps({ 'aria-label': 'Branch' })).toHaveLength(0);
+  expect(view.root.findAllByProps({ 'aria-label': 'Department' })).toHaveLength(0);
+  expect(JSON.stringify(view.toJSON())).toContain('Restaurant Till 01');
+  expect(view.root.findByProps({ className: 'rt-lines' }).findByType('h3').findByType('span').children).toEqual(['2']);
+  await act(async () => view.root.findByProps({ 'aria-label': 'Filter order status' }).props.onChange({ target: { value: 'SERVED' } }));
+  act(() => view.root.findByProps({ 'aria-label': 'Search table or order number' }).props.onChange({ target: { value: ' T9 ' } }));
+  expect(view.root.findAllByType('button').find(button => button.children.includes('Checkout')).props.disabled).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(api.get).toHaveBeenLastCalledWith('/restaurant-orders/', { params: {
+    business_unit: unit.id, status: 'SERVED', search: 'T9', page: 1, page_size: 24,
+  } });
+  expect(JSON.stringify(view.toJSON())).toContain('No matching orders');
+  expect(view.root.findAllByType('button').some(button => button.children.includes('Checkout'))).toBe(false);
+});
+
+it('pins the selected bill across refresh and never substitutes another table if it disappears', async () => {
+  const incoming = { ...served, id: 'order-b', table_reference: 'Table 9', order_number: 'ORD-B' };
+  let rows = [served];
+  queueFixture(() => rows);
+  await act(async () => { view = create(<RestaurantOrders user={restaurantCashier} />); });
+  const bill = () => JSON.stringify(view.root.findByProps({ className: 'rt-summary' }).findByType('h2').children);
+  expect(bill()).toContain('Table 4');
+  rows = [incoming, served];
+  await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+  expect(bill()).toContain('Table 4');
+  rows = [incoming];
+  await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+  expect(JSON.stringify(view.toJSON())).toContain('Order no longer listed');
+  expect(view.root.findAllByType('button').some(button => button.children.includes('Checkout'))).toBe(false);
+  act(() => view.root.findByProps({ className: 'rt-row' }).props.onClick());
+  expect(bill()).toContain('Table 9');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
 it('cashier settles served order from the saved bill and can recover the paid receipt', async () => {
   const cashier = { ...user, username: 'cashier', permissions: ['restaurant.orders.view', 'sales.create', 'sales.view'] };
   let billing = { status: 'UNBILLED' };

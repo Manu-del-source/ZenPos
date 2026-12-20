@@ -617,8 +617,8 @@ export default function RestaurantBilling({ order, user, refresh, disabled }) {
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-slate-200 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="restaurant-payment space-y-3 rounded-lg border border-slate-200 p-3">
+      <div className="restaurant-payment-actions flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className={`text-sm font-bold ${billing.status === 'PAID' ? 'text-emerald-600' : 'text-slate-500'}`}>
             {labels[billing.status] || 'Check billing status'}
@@ -630,19 +630,19 @@ export default function RestaurantBilling({ order, user, refresh, disabled }) {
             {receipt ? 'Hide receipt' : 'View receipt'}
           </button>}
         {billing.status === 'UNBILLED' && canCheckout && order.status === 'SERVED' &&
-          <button type="button" className="btn-primary" disabled={disabled || busy} onClick={() => setOpen((value) => !value)}>
+          <button type="button" className="btn-primary" disabled={disabled || busy} onClick={() => { setSplitting(false); setOpen((value) => !value); }}>
             {open ? 'Close checkout' : 'Checkout'}
           </button>}
         {billing.status === 'UNBILLED' && canCheckout && order.status === 'SERVED' &&
           <button type="button" className="btn-secondary" disabled={disabled || busy}
-            onClick={() => setSplitting((value) => !value)}>
+            onClick={() => { setOpen(false); setSplitting((value) => !value); }}>
             {splitting ? 'Close split' : 'Split bill'}
           </button>}
       </div>
       {splitting && billing.status === 'UNBILLED' && canCheckout && order.status === 'SERVED' &&
         <SplitBuilder order={order} refresh={refresh} disabled={disabled || busy} />}
       {open && billing.status === 'UNBILLED' && canCheckout && order.status === 'SERVED' &&
-        <form className="space-y-3" onSubmit={createBill}>
+        <form className="restaurant-checkout space-y-3" onSubmit={createBill}>
           <label className="block text-xs font-bold">Open till
             <select aria-label="Billing till" className="input mt-1 w-full" value={till} required disabled={busy}
               onChange={(event) => setTill(event.target.value)}>
@@ -658,13 +658,13 @@ export default function RestaurantBilling({ order, user, refresh, disabled }) {
               <option value="SPLIT">Split (cash + M-Pesa)</option>
             </select>
           </label>
-          <div className="flex justify-between font-bold"><span>Bill total</span><span>{money(total)}</span></div>
+          <div className="restaurant-amount flex justify-between font-bold"><span>Bill total</span><span>{money(total)}</span></div>
           {method === 'CASH' && <>
             <label className="block text-xs font-bold">Cash received
               <input aria-label="Restaurant cash received" className="input mt-1 w-full" type="number" min={total} step="0.01"
                 value={cash} required disabled={busy} onChange={(event) => setCash(event.target.value)} />
             </label>
-            <div className="flex justify-between text-sm"><span>Change</span><strong>{money(Math.max(0, Number(cash) - total))}</strong></div>
+            <div className="restaurant-change flex justify-between text-sm"><span>Change</span><strong>{money(Math.max(0, Number(cash) - total))}</strong></div>
           </>}
           {method === 'MPESA' && !Number.isInteger(total) &&
             <p className="text-sm text-red-500">M-Pesa billing requires a whole-shilling total. Use cash or split tender.</p>}

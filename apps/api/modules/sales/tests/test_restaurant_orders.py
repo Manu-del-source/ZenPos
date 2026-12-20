@@ -51,6 +51,21 @@ def test_exact_retry_returns_same_order(manager_client, restaurant_units, produc
     assert RestaurantOrder.objects.count() == 1
 
 
+def test_cashier_order_search_respects_branch_and_status(
+    manager_client, cashier, restaurant_units, product
+):
+    own, other = restaurant_units
+    created = manager_client.post(URL, payload(own, product), format="json")
+    foreign = manager_client.post(URL, payload(other, product, "other-order"), format="json")
+    assert created.status_code == foreign.status_code == 201
+    manager_client.force_authenticate(user=cashier)
+    for search in ("t1", created.data["order_number"]):
+        results = manager_client.get(URL, {"search": search}).data["results"]
+        assert [row["id"] for row in results] == [created.data["id"]]
+    assert manager_client.get(URL, {"search": "missing"}).data["count"] == 0
+    assert manager_client.get(URL, {"search": "T1", "status": "SERVED"}).data["count"] == 0
+
+
 def test_retry_with_different_order_is_rejected(manager_client, restaurant_units, product):
     first = manager_client.post(URL, payload(restaurant_units[0], product), format="json")
     changed = manager_client.post(
@@ -167,6 +182,8 @@ def test_waiter_kitchen_cashier_have_separate_authority(
     assert api_client.post(f"{order_url}serve/", {}, format="json").status_code == 403
 
     api_client.force_authenticate(user=cashier)
+    assert api_client.get("/api/v2/products/").status_code == 403
+    assert api_client.get("/api/v2/inventory-movements/").status_code == 403
     assert api_client.get(URL).status_code == 200
     assert api_client.post(URL, payload(own, product, "cashier"), format="json").status_code == 403
     assert api_client.post(f"{order_url}serve/", {}, format="json").status_code == 403

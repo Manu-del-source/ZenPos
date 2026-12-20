@@ -147,7 +147,7 @@ class TestStockCountValidation:
     def test_counting_more_than_the_adjust_permission_allows_is_refused(
         self, authenticated_client, branch, product
     ):
-        """A cashier may read stock, not post corrections to it."""
+        """A cashier cannot post stock corrections."""
         response = _post_count(authenticated_client, branch, [_count_for(product, "38")])
         assert response.status_code == 403
 

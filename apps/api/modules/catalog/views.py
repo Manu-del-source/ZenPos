@@ -5,11 +5,12 @@ from django.db.models.functions import Coalesce
 from django.http import StreamingHttpResponse
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
-from modules.accounts.permissions import user_has_permission_at_branch
+from modules.accounts.permissions import user_has_permission, user_has_permission_at_branch
+from modules.accounts.stations import restaurant, station
 from modules.branches.models import Branch
 from modules.core.mixins import OrganizationScopedMixin
 from modules.inventory.models import BranchStock
@@ -58,6 +59,8 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     required_permissions = CATALOGUE_VIEW
     required_permissions_by_action = {
         **CATALOGUE_WRITE_PERMISSIONS,
+        # Search checks either scan or catalogue permission, then the specific branch.
+        "search": (),
         "import_csv": ("products.view", "products.create"),
         "export_csv": ("products.view", "products.update"),
         "low_stock": ("products.view", "inventory.view"),
@@ -197,35 +200,84 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
         return queryset.filter(organization=organization)
 
+    def _scan_access(self):
+        """Check station and branch before resolving even an unknown barcode."""
+        user = self.request.user
+        branch_id = self.request.query_params.get("branch")
+        assigned = station(user)
+        if assigned:
+            if restaurant(assigned) or (branch_id and str(assigned.branch_id) != branch_id):
+                raise PermissionDenied("Use the barcode register at your assigned branch.")
+            branch_id = assigned.branch_id
+        if not branch_id and not user_has_permission_at_branch(user, "products.view", None):
+            branch_id = (
+                user.branch_access.filter(is_default=True)
+                .values_list("branch_id", flat=True)
+                .first()
+            )
+            if not branch_id:
+                raise PermissionDenied("Select a branch to scan a barcode.")
+
+        branch = None
+        if branch_id:
+            branches = Branch.objects.filter(is_active=True)
+            if not user.is_superuser:
+                branches = branches.filter(organization=self.get_organization())
+            branch = get_object_or_404(branches, pk=branch_id)
+            allowed = set(user.branch_access.values_list("branch_id", flat=True))
+            if not user.is_superuser and allowed and branch.pk not in allowed:
+                raise PermissionDenied("You are not posted to this branch.")
+        scope = branch.pk if branch else None
+        browse = user_has_permission_at_branch(user, "products.view", scope)
+        if not browse and not user_has_permission_at_branch(user, "products.scan", scope):
+            raise PermissionDenied("You cannot scan products at this branch.")
+        return branch, browse
+
+    def _scan_response(self, product, branch, browse, quantity=None):
+        if branch and branch.organization_id != product.organization_id:
+            raise NotFound("Product not found.")
+        data = ProductSerializer(product).data
+        if not browse:
+            # Allowlist the fields needed for the cart. Keep costs, reorder levels,
+            # other labels and organization-wide inventory out of the scan response.
+            fields = (
+                "id",
+                "name",
+                "sku",
+                "price",
+                "is_active",
+                "track_inventory",
+                "unit_abbreviation",
+                "unit_allows_fraction",
+                "tax_rate_name",
+                "tax_rate_rate",
+                "tax_rate_is_inclusive",
+                "sale_by_weight",
+            )
+            data = {field: data[field] for field in fields if field in data}
+        if quantity is not None:
+            data["scan_quantity"] = format(quantity, "f")
+        if product.track_inventory:
+            data["stock_level"] = str(available_for_sale(product, branch))
+        return Response(data)
+
     @action(detail=False, methods=["get"])
     def search(self, request):
         """Resolve a scanned barcode to a single product."""
+        if not any(
+            user_has_permission(request.user, code) for code in ("products.scan", "products.view")
+        ):
+            raise PermissionDenied("Barcode lookup is not permitted.")
         barcode = request.query_params.get("barcode", "").strip()
         if barcode:
+            branch, browse = self._scan_access()
             match = (
                 self._barcode_queryset()
                 .filter(barcode=barcode, product__is_active=True, product__deleted_at__isnull=True)
                 .first()
             )
             if match:
-                branch = None
-                branch_id = request.query_params.get("branch")
-                if branch_id:
-                    branch = get_object_or_404(
-                        Branch,
-                        pk=branch_id,
-                        organization=match.product.organization,
-                        is_active=True,
-                    )
-                    allowed = set(request.user.branch_access.values_list("branch_id", flat=True))
-                    if not request.user.is_superuser and allowed and branch.pk not in allowed:
-                        raise PermissionDenied("You are not posted to this branch.")
-                    if not user_has_permission_at_branch(request.user, "products.view", branch.pk):
-                        raise PermissionDenied("You cannot view products at this branch.")
-                data = ProductSerializer(match.product).data
-                if match.product.track_inventory:
-                    data["stock_level"] = str(available_for_sale(match.product, branch))
-                return Response(data)
+                return self._scan_response(match.product, branch, browse)
 
             organization = self.get_organization()
             fmt = (
@@ -276,32 +328,7 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
                             quantity = quantity.quantize(
                                 Decimal(1).scaleb(-fmt.quantity_decimal_places)
                             )
-                            branch = None
-                            branch_id = request.query_params.get("branch")
-                            if branch_id:
-                                branch = get_object_or_404(
-                                    Branch, pk=branch_id, organization=organization, is_active=True
-                                )
-                                allowed = set(
-                                    request.user.branch_access.values_list("branch_id", flat=True)
-                                )
-                                if (
-                                    not request.user.is_superuser
-                                    and allowed
-                                    and branch.pk not in allowed
-                                ):
-                                    raise PermissionDenied("You are not posted to this branch.")
-                                if not user_has_permission_at_branch(
-                                    request.user, "products.view", branch.pk
-                                ):
-                                    raise PermissionDenied(
-                                        "You cannot view products at this branch."
-                                    )
-                            data = ProductSerializer(product).data
-                            data["scan_quantity"] = format(quantity, "f")
-                            if product.track_inventory:
-                                data["stock_level"] = str(available_for_sale(product, branch))
-                            return Response(data)
+                            return self._scan_response(product, branch, browse, quantity)
 
         return Response(
             {"detail": "Product not found."},

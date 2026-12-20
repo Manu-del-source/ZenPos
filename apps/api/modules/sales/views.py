@@ -550,6 +550,12 @@ class RestaurantOrderViewSet(
             except ValueError as exc:
                 raise ValidationError({"business_unit": "Invalid business unit."}) from exc
             queryset = queryset.filter(business_unit_id=unit_id)
+        if self.action == "list":
+            search = self.request.query_params.get("search", "").strip()
+            if search:
+                queryset = queryset.filter(
+                    Q(order_number__icontains=search) | Q(table_reference__icontains=search)
+                )
         return queryset
 
     @action(detail=False, methods=["get"])
@@ -830,9 +836,7 @@ class RestaurantOrderViewSet(
                 raise ValidationError({"detail": "This order is billed or cancelled."})
             item = self._lock_line(order, item_id)
             if item.preparation_status != statuses.READY:
-                raise ValidationError(
-                    {"detail": f"Cannot serve a {item.preparation_status} item."}
-                )
+                raise ValidationError({"detail": f"Cannot serve a {item.preparation_status} item."})
             now = timezone.now()
             item.preparation_status = statuses.SERVED
             item.served_at = now
@@ -961,9 +965,7 @@ class RestaurantOrderViewSet(
         with transaction.atomic():
             # Same lock the create path holds, so two transfers/create races
             # on the same department serialize on one row.
-            unit = BusinessUnit.objects.select_for_update().get(
-                pk=visible.business_unit_id
-            )
+            unit = BusinessUnit.objects.select_for_update().get(pk=visible.business_unit_id)
             order = RestaurantOrder.objects.select_for_update().get(pk=visible.pk)
             require_order_revision(order, request.data)
             if order.sale_id is not None:
@@ -971,9 +973,7 @@ class RestaurantOrderViewSet(
                     {"detail": "A billed order cannot be moved. Settle or void the bill first."}
                 )
             if order.bills.filter(sale__isnull=False).exists():
-                raise ValidationError(
-                    {"detail": "A partially billed order cannot be moved."}
-                )
+                raise ValidationError({"detail": "A partially billed order cannot be moved."})
             if order.status == RestaurantOrder.Status.CANCELLED:
                 raise ValidationError({"detail": "This order is cancelled."})
             if order.order_type != RestaurantOrder.OrderType.DINE_IN:
@@ -1037,10 +1037,7 @@ class RestaurantOrderViewSet(
             active = list(active_order_items(order))
             if (
                 order.status != RestaurantOrder.Status.SERVED
-                or any(
-                    line.preparation_status != RestaurantOrder.Status.SERVED
-                    for line in active
-                )
+                or any(line.preparation_status != RestaurantOrder.Status.SERVED for line in active)
                 or not active
             ):
                 raise ValidationError(
@@ -1090,8 +1087,7 @@ class RestaurantOrderViewSet(
                 raise ValidationError(
                     {
                         "detail": (
-                            "A bill with a sale cannot be cleared. Settle or void its "
-                            "sale first."
+                            "A bill with a sale cannot be cleared. Settle or void its sale first."
                         )
                     }
                 )
@@ -1141,10 +1137,7 @@ class RestaurantOrderViewSet(
             lines = list(active_order_items(order).order_by("id"))
             if (
                 order.status != RestaurantOrder.Status.SERVED
-                or any(
-                    line.preparation_status != RestaurantOrder.Status.SERVED
-                    for line in lines
-                )
+                or any(line.preparation_status != RestaurantOrder.Status.SERVED for line in lines)
                 or not lines
             ):
                 raise ValidationError({"detail": "Mark all order items served before checkout."})

@@ -67,6 +67,7 @@ def _ensure_system_roles_seeded() -> None:
         ("0012_expense_permissions", "grant_expense_permissions"),
         ("0020_restaurant_permissions", "seed_restaurant_permissions"),
         ("0021_restaurant_setup_permission", "seed_restaurant_setup"),
+        ("0023_cashier_scan_access", "restrict_cashier"),
     )
     for module_name, function_name in seed_steps:
         module = importlib.import_module(f"modules.accounts.migrations.{module_name}")
@@ -341,5 +342,3 @@ def customer(db, organization):
         name="Jane Wanjiru",
         phone="0722000001",
     )
-
-
