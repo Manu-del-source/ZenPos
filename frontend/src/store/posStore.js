@@ -32,7 +32,8 @@ export const usePOSStore = create((set, get) => ({
       set({
         cart: cart.map((item) =>
           item.id === product.id
-            ? { ...item, quantity: (toMilli(item.quantity) + toMilli(normalized)) / 1000 }
+            ? { ...item, registerBarcode: product.registerBarcode ?? item.registerBarcode,
+                quantity: (toMilli(item.quantity) + toMilli(normalized)) / 1000 }
             : item,
         ),
       });
@@ -73,6 +74,9 @@ export const usePOSStore = create((set, get) => ({
   },
 
   clearCart: () => set({ cart: [] }),
+
+  // Swap only after every held line has been resolved against current stock.
+  resumeCart: (cart) => set({ cart }),
 
   getQuantityFor: (id) => get().cart.find((item) => item.id === id)?.quantity || 0,
 

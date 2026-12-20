@@ -23,7 +23,7 @@ function pageLabel(item, roles) {
   return item.label;
 }
 
-export default function WorkspaceHeader({ user, home, items, onLogout }) {
+export default function WorkspaceHeader({ user, home, items, onLogout, registerRef }) {
   const { pathname } = useLocation();
   const [open, setOpen] = useState(null);
   const [mobile, setMobile] = useState(false);
@@ -90,6 +90,7 @@ export default function WorkspaceHeader({ user, home, items, onLogout }) {
         <span aria-hidden="true">Z</span>
         <strong>Zen<span>POS</span></strong>
       </Link>
+      {registerRef && <div className="workspace-register" ref={registerRef} onClick={close} />}
       <nav id="workspace-nav" aria-label="Workspace" className={mobile ? 'is-open' : ''}>
         {sections.map(({ name, links }) => {
           if (links.length === 1) {

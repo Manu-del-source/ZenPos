@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Barcode, CheckCircle2, ChevronLeft, CloudOff, Minus,
-  Package, Plus, Printer, RefreshCw, ShoppingCart, Smartphone, Trash2, UserRound, Wallet, X,
+  AlertTriangle, Banknote, CheckCircle2, ChevronLeft, CloudOff, Keyboard, Minus,
+  Package, Plus, Printer, RefreshCw, ScanBarcode, ShoppingBag, Smartphone, Store, Trash2, Wallet, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import qz from 'qz-tray';
 import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
+import RegisterActions, { RegisterDialog } from '../components/RegisterActions';
+import { heldKey } from '../lib/heldSales';
+import './Register.css';
 import ReceiptPrinter from '../components/ReceiptPrinter';
 import SaleReceipt from '../components/SaleReceipt';
 import ManualMpesaPayment, { useManualMpesaAccounts } from '../components/ManualMpesaPayment';
@@ -18,7 +21,6 @@ const money = (value) => Number(value || 0).toLocaleString('en-KE', {
   maximumFractionDigits: 2,
 });
 
-const CUSTOMER_PAGE_SIZE = 200;
 const MPESA_POLL_INTERVAL_MS = 2000;
 const MPESA_POLL_ATTEMPTS = 30;
 const newClientReference = () => {
@@ -35,29 +37,23 @@ const Shortcuts = ({ open, onClose }) => {
   const rows = [
     ['F1', 'Show this list'],
     ['F2', 'Focus barcode box'],
-    ['Enter', 'Add barcode; on empty input review checkout'],
+    ['Enter', 'Add barcode or review sale if empty'],
     ['F3', 'Take cash payment'],
-    ['F4', 'Send an M-Pesa STK push'],
-    ['F8', 'Confirm the payment on screen'],
+    ['F4', 'Open M-Pesa payment'],
+    ['F8', 'Open checkout, confirm payment or print a saved receipt'],
     ['Esc', 'Go back one step'],
   ];
   return (
-    <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/80 p-4" role="dialog">
-      <div className="panel w-full max-w-md">
-        <div className="panel-header">
-          <h2 className="panel-title">Keyboard shortcuts</h2>
-          <button className="btn-secondary !px-3" onClick={onClose} aria-label="Close"><X size={16} /></button>
-        </div>
-        <dl className="divide-y divide-slate-200">
-          {rows.map(([key, label]) => (
-            <div key={key} className="flex items-center justify-between px-5 py-3">
-              <dt className="text-sm text-slate-700">{label}</dt>
-              <dd><kbd className="kbd">{key}</kbd></dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    </div>
+    <RegisterDialog title="Keyboard shortcuts" close={onClose}>
+      <dl className="divide-y divide-slate-200">
+        {rows.map(([key, label]) => (
+          <div key={key} className="flex items-center justify-between gap-3 py-3">
+            <dt className="text-sm text-slate-700">{label}</dt>
+            <dd><kbd className="kbd">{key}</kbd></dd>
+          </div>
+        ))}
+      </dl>
+    </RegisterDialog>
   );
 };
 
@@ -134,7 +130,7 @@ const OfflineBanner = ({ online, queued, conflicts, history, corruptWarning, onR
   );
 };
 
-export default function POS() {
+export default function POS({ registerBar } = {}) {
   const cart = usePOSStore((state) => state.cart);
   const addToCart = usePOSStore((state) => state.addToCart);
   const setQuantity = usePOSStore((state) => state.setQuantity);
@@ -161,16 +157,16 @@ export default function POS() {
   const [searchTerm, setSearchTerm] = useState('');
   const [scanError, setScanError] = useState('');
   const [scanning, setScanning] = useState(false);
-  const [customers, setCustomers] = useState([]);
   const [branches, setBranches] = useState([]);
   const [businessUnits, setBusinessUnits] = useState([]);
   const [businessUnitId, setBusinessUnitId] = useState('');
   const [businessUnitsLoading, setBusinessUnitsLoading] = useState(false);
   const [businessUnitsError, setBusinessUnitsError] = useState('');
   const [me, setMe] = useState(null);
+  const [profileError, setProfileError] = useState(false);
   const [branchId, setBranchId] = useState(() => localStorage.getItem('pos.branch') || '');
-  const [customerId, setCustomerId] = useState('');
   const [step, setStep] = useState('sale');
+  const paymentOrigin = useRef('sale');
   const [method, setMethod] = useState('');
   const [savedSaleTotal, setSavedSaleTotal] = useState(null);
   const [savedSaleBranch, setSavedSaleBranch] = useState(null);
@@ -195,8 +191,21 @@ export default function POS() {
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   const searchRef = useRef(null);
+  const [lastScan, setLastScan] = useState(null);
+  const [choice, setChoice] = useState('CASH');
+  const [verifiedTill, setVerifiedTill] = useState(null);
+  const station = me?.cashier_station;
+  const till = localStorage.getItem('pos.till.branch') === branchId ? localStorage.getItem('pos.till') : null;
+  const session = till ? localStorage.getItem('pos.cashSession') : null;
+  const shift = {
+    name: station?.tillName || (verifiedTill?.id === till ? verifiedTill.name : ''),
+    open: Boolean(till && session && verifiedTill?.id === till && verifiedTill.branch === branchId &&
+      verifiedTill.is_active && verifiedTill.open_session?.id === session &&
+      verifiedTill.open_session?.opened_by === me?.username && (!station || station.till === till)),
+  };
+  const needsShift = station && (station.till !== till || !session || (verifiedTill?.id === till && !shift.open));
+  const focusScan = () => searchRef.current?.focus();
   const cartList = useRef(null);
-  const lastScan = useRef(null);
   const scanLock = useRef(false);
   const scanQueue = useRef([]);
   const clientRef = useRef(null);
@@ -227,12 +236,15 @@ export default function POS() {
     clientRef.current = null;
     saleRef.current = null;
     clearCart();
+    setSearchTerm('');
+    setScanError('');
+    setLastScan(null);
+    setChoice('CASH');
     setSavedSaleTotal(null);
     setSavedSaleBranch(null);
     setCashReceived('');
     setPhone('');
     setMethod('');
-    setCustomerId('');
     setOutcome(null);
     setReceiptStage('idle');
     setReceiptError('');
@@ -244,7 +256,7 @@ export default function POS() {
   // --- initial data ------------------------------------------------------
   useEffect(() => {
     mounted.current = true;
-    api.get('/auth/me/')
+    api.get('/auth/me/', { timeout: 15000 })
       .then(({ data }) => {
         setMe(data);
         localStorage.setItem('user', JSON.stringify(data));
@@ -253,15 +265,11 @@ export default function POS() {
         else if (!branchId && data?.default_branch) setBranchId(data.default_branch);
         else if (!branchId && ids.length === 1) setBranchId(ids[0]);
       })
-      .catch(() => setMe(null));
+      .catch(() => setProfileError(true));
 
     api.get('/branches/', { params: { page_size: 100 } })
       .then(({ data }) => setBranches(Array.isArray(data) ? data : data?.results || []))
       .catch(() => setBranches([]));
-
-    api.get('/customers/', { params: { page_size: CUSTOMER_PAGE_SIZE } })
-      .then(({ data }) => setCustomers(data?.results || []))
-      .catch(() => setCustomers([]));
 
     return () => {
       mounted.current = false;
@@ -274,6 +282,17 @@ export default function POS() {
     if (branchId) localStorage.setItem('pos.branch', branchId);
   }, [branchId]);
 
+  useEffect(() => {
+    if (!till || !session || !me) return;
+    let live = true;
+    const check = () => api.get('/tills/' + till + '/', { timeout: 10000 })
+      .then(({ data }) => { if (live) setVerifiedTill(data); })
+      .catch(() => { if (live) setVerifiedTill(null); });
+    check();
+    window.addEventListener('focus', check);
+    return () => { live = false; window.removeEventListener('focus', check); };
+  }, [till, session, me, branchId]);
+
   // A branch can host several departments (for example, a supermarket and
   // restaurant). Load the branch's active units and make the cashier choose
   // one before starting a sale. A single-unit branch remains automatic.
@@ -281,7 +300,7 @@ export default function POS() {
     let cancelled = false;
     setBusinessUnitId('');
     setBusinessUnitsError('');
-    if (!branchId) {
+    if (!branchId || !me) {
       setBusinessUnits([]);
       setBusinessUnitsLoading(false);
       return () => { cancelled = true; };
@@ -295,7 +314,13 @@ export default function POS() {
         if (!Array.isArray(rows)) throw new Error('Invalid department response');
         const activeUnits = rows.filter((unit) => unit.is_active);
         setBusinessUnits(activeUnits);
-        setBusinessUnitId(activeUnits.length === 1 ? activeUnits[0].id : '');
+        if (station) {
+          const assigned = activeUnits.find(unit => unit.id === station.unit && branchId === station.branch);
+          if (!assigned) setBusinessUnitsError('Assigned department unavailable. Check your assignment with a manager.');
+          setBusinessUnitId(assigned?.id || '');
+        } else {
+          setBusinessUnitId(activeUnits.length === 1 ? activeUnits[0].id : '');
+        }
       })
       .catch(() => {
         if (cancelled) return;
@@ -308,7 +333,7 @@ export default function POS() {
       });
 
     return () => { cancelled = true; };
-  }, [branchId]);
+  }, [branchId, me]);
 
   // --- payment status polling -------------------------------------------
   const pollPayment = useCallback(async (paymentId, saleId, attempt = 0) => {
@@ -431,7 +456,8 @@ export default function POS() {
         return;
       }
     }
-    lastScan.current = product.id;
+    if (product.is_active === false) return;
+    setLastScan(product.id);
     addToCart(product, requestedQuantity);
   }, [addToCart, getQuantityFor]);
 
@@ -446,7 +472,7 @@ export default function POS() {
 
   const submitSearch = async () => {
     const term = searchTerm.trim();
-    if (!term || !branchId) return;
+    if (!term || !branchId || !me) return;
     scanQueue.current.push({ barcode: term, branch: branchId || undefined });
     setSearchTerm('');
     if (scanLock.current) return;
@@ -458,7 +484,7 @@ export default function POS() {
         const params = scanQueue.current.shift();
         try {
           const { data } = await api.get('/products/search/', { params });
-          if (mounted.current) addProduct(data, data.scan_quantity ?? 1);
+          if (mounted.current) addProduct({ ...data, registerBarcode: params.barcode }, data.scan_quantity ?? 1);
         } catch (error) {
           const message = error.response?.status === 404
             ? `Unknown barcode: ${params.barcode}. Check the label or ask a supervisor.`
@@ -476,12 +502,13 @@ export default function POS() {
 
   // --- checkout ----------------------------------------------------------
   const checkoutReady = () => {
-    if (!cart.length || scanLock.current) return;
-    if (me?.cashier_station && (
-      branchId !== me.cashier_station.branch || businessUnitId !== me.cashier_station.unit ||
-      localStorage.getItem('pos.till') !== me.cashier_station.till ||
-      localStorage.getItem('pos.till.branch') !== branchId
-    )) {
+    if (!me || !cart.length || scanLock.current || busy || saleRef.current) return;
+    if (searchTerm.trim()) {
+      toast.error('Add or clear the barcode before checkout.');
+      focusScan();
+      return;
+    }
+    if (needsShift || (station && (branchId !== station.branch || businessUnitId !== station.unit))) {
       toast.error('Open My Shift at your assigned till before checkout.');
       return;
     }
@@ -493,7 +520,7 @@ export default function POS() {
       toast.error('Loading this branch\'s departments. Please wait.');
       return;
     }
-    if (businessUnits.length > 1 && !businessUnitId) {
+    if (businessUnits.length && !businessUnitId) {
       toast.error('Select the department for this sale first.');
       return;
     }
@@ -502,7 +529,6 @@ export default function POS() {
 
   const openReview = () => {
     if (!checkoutReady()) return;
-    if (!clientRef.current) clientRef.current = newClientReference();
     setStep('review');
   };
 
@@ -512,7 +538,7 @@ export default function POS() {
       client_reference: clientRef.current,
       payment_method: paymentMethod,
       ...(paymentMethod === 'CASH' ? { cash_received: cash.toFixed(2) } : {}),
-      customer: customerId || null,
+      customer: null,
       branch: branchId || null,
       business_unit: businessUnitId || null,
       till: localStorage.getItem('pos.till.branch') === branchId ? (localStorage.getItem('pos.till') || null) : null,
@@ -537,7 +563,7 @@ export default function POS() {
         client_reference: reference,
         payment_method: 'CASH',
         cash_received: cash.toFixed(2),
-        customer: customerId || null,
+        customer: null,
         branch: branchId || null,
         business_unit: businessUnitId || null,
         till: localStorage.getItem('pos.till.branch') === branchId ? (localStorage.getItem('pos.till') || null) : null,
@@ -803,16 +829,33 @@ export default function POS() {
     }
   };
 
+  const showPayment = () => {
+    if (step !== 'payment') paymentOrigin.current = step;
+    setStep('payment');
+  };
+
+  const leavePayment = () => {
+    if (busy) return;
+    if (saleRef.current) {
+      toast.error('Resolve or void this saved sale first.');
+      return;
+    }
+    stopPolling();
+    setPhone('');
+    setStep(paymentOrigin.current);
+  };
+
   const enterCash = () => {
     if (scanLock.current || busy) return;
     if (saleRef.current || (outcome?.paymentId && outcome?.status !== 'paid')) {
       toast.error('Finish or void the M-Pesa payment for this basket first.');
       return;
     }
+    setChoice('CASH');
     setMethod('CASH');
     setStatusMessage('');
     setOutcome(null);
-    setStep('payment');
+    showPayment();
     setTimeout(() => document.getElementById('cash-received')?.focus(), 50);
   };
 
@@ -822,10 +865,11 @@ export default function POS() {
       setStep('payment');
       return;
     }
+    setChoice('MPESA');
     setMethod('MPESA');
     setStatusMessage('');
     setOutcome(null);
-    setStep('payment');
+    showPayment();
     setTimeout(() => document.getElementById('mpesa-phone')?.focus(), 50);
   };
 
@@ -834,7 +878,7 @@ export default function POS() {
     setMethod('MANUAL_MPESA');
     setPhone('');
     setStatusMessage('');
-    setStep('payment');
+    showPayment();
   };
 
   const prepareManualSale = async () => {
@@ -871,9 +915,22 @@ export default function POS() {
     setStep('done');
   };
 
+  const beginCheckout = () => {
+    if (!checkoutReady()) return;
+    if (choice === 'MPESA') enterMpesa();
+    else enterCash();
+  };
+
+  const replaceCart = items => {
+    resetSale();
+    if (items.length) usePOSStore.getState().resumeCart(items);
+  };
+
   // --- keyboard ----------------------------------------------------------
   useEffect(() => {
     const onKeyDown = (event) => {
+      if (!showShortcuts && event.target?.closest?.('dialog')?.tagName === 'DIALOG') return;
+      if (showShortcuts && !['F1', 'Escape'].includes(event.key)) return;
       if (event.repeat && ['F2', 'F3', 'F4', 'F8', 'Enter'].includes(event.key)) {
         event.preventDefault();
         return;
@@ -890,6 +947,7 @@ export default function POS() {
       if (event.key === 'F2') {
         event.preventDefault();
         if (saleRef.current) { toast.error('Resolve or void the saved M-Pesa sale before scanning again.'); return; }
+        if (step === 'done') { resetSale(); return; }
         setStep('sale');
         searchRef.current?.focus();
         searchRef.current?.select();
@@ -899,15 +957,7 @@ export default function POS() {
         if (showShortcuts) { setShowShortcuts(false); return; }
         if (isTypingTarget(event.target) && step === 'sale') { setSearchTerm(''); return; }
         if (step === 'review') { setStep('sale'); return; }
-        if (step === 'payment') {
-          if (saleRef.current) {
-            toast.error('The M-Pesa request is still live. Wait for it, or cancel and void the sale.');
-            return;
-          }
-          stopPolling();
-          setStep('review');
-          return;
-        }
+        if (step === 'payment') leavePayment();
         return;
       }
       if (isTypingTarget(event.target) && !event.key.startsWith('F')) return;
@@ -915,7 +965,7 @@ export default function POS() {
       if (step === 'sale' || step === 'review') {
         if (event.key === 'F3') { event.preventDefault(); if (checkoutReady()) enterCash(); }
         if (event.key === 'F4') { event.preventDefault(); if (checkoutReady()) enterMpesa(); }
-        if (event.key === 'F8' && step === 'sale' && cart.length) { event.preventDefault(); openReview(); }
+        if (event.key === 'F8' && step === 'sale' && cart.length) { event.preventDefault(); beginCheckout(); }
       } else if (step === 'payment') {
         if (event.key === 'F8') {
           event.preventDefault();
@@ -936,27 +986,17 @@ export default function POS() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, cart.length, method, outcome, showShortcuts, cashReceived, cash, total, busy, phone,
-    me, branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError,
+  }, [step, cart, choice, searchTerm, method, outcome, showShortcuts, cashReceived, cash, total, busy, phone,
+    me, branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError, needsShift,
     selectedPrinter, paper, receiptStage, printerDiscoveryBusy]);
 
   useEffect(() => {
-    if (step === 'sale' && branchId) searchRef.current?.focus();
-  }, [step, branchId]);
+    if (step === 'sale' && branchId && me) searchRef.current?.focus();
+  }, [step, branchId, me]);
 
-  // Keep the last scanned line visible without scrolling the whole page.
   useEffect(() => {
-    if (scanning || !cartList.current || lastScan.current == null) return;
-    const list = cartList.current;
-    const index = cart.findIndex((item) => item.id === lastScan.current);
-    lastScan.current = null;
-    const row = list.children[index];
-    if (!row) return;
-    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
-    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
-      list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
-    }
-  }, [cart, scanning]);
+    if (!scanning && lastScan != null && cartList.current) cartList.current.scrollTop = 0;
+  }, [lastScan, scanning]);
 
   const branchOptions = useMemo(() => {
     const allowed = me?.branch_ids || [];
@@ -1014,7 +1054,7 @@ export default function POS() {
     }
     const printing = receiptStage === 'processing' || receiptStage === 'printing';
     return (
-      <div className="page-shell !max-w-[1080px]">
+      <div className="page-shell reg-complete !max-w-[1080px]">
         <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
         <div className="grid items-start gap-4 min-[900px]:grid-cols-2">
           <div className="contents min-[900px]:flex min-[900px]:min-w-0 min-[900px]:flex-col min-[900px]:gap-4">
@@ -1054,7 +1094,7 @@ export default function POS() {
               <div className="mb-3 flex items-center gap-2">
                 <Printer className="text-orange-700" size={18} />
                 <label className="panel-title" htmlFor="receipt-printer-select">USB receipt printer</label>
-                <span className="ml-auto rounded-full bg-stone-100 px-2 py-1 text-xs font-semibold">80 mm</span>
+                <span className="ml-auto rounded-full bg-stone-100 px-2 py-1 text-xs font-semibold">{paper === '58mm' ? '58 mm' : '80 mm'}</span>
               </div>
               <div className="flex flex-wrap gap-2">
                 <select id="receipt-printer-select" className="input min-w-0 flex-[1_1_11rem] truncate !px-3 !py-2.5" value={selectedPrinter}
@@ -1097,7 +1137,6 @@ export default function POS() {
         />
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
-            <div className="eyebrow">Step 2 of 4 — Review sale</div>
             <h1 className="page-title">Review sale</h1>
             <p className="page-subtitle">{lineCount} sale line{lineCount === 1 ? '' : 's'} · confirm before taking payment.</p>
           </div>
@@ -1191,7 +1230,7 @@ export default function POS() {
     const failed = outcome?.status === 'failed';
     const stuck = outcome?.status === 'stuck';
     return (
-      <div className="page-shell !max-w-3xl">
+      <div className="page-shell reg-payment !max-w-2xl">
         <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
         <OfflineBanner
           online={online}
@@ -1204,7 +1243,6 @@ export default function POS() {
         />
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
-            <div className="eyebrow">Step 3 of 4 — Payment</div>
             <h1 className="page-title">{method === 'MANUAL_MPESA' ? 'Manual M-Pesa' : method === 'MPESA' ? 'M-Pesa payment' : 'Cash payment'}</h1>
             <p className="page-subtitle">Amount due KES {money(total)}</p>
           </div>
@@ -1213,13 +1251,13 @@ export default function POS() {
               <X size={16} /> Cancel &amp; void
             </button>
           ) : (
-            <button className="btn-secondary" onClick={() => { if (saleRef.current) { toast.error('Resolve or void this saved sale first.'); return; } stopPolling(); setStep('review'); }} disabled={busy}>
+            <button className="btn-secondary" onClick={leavePayment} disabled={busy}>
               <ChevronLeft size={16} /> Back
             </button>
           )}
         </div>
 
-        <div className="mb-4 grid grid-cols-2 gap-3">
+        <div className="reg-payment-methods mb-4 grid grid-cols-2 gap-3">
           <button className={`method-tab ${method === 'CASH' ? 'method-tab--active' : ''}`} onClick={enterCash}>
             <Wallet size={17} /> Cash <kbd className="kbd">F3</kbd>
           </button>
@@ -1288,7 +1326,7 @@ export default function POS() {
                   Exact
                 </button>
               </div>
-              <div className="my-6 border-y border-slate-200 py-5 text-center">
+              <div className="my-4 border-y border-slate-200 py-3 text-center">
                 <span className="text-xs uppercase tracking-wider text-slate-500">Change</span>
                 <div className={validCash && cash >= total ? 'text-4xl font-black text-amber-800' : 'text-4xl font-black text-red-700'}>
                   KES {money(change)}
@@ -1313,7 +1351,7 @@ export default function POS() {
                 value={phone}
                 disabled={busy || awaiting}
                 onChange={(event) => setPhone(event.target.value)}
-                onKeyDown={(event) => { if (event.key === 'Enter') payMpesa(); }}
+                onKeyDown={(event) => { if (event.key === 'Enter' && !event.repeat) payMpesa(); }}
                 placeholder="0712345678"
                 inputMode="tel"
               />
@@ -1358,159 +1396,183 @@ export default function POS() {
     );
   }
 
+  const selectedBranch = branchOptions.find(branch => branch.id === branchId);
+  const incomplete = !me || !branchId || businessUnitsLoading || Boolean(businessUnitsError)
+    || ((station || businessUnits.length > 0) && !businessUnitId);
+  const locked = busy || scanning || Boolean(saleRef.current);
+  const blocked = incomplete || Boolean(needsShift) || locked || Boolean(searchTerm.trim());
+  const key = !incomplete && !needsShift
+    ? heldKey(me, branchId, businessUnitId, till, session) : null;
+  const items = cart.some(item => item.unit_allows_fraction) ? null
+    : cart.reduce((count, item) => count + item.quantity, 0);
+  const sortedCart = lastScan == null ? cart : [
+    ...cart.filter(item => item.id === lastScan), ...cart.filter(item => item.id !== lastScan),
+  ];
+
   return (
-    <div className="page-shell zen-pos-page !max-w-[1200px]">
+    <div className="reg-page">
       <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
+      <OfflineBanner online={online} queued={queued} conflicts={conflicts} history={history}
+        corruptWarning={corruptWarning} onRetry={retryConflict} busy={busy} />
 
-      <OfflineBanner
-        online={online}
-        queued={queued}
-        conflicts={conflicts}
-        history={history}
-        corruptWarning={corruptWarning}
-        onRetry={retryConflict}
-        busy={busy}
-      />
-
-      <div className="mb-4 flex items-center justify-between gap-2">
-        <div>
-          <div className="eyebrow">Step 1 of 4 — Current sale</div>
-          <h1 className="page-title">Point of sale</h1>
+      <div className="reg-title">
+        <h1>Current sale</h1>
+        <div className="reg-location">
+          <Store size={18} aria-hidden="true" />
+          {station ? (
+            <>
+              <span>{selectedBranch?.name || verifiedTill?.branch_name || 'Assigned branch'}</span>
+              <span>{station.unitName || selectedBusinessUnit?.name}</span>
+            </>
+          ) : (
+            <>
+              <select id="pos-branch" aria-label="Branch" value={branchId}
+                disabled={!me || !branchOptions.length || cart.length > 0 || scanning}
+                onChange={event => setBranchId(event.target.value)}>
+                <option value="">Select branch…</option>
+                {branchOptions.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+              </select>
+              <select id="pos-business-unit" aria-label="Department" value={businessUnitId}
+                disabled={!branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
+                onChange={event => { setBusinessUnitId(event.target.value); focusScan(); }}>
+                <option value="">{businessUnitsLoading ? 'Loading…' : 'Select department…'}</option>
+                {businessUnits.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+              </select>
+            </>
+          )}
+          {shift.name && <span>{shift.name}</span>}
         </div>
-        <button className="btn-secondary shrink-0 whitespace-nowrap !px-3 !py-2" onClick={() => setShowShortcuts(true)}>
-          Shortcuts <kbd className="kbd hidden sm:inline-flex">F1</kbd>
+        <button type="button" className="reg-outline reg-shortcuts" aria-label="Keyboard shortcuts"
+          onClick={() => setShowShortcuts(true)}>
+          <Keyboard size={19} /><span>Shortcuts</span><kbd>F1</kbd>
         </button>
       </div>
+      {profileError && <p className="reg-warning" role="alert">Could not load your cashier details. Check your connection and reload the register.</p>}
+      {me && !branchId && <p className="reg-warning">{branchOptions.length ? 'Select a branch to start scanning.' : 'No branch selected. Check your branch access.'}</p>}
+      {businessUnitsError && <p className="reg-warning" role="alert">{businessUnitsError}</p>}
+      {me && branchId && !businessUnitsLoading && !businessUnitsError && !businessUnits.length && (
+        <p className="reg-warning">No active departments returned for this branch.</p>
+      )}
+      {!station && businessUnits.length > 1 && !businessUnitId && <p className="reg-warning">Choose a department before checkout.</p>}
+      {needsShift && <p className="reg-warning">Open My Shift at your assigned till before checkout.</p>}
 
-      <div className="grid gap-4 min-[900px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <section className="panel min-w-0 p-4 sm:p-5" aria-labelledby="pos-terminal-title">
-          <h2 id="pos-terminal-title" className="panel-title flex items-center gap-2">
-            <Barcode size={20} className="text-orange-700" /> Cashier terminal
-          </h2>
-          <div className="mt-4 grid auto-cols-fr gap-3 min-[380px]:grid-flow-col">
-            {branchOptions.length > 0 && (
-              <label className="min-w-0 text-sm font-semibold">
-                Branch
-                <select id="pos-branch" className="input mt-1 truncate !px-3 !py-2.5" value={branchId}
-                  disabled={Boolean(me?.cashier_station) || cart.length > 0 || scanning} onChange={(event) => setBranchId(event.target.value)}>
-                  <option value="">Select branch…</option>
-                  {branchOptions.map((branch) => (
-                    <option key={branch.id} value={branch.id}>{branch.name}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label className="min-w-0 text-sm font-semibold" htmlFor="pos-business-unit">
-              Department
-              <select id="pos-business-unit" className="input mt-1 truncate !px-3 !py-2.5" value={businessUnitId}
-                disabled={Boolean(me?.cashier_station) || !branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
-                onChange={(event) => setBusinessUnitId(event.target.value)}>
-                <option value="">{businessUnitsLoading ? 'Loading…' : 'Select department…'}</option>
-                {businessUnits.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
-              </select>
-            </label>
-          </div>
-          {me?.cashier_station && <p className="mt-2 text-sm font-semibold">
-            {me.cashier_station.unitName} · {me.cashier_station.tillName}
-          </p>}
-          {!branchId && <p className="mt-2 text-sm text-amber-800">{branchOptions.length ? 'Select a branch first.' : 'No branch selected. Check your branch access.'}</p>}
-          {businessUnitsError && <p className="mt-2 text-sm text-red-700" role="alert">{businessUnitsError}</p>}
-          {branchId && !businessUnitsLoading && !businessUnitsError && !businessUnits.length && <p className="mt-2 text-sm text-slate-600">No active departments returned for this branch.</p>}
-
-          <div className="mb-1 mt-4 flex items-center justify-between">
-            <label htmlFor="pos-barcode" className="text-sm font-semibold">Product barcode</label>
-            <kbd className="kbd hidden sm:inline-flex">F2</kbd>
-          </div>
-          <div className="flex gap-2">
-            <input
-              id="pos-barcode"
-              ref={searchRef}
-              className="input min-w-0 flex-1 !px-3 !text-base disabled:bg-stone-50"
-              placeholder="Scan or type…"
-              disabled={!branchId}
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
+      <div className="reg-work">
+        <section className="reg-cart" aria-label="Current cart">
+          <div className="reg-scan">
+            <label htmlFor="pos-barcode">
+              <ScanBarcode size={26} aria-hidden="true" />
+              <input id="pos-barcode" ref={searchRef} placeholder="Scan or enter barcode"
+                disabled={!me || !branchId} value={searchTerm} onChange={event => setSearchTerm(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key !== 'Enter') return;
                   event.preventDefault();
+                  if (event.repeat) return;
                   if (searchTerm.trim()) submitSearch();
                   else if (cart.length) openReview();
-                }
-              }}
-              aria-label="Scan product barcode"
-              autoComplete="off"
-            />
+                }}
+                aria-label="Scan product barcode" autoComplete="off" spellCheck={false} />
+              <kbd>F2</kbd>
+            </label>
             <button type="button" onClick={submitSearch} aria-label="Add scanned barcode"
-              className="btn-secondary shrink-0 !bg-[#171715] !px-3 !text-[#fff] disabled:!opacity-60"
               disabled={!branchId || !searchTerm.trim()}>
-              Add item
+              <Plus size={18} />Add item
             </button>
           </div>
-          {scanError && <p className="mt-2 break-words text-sm text-red-700" role="alert">{scanError}</p>}
-          <p className="mt-2 text-xs text-stone-600" role="status">
-            {scanning ? 'Looking up barcode…' : 'Enter to add. Enter again to check out.'}
-          </p>
-        </section>
-
-        <section className="panel flex min-w-0 flex-col overflow-hidden min-[900px]:col-start-2 min-[900px]:row-span-2 min-[900px]:row-start-1" aria-labelledby="pos-cart-title">
-          <div className="panel-header !px-4 !py-3 sm:!px-5">
-            <h2 id="pos-cart-title" className="panel-title flex items-center gap-2">
-              <ShoppingCart size={19} className="text-orange-700" /> Current cart
-              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-xs tabular-nums">{lineCount}<span className="sr-only"> product lines</span></span>
-            </h2>
-            {cart.length > 0 && (
-              <button className="py-1 text-sm font-semibold text-red-700 hover:underline" disabled={scanning} onClick={clearCart}>Clear cart</button>
-            )}
-          </div>
-          {cart.length === 0 ? (
-            <div className="grid flex-1 place-content-center justify-items-center gap-1 px-4 py-6 text-center">
-              <div className="mb-2 rounded-full bg-orange-50 p-3 text-orange-800"><Package size={25} /></div>
-              <p className="font-semibold">Your cart is empty</p>
-              <p className="text-sm text-stone-600">Scanned products will appear here.</p>
+          {scanError && <p className="reg-warning" role="alert">{scanError}</p>}
+          {scanning && <p className="sr-only" role="status">Looking up barcode…</p>}
+          {!cart.length ? (
+            <div className="reg-empty">
+              <div><ShoppingBag size={42} strokeWidth={1.6} /></div>
+              <h2>Ready for the first item</h2>
+              <p>Scan a barcode or type it above and press Enter.</p>
             </div>
           ) : (
-            <div className="relative flex-1">
-              <ul ref={cartList} aria-label="Transaction items"
-                className="relative max-h-[45dvh] divide-y divide-stone-200 overflow-y-auto overscroll-contain min-[900px]:absolute min-[900px]:inset-0 min-[900px]:max-h-none">
-                {cart.map((item) => (
-                  <li key={item.id} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 px-4 py-3 text-sm sm:grid-cols-[1fr_auto_auto_auto] sm:px-5">
-                    <div className="min-w-0 [overflow-wrap:anywhere]">
-                      <p className="font-bold">{item.name}</p>
-                      <p className="mt-0.5 text-xs tabular-nums text-stone-600">KES {money(item.price)} / {item.unit_abbreviation || 'item'}</p>
+            <>
+              <div className="reg-row reg-columns" aria-hidden="true">
+                <span>Product</span><span>Unit price</span><span>Quantity</span><span>Amount</span>
+              </div>
+              <ul ref={cartList} aria-label="Transaction items" className="reg-lines">
+                {sortedCart.map(item => (
+                  <li key={item.id} className="reg-row" data-latest={item.id === lastScan}>
+                    <div className="reg-product">
+                      <Package size={22} strokeWidth={1.6} aria-hidden="true" />
+                      <div>
+                        <strong>{item.name}</strong>{item.id === lastScan && <em>Last scan</em>}
+                        <small>{item.unit_abbreviation || 'Each'} · {item.registerBarcode || item.sku}
+                          <span> · KES {money(item.price)}</span>
+                        </small>
+                      </div>
                     </div>
-                    <div className="row-start-2 inline-flex items-center justify-self-start rounded-lg border border-stone-300 focus-within:ring-2 focus-within:ring-orange-300 sm:row-auto">
-                      <button className="p-2.5 hover:bg-stone-100" onClick={() => changeQuantity(item, -1)} aria-label={`Decrease quantity of ${item.name}`}><Minus size={14} /></button>
-                      <input type="number" min={item.unit_allows_fraction ? '0.001' : '1'} step={item.unit_allows_fraction ? '0.001' : '1'}
+                    <span>{money(item.price)}</span>
+                    <div className="reg-quantity">
+                      <button disabled={item.quantity <= (item.unit_allows_fraction ? 0.001 : 1)}
+                        onClick={() => { changeQuantity(item, -1); focusScan(); }}
+                        aria-label={`Decrease quantity of ${item.name}`}><Minus size={16} /></button>
+                      <input type="number" min={item.unit_allows_fraction ? '0.001' : '1'}
+                        step={item.unit_allows_fraction ? '0.001' : '1'}
                         max={item.track_inventory ? item.stock_level : undefined}
-                        className="w-[4.5rem] bg-transparent text-center font-bold outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                        value={item.quantity} onChange={(event) => setQuantity(item.id, event.target.value)}
+                        value={item.quantity} onChange={event => setQuantity(item.id, event.target.value)}
+                        onKeyDown={event => { if (event.key === 'Enter') focusScan(); }}
                         aria-label={`Quantity for ${item.name}${item.unit_abbreviation ? ` in ${item.unit_abbreviation}` : ''}`} />
-                      <button className="p-2.5 hover:bg-stone-100" onClick={() => changeQuantity(item, 1)} aria-label={`Increase quantity of ${item.name}`}><Plus size={14} /></button>
+                      <button onClick={() => { changeQuantity(item, 1); focusScan(); }}
+                        aria-label={`Increase quantity of ${item.name}`}><Plus size={16} /></button>
                     </div>
-                    <span className="text-right font-bold tabular-nums sm:min-w-[7rem]">KES {money(getLineTotal(item))}</span>
-                    <button className="justify-self-end p-2 text-stone-500 hover:text-red-700" onClick={() => removeFromCart(item.id)} aria-label={`Remove ${item.name} from cart`}><Trash2 size={17} /></button>
+                    <strong>{money(getLineTotal(item))}</strong>
+                    <button className="reg-remove" onClick={() => {
+                      removeFromCart(item.id);
+                      if (item.id === lastScan) setLastScan(null);
+                      focusScan();
+                    }} aria-label={`Remove ${item.name} from cart`}><Trash2 size={17} /></button>
                   </li>
                 ))}
               </ul>
-            </div>
+            </>
           )}
         </section>
 
-        <section className="panel min-w-0 p-4 sm:p-5" aria-label="Sale totals">
-          <dl className="space-y-2 text-sm tabular-nums">
-            <div className="flex justify-between gap-2"><dt className="text-stone-600">Subtotal</dt><dd className="font-semibold">KES {money(subtotal)}</dd></div>
-            <div className="flex justify-between gap-2"><dt className="text-stone-600">VAT / tax</dt><dd className="font-semibold">KES {money(taxTotal)}</dd></div>
-            <div className="flex flex-wrap items-baseline justify-between gap-1 border-t border-dashed border-stone-300 pt-3">
-              <dt className="text-base font-bold">Total due</dt>
-              <dd className="text-2xl font-black tracking-tight">KES {money(total)}</dd>
+        <aside className="reg-bill">
+          <div className="reg-total" aria-label="Sale totals">
+            <div className="relative">
+              <div aria-live="polite" aria-atomic="true">
+                <h2>Total due</h2>
+                <div className="reg-amount"><span>KES </span><strong>{money(total)}</strong></div>
+              </div>
+              <div className="reg-count"><ShoppingBag size={16} />
+                {items === null ? lineCount + (lineCount === 1 ? ' line' : ' lines') : items + (items === 1 ? ' item' : ' items')}
+              </div>
             </div>
-          </dl>
-          <button className="btn-primary mt-4 w-full !text-[#171715] disabled:!bg-stone-200 disabled:!opacity-100"
-            disabled={!branchId || !cart.length || scanning || businessUnitsLoading || Boolean(businessUnitsError) || (businessUnits.length > 1 && !businessUnitId)}
-            onClick={openReview}>
-            Checkout <kbd className="rounded border border-black/25 px-1.5 py-0.5 text-xs">F8</kbd>
-          </button>
-        </section>
+            <dl>
+              <div><dt>Subtotal</dt><dd>KES {money(subtotal)}</dd></div>
+              <div><dt>VAT / tax</dt><dd>KES {money(taxTotal)}</dd></div>
+            </dl>
+          </div>
+          <div className="reg-actions">
+            <div className="reg-methods" role="group" aria-label="Payment method">
+              <h2>Payment method</h2>
+              <button aria-pressed={choice === 'CASH'} onClick={() => { setChoice('CASH'); focusScan(); }}>
+                <Banknote size={22} />Cash{choice === 'CASH' && <CheckCircle2 size={18} />}
+              </button>
+              <button aria-pressed={choice === 'MPESA'} onClick={() => { setChoice('MPESA'); focusScan(); }}>
+                <Smartphone size={22} />M-Pesa{choice === 'MPESA' && <CheckCircle2 size={18} />}
+              </button>
+            </div>
+            <button type="button" className="reg-checkout" disabled={!cart.length || blocked} onClick={beginCheckout}>
+              <ShoppingBag size={19} />Checkout <kbd>F8</kbd>
+            </button>
+            <RegisterActions key={key || 'unassigned'} storageKey={key} target={registerBar} me={me}
+              branch={branchId} unit={businessUnitId} shift={shift} cart={cart} money={money}
+              locked={locked || Boolean(clientRef.current)} hasBarcode={Boolean(searchTerm.trim())}
+              focusScan={focusScan} replaceCart={replaceCart} />
+          </div>
+        </aside>
+      </div>
+      <div className="reg-tips">
+        <span><kbd>Enter</kbd> Add item or review sale</span>
+        <span><kbd>F3</kbd> Cash</span>
+        <span><kbd>F4</kbd> M-Pesa</span>
+        {manualAvailable && <button onClick={() => { if (checkoutReady()) enterManual(); }} disabled={!cart.length || blocked}>
+          Already paid? Manual M-Pesa
+        </button>}
       </div>
     </div>
   );
