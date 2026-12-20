@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 import pytest
+from rest_framework.test import APIClient
 
 from modules.accounts.models import UserBranchAccess
 from modules.organizations.models import BusinessUnit
@@ -16,7 +17,7 @@ def test_cashier_cannot_read_overview(authenticated_client):
 
 
 def test_overview_scope_and_settlement(
-    manager_client, manager, organization, branch, other_branch, product, rival_client,
+    manager_client, manager, organization, branch, other_branch, product, rival_user,
 ):
     UserBranchAccess.objects.create(user=manager, branch=branch, is_default=True)
 
@@ -52,4 +53,6 @@ def test_overview_scope_and_settlement(
     assert manager_client.get(URL, {"business_unit": unpaid.pk}).data["count"] == 0
     assert manager_client.get(URL, {"business_unit": hidden.pk}).status_code == 403
     assert manager_client.get(URL, {"business_unit": "invalid"}).status_code == 400
+    rival_client = APIClient()
+    rival_client.force_authenticate(rival_user)
     assert rival_client.get(URL, {"business_unit": main.pk}).status_code == 403
