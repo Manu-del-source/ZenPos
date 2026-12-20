@@ -37,6 +37,9 @@ class TestProductLookup:
         assert response.status_code == 200
         assert response.data["id"] == str(product.id)
         assert response.data["name"] == "Milk 1L"
+        assert "cost_price" not in response.data
+        assert "barcodes" not in response.data
+        assert "low_stock_threshold" not in response.data
 
     def test_weighted_barcode_returns_fractional_quantity(self, authenticated_client, organization):
         unit = Unit.objects.create(
@@ -59,6 +62,7 @@ class TestProductLookup:
 
         assert response.status_code == 200
         assert response.data["name"] == "Apples"
+        assert "cost_price" not in response.data
         assert response.data["scan_quantity"] == "1.250"
         assert response.data["unit_abbreviation"] == "kg"
 
@@ -90,8 +94,8 @@ class TestProductLookup:
 
         assert response.status_code == 404
 
-    def test_listing_is_paginated(self, authenticated_client, product):
-        response = authenticated_client.get(PRODUCTS_URL)
+    def test_listing_is_paginated(self, manager_client, product):
+        response = manager_client.get(PRODUCTS_URL)
 
         assert response.status_code == 200
         assert "results" in response.data
@@ -106,9 +110,9 @@ class TestProductLookup:
 @pytest.mark.django_db
 class TestCatalogueTenantBoundary:
     def test_listing_shows_only_the_callers_organization(
-        self, authenticated_client, product, foreign_product
+        self, manager_client, product, foreign_product
     ):
-        response = authenticated_client.get(PRODUCTS_URL)
+        response = manager_client.get(PRODUCTS_URL)
 
         assert response.data["count"] == 1
         assert response.data["results"][0]["id"] == str(product.id)
@@ -144,10 +148,20 @@ class TestCatalogueTenantBoundary:
 
 @pytest.mark.django_db
 class TestCataloguePermissions:
-    def test_cashier_can_read_products(self, authenticated_client, product):
-        response = authenticated_client.get(PRODUCTS_URL)
+    def test_cashier_can_only_use_exact_scan(self, authenticated_client, product, cashier):
+        from modules.accounts.permissions import permission_codes_for
 
-        assert response.status_code == 200
+        codes = permission_codes_for(cashier)
+        assert "products.scan" in codes
+        assert codes.isdisjoint({"inventory.view", "products.view"})
+        for url in (
+            PRODUCTS_URL,
+            f"{PRODUCTS_URL}?search=Milk",
+            f"{PRODUCTS_URL}{product.pk}/",
+            "/api/v2/product-barcodes/",
+            "/api/v2/price-history/",
+        ):
+            assert authenticated_client.get(url).status_code == 403
 
     def test_cashier_cannot_add_a_product(self, authenticated_client):
         response = authenticated_client.post(PRODUCTS_URL, product_payload(), format="json")
@@ -213,21 +227,21 @@ class TestCataloguePermissions:
 
 @pytest.mark.django_db
 class TestCataloguePagination:
-    def test_page_size_is_honoured(self, authenticated_client, make_product):
-        """The POS asks for a large page; the server must not silently cap at 50."""
+    def test_page_size_is_honoured(self, manager_client, make_product):
+        """Large catalogue pages must not silently cap at 50."""
         for index in range(60):
             make_product(name=f"Widget {index}", sku=f"W-{index}")
 
-        response = authenticated_client.get(PRODUCTS_URL, {"page_size": 100})
+        response = manager_client.get(PRODUCTS_URL, {"page_size": 100})
 
         assert response.status_code == 200
         assert response.data["count"] == 60
         assert len(response.data["results"]) == 60
 
-    def test_page_size_has_a_ceiling(self, authenticated_client, make_product):
+    def test_page_size_has_a_ceiling(self, manager_client, make_product):
         make_product(name="Only one")
 
-        response = authenticated_client.get(PRODUCTS_URL, {"page_size": 100000})
+        response = manager_client.get(PRODUCTS_URL, {"page_size": 100000})
 
         assert response.status_code == 200
         assert len(response.data["results"]) == 1

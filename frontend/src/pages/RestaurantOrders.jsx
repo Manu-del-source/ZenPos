@@ -3,7 +3,8 @@ import { Plus, RefreshCw, Trash2, Utensils } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
 import RestaurantBilling from '../components/restaurant/RestaurantBilling';
-import { hasPermission, lineActions, orderActions } from '../lib/restaurantAccess';
+import { hasPermission, lineActions, orderActions, restaurantCheckoutOnly } from '../lib/restaurantAccess';
+import RestaurantRegister from '../components/restaurant/RestaurantRegister';
 import {
   money, OrderPager, rowsOf, statusText, useRestaurantFeed,
   useRestaurantWorkspace, WorkspacePicker,
@@ -387,7 +388,7 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
   );
 }
 
-export default function RestaurantOrders({ user }) {
+export default function RestaurantOrders({ user, registerBar }) {
   const workspace = useRestaurantWorkspace(user);
   const [dirty, setDirty] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -395,6 +396,10 @@ export default function RestaurantOrders({ user }) {
   const [addition, setAddition] = useState(null);
   const refresh = () => setRevision((old) => old + 1);
   const canCreate = hasPermission(user, 'restaurant.orders.create');
+
+  if (restaurantCheckoutOnly(user)) {
+    return <RestaurantRegister workspace={workspace} user={user} target={registerBar} />;
+  }
 
   return (
     <div className="page-shell space-y-5 p-4 sm:p-6">

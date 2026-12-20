@@ -7,6 +7,19 @@ export const restaurantEnabled = (user) =>
 export const hasPermission = (user, code) =>
   Boolean(user?.is_superuser || (Array.isArray(user?.permissions) && user.permissions.includes(code)));
 
+// Keep the cashier workspace narrow even while a tab still has the old grants.
+// An independent management role retains its own permissions outside a fixed till.
+export const cashierTerminal = (user) => {
+  const roles = user?.roles || [];
+  return !user?.is_superuser && (Boolean(user?.cashier_station) ||
+    (roles.includes('CASHIER') && roles.every(role => ['CASHIER', 'WAITER', 'KITCHEN_STAFF'].includes(role))));
+};
+
+export const restaurantCheckoutOnly = user =>
+  hasPermission(user, 'sales.create') && hasPermission(user, 'sales.view') &&
+  !['restaurant.orders.create', 'restaurant.orders.cancel', 'restaurant.orders.serve', 'restaurant.kitchen.ready']
+    .some(code => hasPermission(user, code));
+
 export const restaurantRole = (name) => ['WAITER', 'KITCHEN_STAFF'].includes(name);
 
 export const managementHome = (user) => {

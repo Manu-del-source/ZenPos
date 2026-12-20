@@ -13,7 +13,7 @@ import Login from './pages/Login';
 import PasswordReset from './pages/PasswordReset';
 import Dashboard from './pages/Dashboard';
 import ManagementShell from './components/ManagementShell';
-import { managementHome } from './lib/restaurantAccess';
+import { cashierTerminal, managementHome, restaurantEnabled } from './lib/restaurantAccess';
 import Inventory from './pages/Inventory';
 import Orders from './pages/Orders';
 import Customers from './pages/Customers';
@@ -37,7 +37,6 @@ import RestaurantSetup from './pages/RestaurantSetup';
 import RestaurantOrders from './pages/RestaurantOrders';
 import KitchenDisplay from './pages/KitchenDisplay';
 import { stationHome } from './lib/station';
-import { restaurantEnabled } from './lib/restaurantAccess';
 import { logout } from './services/api';
 import useOfflineSync from './hooks/useOfflineSync';
 import { Toaster } from 'react-hot-toast';
@@ -47,6 +46,7 @@ import { Toaster } from 'react-hot-toast';
 export const can = (user, code) => {
   if (!user) return false;
   if (user.is_superuser) return true;
+  if (cashierTerminal(user) && (code === 'products.view' || code.startsWith('inventory.'))) return false;
   if (user.cashier_station && !user.cashier_station.restaurant && code.startsWith('restaurant.')) return false;
   return Array.isArray(user.permissions) && user.permissions.includes(code);
 };
@@ -175,7 +175,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
       <Shell {...shellProps}>
       {!management && <WorkspaceHeader
         key={pathname}
-        registerRef={pathname === '/pos' ? setRegisterBar : undefined}
+        registerRef={['/pos', '/restaurant-orders'].includes(pathname) ? setRegisterBar : undefined}
         user={user}
         home={homePath(user)}
         items={items}
@@ -200,7 +200,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
             <Route path="/reports" element={<ProtectedRoute><PermissionRoute user={user} permission="reports.view"><Reports user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/etims" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.view" excludeRoles={["CASHIER"]}><Etims /></PermissionRoute></ProtectedRoute>} />
             <Route path="/orders" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.view"><Orders /></PermissionRoute></ProtectedRoute>} />
-            <Route path="/restaurant-orders" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.orders.view" restaurantOnly><RestaurantOrders user={user} /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/restaurant-orders" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.orders.view" restaurantOnly><RestaurantOrders user={user} registerBar={registerBar} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/restaurant-setup" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.setup.manage" restaurantOnly><RestaurantSetup user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/kitchen" element={<ProtectedRoute><PermissionRoute user={user} permission="restaurant.kitchen.view" restaurantOnly><KitchenDisplay user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/dashboard" element={<ProtectedRoute><PermissionRoute user={user} permission={["reports.view", "users.manage"]}><Dashboard key={user.id} user={user} /></PermissionRoute></ProtectedRoute>} />
