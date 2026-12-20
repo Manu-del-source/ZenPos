@@ -131,7 +131,8 @@ export default function Staff({ user }) {
       setEditing(null);
       await load();
     } catch (err) {
-      toast.error(apiError(err, 'Could not save staff record'));
+      toast.error(err.response?.data?.assigned_till?.[0] || err.response?.data?.non_field_errors?.[0]
+        || apiError(err, 'Could not save staff record'));
     } finally {
       setSaving(false);
     }

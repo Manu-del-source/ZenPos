@@ -7,7 +7,7 @@ from rest_framework import serializers
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from modules.branches.models import Branch
+from modules.branches.models import Branch, CashSession, Till
 from modules.core.audit import record_audit, snapshot
 from modules.core.models import AuditLog
 from modules.core.serializers import OrganizationScopedSerializerMixin
@@ -488,8 +488,6 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
                 ):
                     raise serializers.ValidationError("Use active choices at this branch.")
                 if previous and previous.user_id:
-                    from modules.branches.models import CashSession
-
                     if CashSession.objects.filter(
                         opened_by_id=previous.user_id, status=CashSession.Status.OPEN
                     ).exists():
@@ -559,7 +557,29 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
                 raise serializers.ValidationError({"role": "Choose an unambiguous role."})
         return attrs
 
+    def _reserve_station(self, data):
+        unit = data.get("assigned_unit", getattr(self.instance, "assigned_unit", None))
+        till = data.get("assigned_till", getattr(self.instance, "assigned_till", None))
+        status = data.get("status", getattr(self.instance, "status", Employee.Status.ACTIVE))
+        if not unit or not till or status != Employee.Status.ACTIVE:
+            return
+        # Serialize assignments so concurrent managers cannot mix departments
+        # on one register. Multiple cashiers can still share it across shifts.
+        Till.objects.select_for_update().get(pk=till.pk)
+        others = Employee.objects.filter(assigned_till=till, status=Employee.Status.ACTIVE)
+        if self.instance:
+            others = others.exclude(pk=self.instance.pk)
+        if others.exclude(assigned_unit=unit).exists():
+            raise serializers.ValidationError({"assigned_till": "Till used by another department."})
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        self._reserve_station(validated_data)
+        return super().update(instance, validated_data)
+
+    @transaction.atomic
     def create(self, validated_data):
+        self._reserve_station(validated_data)
         create_login = validated_data.pop("create_login", False)
         username = validated_data.pop("username", None)
         password = validated_data.pop("password", None)

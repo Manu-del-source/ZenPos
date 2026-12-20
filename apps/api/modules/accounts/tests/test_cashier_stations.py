@@ -9,7 +9,7 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.mark.parametrize("kind", ["RETAIL", "RESTAURANT"])
-def test_cashier_assignment(admin_client, branch, kind):
+def test_cashier_assignment(admin_client, branch, kind, product, other_branch):
     org = branch.organization
     org.business_type = "HYBRID"
     org.save(update_fields=["business_type"])
@@ -25,6 +25,9 @@ def test_cashier_assignment(admin_client, branch, kind):
         "assigned_unit": unit.pk,
     }
     url = "/api/v2/employees/"
+    assert admin_client.post(url, payload, format="json").status_code == 400
+    wrong = Till.objects.create(branch=other_branch, organization=org, name="Other branch")
+    payload["assigned_till"] = wrong.pk
     assert admin_client.post(url, payload, format="json").status_code == 400
     payload["assigned_till"] = till.pk
     response = admin_client.post(url, payload, format="json")
@@ -46,6 +49,26 @@ def test_cashier_assignment(admin_client, branch, kind):
     body["till"] = till.pk
     opened = client.post(shift, body, format="json")
     assert opened.status_code == 201, opened.data
+    alternate = BusinessUnit.objects.create(
+        branch=branch, organization=org, name="Other", unit_type="RETAIL", code="other",
+    )
+    conflict = admin_client.post(
+        url, {**payload, "username": "second.cashier", "assigned_unit": alternate.pk},
+        format="json",
+    )
+    assert conflict.status_code == 400, conflict.data
+    assert "assigned_till" in conflict.data
+    sale = {
+        "branch": branch.pk, "business_unit": unit.pk, "till": till.pk,
+        "items": [{"product": product.pk, "quantity": "1"}],
+        "payment_method": "CASH", "cash_received": "100.00",
+    }
+    for mismatch in ({"business_unit": alternate.pk}, {"till": other.pk}, {"till": None}):
+        failed = client.post("/api/v2/sales/", {**sale, **mismatch}, format="json")
+        assert failed.status_code == 400, failed.data
+    posted = client.post("/api/v2/sales/", sale, format="json")
+    # Restaurant cashiers must settle an order, never ring a retail basket.
+    assert posted.status_code == (201 if kind == "RETAIL" else 400), posted.data
     change = admin_client.patch(
         f"{url}{employee.pk}/", {"assigned_till": other.pk}, format="json",
     )
