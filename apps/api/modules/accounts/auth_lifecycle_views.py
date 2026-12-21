@@ -6,6 +6,8 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
 from rest_framework import serializers, status
@@ -18,7 +20,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 from modules.core.audit import record_audit
 
 from .auth_lifecycle import send_password_setup_email
-from .models import User
+from .models import ResetMailBudget, User
 
 
 class PasswordLifecycleThrottle(AnonRateThrottle):
@@ -42,6 +44,34 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         return value
 
 
+def _reset_recipients(email):
+    """Reserve at most five sends per mailbox per local day before contacting SMTP."""
+    limit = 5
+    users = User.objects.filter(email__iexact=email, is_active=True).order_by("pk")
+    if not users.exists():
+        return []
+    key = salted_hmac("reset-mail", email.casefold(), algorithm="sha256").hexdigest()
+    today = timezone.localdate()
+    with transaction.atomic():
+        budget, _ = ResetMailBudget.objects.select_for_update().get_or_create(
+            recipient=key, defaults={"day": today}
+        )
+        if budget.day != today:
+            budget.day, budget.sent = today, 0
+        remaining = limit - budget.sent
+        if remaining <= 0:
+            return []
+        # Rotate the first account each day for mailboxes shared by more than five accounts.
+        count = users.count()
+        offset = (today.toordinal() * limit) % count if count > limit else 0
+        recipients = list(users[offset : offset + remaining])
+        if offset and len(recipients) < remaining:
+            recipients.extend(users[: remaining - len(recipients)])
+        budget.sent += len(recipients)
+        budget.save(update_fields=["sent", "day"])
+    return recipients
+
+
 class PasswordResetRequestView(APIView):
     """Always return the same response so callers cannot enumerate accounts."""
 
@@ -53,8 +83,7 @@ class PasswordResetRequestView(APIView):
         payload = PasswordResetRequestSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         email = payload.validated_data["email"].strip()
-        users = User.objects.filter(email__iexact=email, is_active=True).exclude(email="")
-        for user in users:
+        for user in _reset_recipients(email):
             # Sending is deliberately isolated per account; a duplicate email
             # should not cause an exception or reveal which account matched.
             send_password_setup_email(user, purpose="Reset your ZenPOS password")

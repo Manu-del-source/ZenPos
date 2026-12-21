@@ -1,5 +1,6 @@
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from hmac import compare_digest
 
 from django.conf import settings
 from django.db import IntegrityError, models, transaction
@@ -10,7 +11,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
-from modules.accounts.permissions import user_has_permission
+from modules.accounts.permissions import user_has_permission, user_has_permission_at_branch
 from modules.accounts.stations import check_sale, station
 from modules.branches.models import Branch
 from modules.core.audit import record_audit
@@ -337,7 +338,9 @@ def mpesa_callback(request, secret: str):
     """
     from django.conf import settings
 
-    if not settings.MPESA_CALLBACK_SECRET or secret != settings.MPESA_CALLBACK_SECRET:
+    if not settings.MPESA_CALLBACK_SECRET or not compare_digest(
+        secret.encode(), settings.MPESA_CALLBACK_SECRET.encode()
+    ):
         raise NotFound("Unknown callback address.")
 
     try:
@@ -404,7 +407,7 @@ class C2BCallbackRateThrottle(AnonRateThrottle):
 def mpesa_c2b_validation(request, secret: str):
     """Safaricom C2B validation URL; rejects unconfigured or malformed receipts."""
     expected_secret = getattr(settings, "MPESA_C2B_CALLBACK_SECRET", "")
-    if not expected_secret or secret != expected_secret:
+    if not expected_secret or not compare_digest(secret.encode(), expected_secret.encode()):
         raise NotFound("Unknown callback address.")
     try:
         fields = _c2b_transaction_fields(request.data)
@@ -419,9 +422,9 @@ def mpesa_c2b_validation(request, secret: str):
 @permission_classes([])
 @throttle_classes([C2BCallbackRateThrottle])
 def mpesa_c2b_confirmation(request, secret: str):
-    """Persist verified C2B confirmation before acknowledging Safaricom."""
+    """Queue an unverified C2B report before acknowledging Safaricom."""
     expected_secret = getattr(settings, "MPESA_C2B_CALLBACK_SECRET", "")
-    if not expected_secret or secret != expected_secret:
+    if not expected_secret or not compare_digest(secret.encode(), expected_secret.encode()):
         raise NotFound("Unknown callback address.")
     try:
         fields = _c2b_transaction_fields(request.data)
@@ -491,6 +494,8 @@ def unmatched_till_transactions(request):
         if branch_ids and sale.branch_id and sale.branch_id not in branch_ids:
             return Response({"detail": "You do not have access to this sale's branch."}, status=403)
         check_sale(user, sale)
+        if not user_has_permission_at_branch(user, "sales.view", sale.branch_id):
+            return Response({"detail": "Sale access denied."}, status=403)
         queryset = queryset.filter(amount__lte=outstanding_for(sale))
         if sale.branch_id:
             queryset = queryset.filter(models.Q(account__branch__isnull=True) | models.Q(account__branch_id=sale.branch_id))  # noqa: E501
@@ -539,7 +544,10 @@ def match_till_transaction(request):
             except (Sale.DoesNotExist, ValueError):
                 return Response({"detail": "Eligible sale not found."}, status=404)
             check_sale(user, sale)
-            if not user_has_permission(user, "sales.create", branch_id=sale.branch_id):
+            if not all(
+                user_has_permission_at_branch(user, code, sale.branch_id)
+                for code in ("sales.create", "cash.review")
+            ):
                 return Response({"detail": "You do not have permission to match payments for this sale."}, status=403)  # noqa: E501
             branch_ids = list(user.branch_access.values_list("branch_id", flat=True))
             if branch_ids and sale.branch_id and sale.branch_id not in branch_ids:
@@ -560,6 +568,10 @@ def match_till_transaction(request):
 
             if incoming.status != IncomingTillTransaction.Status.UNMATCHED:
                 return Response({"detail": "This receipt has already been assigned or requires review."}, status=409)  # noqa: E501
+            if not incoming.account.is_active:
+                return Response({"detail": "This account is inactive."}, status=409)
+            if request.data.get("statement_verified") is not True:
+                raise ValidationError({"detail": "Verify against the merchant statement."})
             if incoming.currency != "KES" or incoming.amount <= 0:
                 return Response({"detail": "Only positive KES transactions can be matched."}, status=400)  # noqa: E501
             if incoming.account.branch_id and incoming.account.branch_id != sale.branch_id:
@@ -608,6 +620,7 @@ def match_till_transaction(request):
                 after={
                     "sale_id": str(sale.pk),
                     "payment_id": str(payment.pk),
+                    "statement_verified": True,
                     "receipt_number": incoming.receipt_number,
                     "amount": str(incoming.amount),
                     "outstanding_after": str(outstanding - incoming.amount),

@@ -12,6 +12,16 @@ class TestPasswordLifecycle:
         settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
         settings.FRONTEND_URL = "https://zenpos.example"
 
+    def test_reset_budget_limits_sends_across_duplicate_accounts(self, api_client, make_user):
+        for i in range(3):
+            make_user(f"shared-{i}", email="shared@example.com")
+        responses = [
+            api_client.post("/api/v2/auth/password-reset/", {"email": address}, format="json")
+            for address in ("shared@example.com", "SHARED@example.com", "shared@example.com")
+        ]
+        assert all(r.status_code == 200 and r.data == responses[0].data for r in responses)
+        assert len(mail.outbox) == 5
+
     def test_reset_request_sends_a_single_use_link(self, api_client, make_user):
         user = make_user("reset-owner", email="owner@example.com")
         response = api_client.post(

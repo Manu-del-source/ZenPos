@@ -105,10 +105,14 @@ export default function Orders({ user: userProp }) {
 
   const matchTillReceipt = async (receipt) => {
     if (!selected?.id || !receipt?.id) return;
+    if (!window.confirm(
+      `Have you verified receipt ${receipt.receipt_number} for ${money(receipt.amount)} on till ${receipt.shortcode} in the merchant statement? This will apply it to ${selected.sale_number}.`
+    )) return;
     setMatchingReceipt(receipt.id);
     try {
       await api.post('/mpesa/till-transactions/match/', {
         transaction_id: receipt.id,
+        statement_verified: true,
         sale_id: selected.id,
       });
       toast.success(`M-Pesa receipt ${receipt.receipt_number} matched to ${selected.sale_number}.`);
@@ -334,7 +338,7 @@ export default function Orders({ user: userProp }) {
                   <div className="mb-3 flex items-start justify-between gap-3">
                     <div>
                       <h3 className="font-bold text-slate-100">Match Till Payment</h3>
-                      <p className="mt-1 text-xs text-slate-400">Select the exact receipt from Safaricom's confirmed incoming payments. Amount alone does not identify a customer.</p>
+                      <p className="mt-1 text-xs text-slate-400">These reports are unverified. Check the receipt number, till and amount in the merchant statement before matching.</p>
                     </div>
                     <button className="btn-secondary !px-2 !py-1.5" onClick={() => setShowTillMatch(false)} aria-label="Close Till matching"><X size={15} /></button>
                   </div>
@@ -382,7 +386,7 @@ export default function Orders({ user: userProp }) {
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
                 <div className="flex gap-2">
-                  {selected.status === 'COMPLETED' && can(user, 'sales.create') && (
+                  {selected.status === 'COMPLETED' && can(user, 'sales.create') && can(user, 'cash.review') && (
                     <button className="btn-secondary !border-amber-500/30 !text-amber-200" onClick={openTillMatch}>
                       <Smartphone size={16} /> Match Till Payment
                     </button>

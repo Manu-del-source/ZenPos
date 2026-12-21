@@ -22,11 +22,11 @@ services:
       timeout: 5s
       retries: 20
     logging: *logging
-  api:
+  migrate:
     build: ./apps/api
-    restart: unless-stopped
+    restart: "no"
     env_file: .env.production
-    environment:
+    environment: &app_env
       DJANGO_DEBUG: "false"
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set a random Django secret key}
       DJANGO_ALLOWED_HOSTS: ${ZENPOS_HOST:?Set the DNS hostname},localhost
@@ -42,7 +42,24 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    networks: [database]
+    command: ["sh", "-ec", "python manage.py migrate --noinput && python provision_runtime.py"]
+    logging: *logging
+  api:
+    build: ./apps/api
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      <<: *app_env
+      POSTGRES_USER: zenpos_runtime
+      POSTGRES_PASSWORD: ${POSTGRES_RUNTIME_PASSWORD:?Set an independent runtime password}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks: [database, frontend]
+    command: ["sh", "-ec", "python manage.py collectstatic --noinput && exec gunicorn --bind 0.0.0.0:8000 --workers 1 --threads 4 --timeout 120 config.wsgi:application"]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; r=urllib.request.Request('http://localhost:8000/healthz/', headers={'X-Forwarded-Proto':'https'}); assert urllib.request.urlopen(r, timeout=4).status == 200"]
       interval: 10s

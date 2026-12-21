@@ -26,7 +26,7 @@ case " $* " in
     *" pg_restore --exit-on-error "*) cat >"$BACKUP_TEST_RESTORED" ;;
     *" run "*)
         case "$*" in
-            *"manage.py migrate --noinput"*)
+            *" -T migrate")
                 printf 'migrate\n' >>"$BACKUP_TEST_MANAGEMENT_CALLS"
                 ;;
             *"manage.py check_financial_integrity --format=json"*)
