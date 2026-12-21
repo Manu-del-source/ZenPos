@@ -122,3 +122,23 @@ it('publishes a new dish directly to the selected department', async () => {
     business_unit: unit.id, name: 'Pilau', section: 'Mains', price: '450', cost_price: '200', ingredients: [],
   });
 });
+
+it('keeps the dish draft when a manager adds missing stock', async () => {
+  const manager = { ...user, permissions: ['products.create', 'inventory.adjust'] };
+  await act(async () => { view = create(<RestaurantSetup user={manager} />); });
+  const click = async label => act(async () => {
+    view.root.findAllByType('button').find(button => button.children.includes(label)).props.onClick();
+  });
+  await click('Menu');
+  await click('Create dish');
+  await act(async () => { change('Dish name', 'Chicken pilau'); change('Search ingredients', 'Basmati'); });
+  await click('Create ingredient');
+  await act(async () => { change('Cost', '150'); change('Catalogue selling price', '200'); change('Opening stock', '5'); });
+  api.post.mockResolvedValueOnce({ data: { ...rice, name: 'Basmati' } });
+  await act(async () => { await submit(); });
+  expect(api.post).toHaveBeenCalledWith('/restaurant-menu/add-ingredient/', {
+    name: 'Basmati', business_unit: unit.id, abbreviation: 'kg', price: '200', cost_price: '150', opening: '5',
+  });
+  expect(view.root.findByProps({ 'aria-label': 'Dish name' }).props.value).toBe('Chicken pilau');
+  expect(view.root.findByProps({ 'aria-label': 'Quantity of Basmati' }).props.value).toBe('');
+});

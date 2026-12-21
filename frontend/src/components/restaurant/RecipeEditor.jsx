@@ -7,7 +7,8 @@ import { OrderPager, rowsOf } from './RestaurantWorkspace';
 const quantityValid = (quantity) =>
   /^(?:\d{1,9}(?:\.\d{1,3})?|\.\d{1,3})$/.test(quantity) && Number(quantity) > 0;
 
-export default function RecipeEditor({ newUnit, entry, onClose, onSaved, onBusy }) {
+export default function RecipeEditor({ user, department, newUnit, entry, onClose, onSaved, onBusy }) {
+  const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState({ name: '', section: 'Mains', price: '', cost_price: '' });
   const [lines, setLines] = useState(() => (entry.ingredients || []).map((row) => ({
     ...row, quantity: String(row.quantity),
@@ -66,6 +67,13 @@ export default function RecipeEditor({ newUnit, entry, onClose, onSaved, onBusy 
     } finally { lock.current = false; setSaving(false); onBusy(false); }
   }
 
+  if (creating) return <IngredientForm user={user} department={department} initialName={search}
+    onBusy={onBusy} close={() => setCreating(false)} created={product => {
+      setLines(prev => [...prev, { ingredient: product.id, ingredient_name: product.name,
+        unit_abbreviation: product.unit_abbreviation, quantity: '' }]);
+      setSearch(''); setPage(1); setSelected(''); setCreating(false);
+    }} />;
+
   return <form className="panel max-w-3xl space-y-5 p-5" onSubmit={save}>
     <div>
       <h2 className="text-lg font-bold">{newUnit ? 'Create dish' : <>Recipe · {entry.product_name}</>}</h2>
@@ -100,12 +108,14 @@ export default function RecipeEditor({ newUnit, entry, onClose, onSaved, onBusy 
         <button type="button" className="btn-secondary" disabled={!selected || saving || loading || lines.length >= 50}
           onClick={add}><Plus size={16} /> Add ingredient</button>
       </div>
-      {!loading && !products.length && <p className="text-xs text-slate-500">No matching stocked products with an inventory unit on this page.</p>}
+      {user?.permissions?.includes('products.create') && <button type="button" className="btn-secondary"
+        disabled={saving || lines.length >= 50} onClick={() => setCreating(true)}>Create ingredient</button>}
+      {!loading && !products.length && <p className="text-xs text-slate-500">No matching ingredients here. Check that the product tracks stock and has a unit.</p>}
       {(count > 24 || page > 1) && <OrderPager count={count} page={page} onChange={(value) => { setPage(value); setSelected(''); }} />}
     </section>}
     <section className="space-y-2">
       <h3 className="font-semibold">Ingredients per serving</h3>
-      {!lines.length && <p className="text-sm text-slate-500">No recipe configured. Saving an empty recipe removes automatic ingredient deductions for future orders.</p>}
+      {!lines.length && <p className="text-sm text-slate-500">{newUnit ? 'Add an ingredient above to track usage per serving.' : 'Saving an empty recipe removes automatic ingredient deductions for future orders.'}</p>}
       {lines.map((row) => <div key={row.ingredient} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 p-3">
         <div className="min-w-[120px] flex-1">
           <strong className="text-sm">{row.ingredient_name}</strong>
@@ -128,6 +138,74 @@ export default function RecipeEditor({ newUnit, entry, onClose, onSaved, onBusy 
     <div className="flex gap-2">
       <button type="submit" className="btn-primary" disabled={saving || !valid}>{saving ? 'Saving…' : newUnit ? 'Publish dish' : 'Save recipe'}</button>
       <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>Cancel</button>
+    </div>
+  </form>;
+}
+
+function IngredientForm({ user, department, initialName, close, created, onBusy }) {
+  const [draft, setDraft] = useState({ name: initialName, abbreviation: 'kg', price: '', cost_price: '', opening: '0' });
+  const [units, setUnits] = useState([]);
+  const [warning, warn] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const lock = useRef(false);
+  const canAdjust = user.permissions.includes('inventory.adjust');
+  useEffect(() => {
+    let disposed = false;
+    async function load() {
+      const rows = [];
+      for (let page = 1; !disposed; page++) {
+        const { data } = await api.get('/units/', { params: { page, page_size: 100 } });
+        rows.push(...rowsOf(data));
+        if (!data.next) break;
+      }
+      if (!disposed) setUnits(rows);
+    }
+    load().catch(() => { if (!disposed) warn('Only standard units are available right now.'); });
+    return () => { disposed = true; };
+  }, []);
+  const choices = [...units];
+  for (const abbreviation of ['kg', 'g', 'L', 'ml', 'pc']) {
+    if (!units.some(u => u.abbreviation.toLowerCase() === abbreviation.toLowerCase())) {
+      choices.push({ abbreviation, allows_fraction: abbreviation !== 'pc' });
+    }
+  }
+  const unit = choices.find(u => u.abbreviation.toLowerCase() === draft.abbreviation.toLowerCase());
+  const field = key => ({ value: draft[key], onChange: event => setDraft(prev => ({ ...prev, [key]: event.target.value })) });
+  async function save(event) {
+    event.preventDefault();
+    if (lock.current) return;
+    lock.current = true; setSaving(true); onBusy(true); setError('');
+    try {
+      const { data } = await api.post('/restaurant-menu/add-ingredient/', {
+        ...draft, name: draft.name.trim(), business_unit: department, abbreviation: unit.abbreviation,
+      });
+      toast.success('Ingredient saved. Enter the quantity for one serving.');
+      created(data);
+    } catch (err) {
+      setError(apiError(err, 'Could not create ingredient.'));
+    } finally { lock.current = false; setSaving(false); onBusy(false); }
+  }
+  return <form className="panel max-w-2xl space-y-4 p-5" onSubmit={save}>
+    <h2 className="text-lg font-bold">Create ingredient</h2>
+    <p className="text-sm text-slate-600">Your dish draft stays open. The ingredient is saved in Products even if you cancel the dish.</p>
+    <fieldset disabled={saving} className="grid gap-4 sm:grid-cols-2">
+      <label>Ingredient name<input aria-label="Ingredient name" className="input mt-1 w-full" required maxLength={255} {...field('name')} /></label>
+      <label>Stock unit<select aria-label="Stock unit" className="input mt-1 w-full" {...field('abbreviation')} value={unit.abbreviation}>
+        {choices.map(u => <option key={u.abbreviation} value={u.abbreviation}>{u.abbreviation} {u.name}</option>)}
+      </select></label>
+      {Object.entries({ cost_price: 'Cost', price: 'Catalogue selling price' }).map(([key, label]) =>
+        <label key={key}>{label} per {unit.abbreviation}<input aria-label={label} className="input mt-1 w-full" type="number" required
+          step="0.01" min={key === 'price' ? '0.01' : '0'} {...field(key)} /></label>)}
+      {canAdjust && <label>Opening stock ({unit.abbreviation})<input aria-label="Opening stock" className="input mt-1 w-full" type="number"
+        min="0" required step={unit.allows_fraction ? '0.001' : '1'} {...field('opening')} /></label>}
+    </fieldset>
+    <p className="text-sm text-slate-600">{canAdjust ? 'Opening stock goes to the selected branch’s shared store. Use Kitchen stock to reserve a portion.' : 'Ask a stock manager to receive this ingredient before sending orders.'}</p>
+    {warning && <p>{warning}</p>}
+    {error && <p role="alert" className="text-red-700">{error}</p>}
+    <div className="flex gap-2">
+      <button className="btn-primary" disabled={saving || !draft.name.trim()}>Save and add to recipe</button>
+      <button type="button" className="btn-secondary" disabled={saving} onClick={close}>Back to dish</button>
     </div>
   </form>;
 }

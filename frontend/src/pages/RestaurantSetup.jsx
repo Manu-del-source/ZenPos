@@ -144,7 +144,7 @@ export function Menu({ unit, onBusy, user }) {
     } catch (error) { toast.error(apiError(error, 'Could not save menu item.')); refresh(); }
     finally { lock.current = false; setSaving(false); onBusy(false); }
   }
-  if (recipeEntry) return <RecipeEditor newUnit={recipeEntry.newUnit} key={recipeEntry.id} entry={recipeEntry} onBusy={onBusy}
+  if (recipeEntry) return <RecipeEditor user={user} department={unit} newUnit={recipeEntry.newUnit} key={recipeEntry.id} entry={recipeEntry} onBusy={onBusy}
     onClose={() => setRecipeEntry(null)} onSaved={() => { setRecipeEntry(null); refresh(); }} />;
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)]">
     <form className="panel space-y-4 p-5" onSubmit={save}>
