@@ -1183,10 +1183,6 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
             )
         if table is not None and table.business_unit_id != unit.pk:
             raise serializers.ValidationError({"table": "Choose a table in this department."})
-        if order_type == "DINE_IN" and not (table_reference or table):
-            raise serializers.ValidationError(
-                {"table_reference": "A table reference is required for dine-in orders."}
-            )
         if order_type == "TAKEAWAY" and (table_reference or table):
             raise serializers.ValidationError(
                 {"table_reference": "Takeaway orders must not specify a table."}
@@ -1257,7 +1253,9 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
         if not restaurant_departments(BusinessUnit.objects.filter(pk=unit.pk)).exists():
             raise serializers.ValidationError({"business_unit": "This department is unavailable."})
 
-        if validated_data["order_type"] == RestaurantOrder.OrderType.DINE_IN:
+        if validated_data["order_type"] == RestaurantOrder.OrderType.DINE_IN and (
+            validated_data.get("table") or validated_data.get("table_reference")
+        ):
             table = validated_data.get("table")
             table_query = RestaurantTable.objects.filter(business_unit=unit, is_active=True)
             if table is not None:

@@ -19,8 +19,9 @@ const reference = () => Array.from(crypto.getRandomValues(new Uint32Array(4)),
 function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, onCloseAddition }) {
   const [orderType, setOrderType] = useState('DINE_IN');
   const [table, setTable] = useState('');
+  const [assignTable, setAssignTable] = useState(false);
   const [tablePage, setTablePage] = useState(1);
-  const tableFeed = useRestaurantFeed({ endpoint: '/restaurant-tables/', unit: addition ? '' : unit, page: tablePage, revision });
+  const tableFeed = useRestaurantFeed({ endpoint: '/restaurant-tables/', unit: addition || !assignTable || orderType !== 'DINE_IN' ? '' : unit, page: tablePage, revision });
   const freeTable = tableFeed.rows.some((row) => row.id === table && row.is_active && !row.occupied);
   const [items, setItems] = useState([]);
   const [query, setQuery] = useState('');
@@ -34,7 +35,7 @@ function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, o
   const [error, setError] = useState('');
   const busy = useRef(false);
   const locked = Boolean(pending) || saving;
-  const needsTable = !addition && orderType === 'DINE_IN';
+  const needsTable = !addition && orderType === 'DINE_IN' && assignTable;
 
   useEffect(() => { onDirty(items.length > 0 || Boolean(pending)); }, [items.length, pending, onDirty]);
   useEffect(() => {
@@ -67,12 +68,12 @@ function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, o
     if (busy.current) return;
     if (!pending && (!items.length || (needsTable && (!freeTable || tableFeed.error || tableFeed.loading)) ||
       items.some((line) => !Number.isSafeInteger(Number(line.quantity)) || Number(line.quantity) < 1))) {
-      setError(addition ? 'Add items with valid quantities.' : 'Add order items, valid quantities and a table for dine-in orders.');
+      setError(addition ? 'Add items with valid quantities.' : 'Add order items and valid quantities. Choose an available table if assigning one.');
       return;
     }
     const payload = pending || {
       ...(addition ? { revision: addition.revision ?? 0, expected_status: addition.status } :
-        { branch, business_unit: unit, order_type: orderType, table: orderType === 'DINE_IN' ? table : null }),
+        { branch, business_unit: unit, order_type: orderType, table: needsTable ? table : null }),
       client_reference: reference(),
       items: items.map((line) => ({ product: line.product, quantity: Number(line.quantity), notes: line.notes.trim() })),
     };
@@ -112,7 +113,12 @@ function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, o
             <option value="DINE_IN">Dine in</option><option value="TAKEAWAY">Takeaway</option>
           </select>
         </label>
-        {orderType === 'DINE_IN' && <div className="space-y-2">
+        {orderType === 'DINE_IN' && <label className="flex items-center gap-2 self-end text-sm">
+          <input type="checkbox" checked={assignTable} disabled={locked} onChange={event => {
+            setAssignTable(event.target.checked); setTable(''); setTablePage(1);
+          }} /> Assign a table (optional)
+        </label>}
+        {needsTable && <div className="space-y-2">
           <label className="block text-xs font-bold text-slate-500">Table
             <select aria-label="Table reference" className="input mt-1 w-full" value={table}
               disabled={locked || tableFeed.loading || Boolean(tableFeed.error)} required
@@ -125,7 +131,7 @@ function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, o
           </label>
           {tableFeed.error && <p role="alert" className="text-xs text-red-500">{tableFeed.error}</p>}
           {!tableFeed.loading && !tableFeed.error && !tableFeed.rows.length &&
-            <p className="text-xs text-slate-500">Ask a manager to create tables in Restaurant setup.</p>}
+            <p className="text-xs text-slate-500">No tables configured. Uncheck Assign a table to continue.</p>}
           {!locked && (tableFeed.count > 24 || tablePage > 1) &&
             <OrderPager page={tablePage} count={tableFeed.count} onChange={(page) => { setTable(''); setTablePage(page); }} />}
         </div>}
@@ -315,7 +321,7 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
       {feed.rows.map((order) => (
         <article key={order.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
           <div className="flex flex-wrap justify-between gap-2">
-            <div><h3 className="font-bold">{order.table_reference || 'Takeaway'} · {order.order_number}</h3>
+            <div><h3 className="font-bold">{order.table_reference || (order.order_type === 'DINE_IN' ? 'Dine in' : 'Takeaway')} · {order.order_number}</h3>
               <p className="text-xs text-slate-500">{statusText[order.status] || order.status}</p></div>
             <strong>{money(order.total_amount)}</strong>
           </div>

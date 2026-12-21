@@ -786,3 +786,22 @@ def test_create_recipe_ingredient(admin_client, restaurant_units, branch, cashie
     assert not Product.objects.filter(name="Egg").exists()
     admin_client.force_authenticate(user=cashier)
     assert admin_client.post(url, data, format="json").status_code == 403
+
+
+def test_dine_in_without_table_and_optional_table_validation(
+    manager_client, restaurant_units, product
+):
+    unit, _ = restaurant_units
+    data = payload(unit, product, "counter-dine-in") | {"table_reference": "", "table": None}
+    response = manager_client.post(URL, data, format="json")
+    assert response.status_code == 201, response.data
+    assert response.data["table"] is None
+    assert response.data["table_reference"] == ""
+    retry = manager_client.post(URL, data, format="json")
+    assert retry.data["id"] == response.data["id"]
+    invalid = manager_client.post(
+        URL,
+        data | {"client_reference": "unknown-table", "table_reference": "Missing"},
+        format="json",
+    )
+    assert invalid.status_code == 400

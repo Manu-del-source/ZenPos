@@ -45,6 +45,9 @@ it('waiter retries the exact order reference after an uncertain submission', asy
   await act(async () => { view = create(<RestaurantOrders user={waiter} />); });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   await act(async () => {
+    view.root.findByProps({ type: 'checkbox' }).props.onChange({ target: { checked: true } });
+  });
+  await act(async () => {
     view.root.findByProps({ 'aria-label': 'Table reference' }).props.onChange({ target: { value: table.id } });
     view.root.findByProps({ 'aria-label': 'Add Tea' }).props.onClick();
   });
@@ -277,6 +280,7 @@ it('waiter cannot choose an occupied table and menu requests specify department'
   expect(api.get).toHaveBeenCalledWith('/restaurant-orders/menu/', expect.objectContaining({
     params: expect.objectContaining({ business_unit: unit.id, branch: branch.id }),
   }));
+  await act(async () => { view.root.findByProps({ type: 'checkbox' }).props.onChange({ target: { checked: true } }); });
   expect(view.root.findAllByType('option').find((option) => option.props.value === table.id).props.disabled).toBe(true);
   await act(async () => { view.root.findByProps({ 'aria-label': 'Add Tea' }).props.onClick(); });
   const submit = view.root.findAllByType('button').find((button) => button.props.type === 'submit');
@@ -578,4 +582,24 @@ it('waiter sees a redacted split bill summary without per-bill amounts or contro
   expect(view.root.findAllByProps({ 'aria-label': 'Checkout bill 1' })).toHaveLength(0);
   expect(view.root.findAllByType('button').some((button) => button.children.includes('Split bill'))).toBe(false);
   expect(JSON.stringify(view.toJSON())).toContain('Split into separate bills');
+});
+
+
+it('creates a dine-in order without configuring any tables', async () => {
+  const waiter = { ...user, permissions: ['restaurant.orders.view', 'restaurant.orders.create'] };
+  api.get.mockImplementation(async path => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/restaurant-orders/menu/') return paginated([menuItem]);
+    if (path === '/restaurant-tables/') throw new Error('Tables unavailable');
+    return paginated([]);
+  });
+  api.post.mockResolvedValueOnce({ data: { order_number: 'R-1' } });
+  await act(async () => { view = create(<RestaurantOrders user={waiter} />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(view.root.findAllByProps({ 'aria-label': 'Table reference' })).toHaveLength(0);
+  await act(async () => { view.root.findByProps({ 'aria-label': 'Add Tea' }).props.onClick(); });
+  await act(async () => { await view.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
+  expect(api.post.mock.calls[0][1]).toMatchObject({ order_type: 'DINE_IN', table: null });
+  expect(api.get.mock.calls.some(([path]) => path === '/restaurant-tables/')).toBe(false);
 });
