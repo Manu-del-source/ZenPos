@@ -150,7 +150,7 @@ class PurchaseOrderViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
     queryset = PurchaseOrder.objects.select_related(
         "branch", "supplier", "organization"
-    ).prefetch_related("lines__product")
+    ).prefetch_related("lines__product__unit", "lines__product__barcodes")
     serializer_class = PurchaseOrderSerializer
 
     required_permissions = ("purchases.view",)
@@ -439,7 +439,9 @@ class GoodsReceivedNoteViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
     queryset = GoodsReceivedNote.objects.select_related(
         "branch", "supplier", "purchase_order", "organization", "received_by", "posted_by"
-    ).prefetch_related("lines__product", "lines__purchase_order_line")
+    ).prefetch_related(
+        "lines__product__unit", "lines__product__barcodes", "lines__purchase_order_line"
+    )
     serializer_class = GoodsReceivedNoteSerializer
 
     required_permissions = ("purchases.view",)
