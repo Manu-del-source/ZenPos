@@ -609,3 +609,13 @@
 @media (prefers-reduced-motion: reduce) {
   .login-field input, .login-submit { transition: none; }
 }
+
+/* Staff opening ZenPOS on a phone should see the form, not a promotional panel. */
+@media (max-width: 760px) {
+  .login-page--signin .login-brand-panel { display: none; }
+  .login-page--signin .login-form-panel { min-height: 100vh; min-height: 100dvh; }
+  .login-page--signin .login-form-wrap { align-items: flex-start; padding-top: clamp(32px, 9vh, 72px); }
+  .login-page--signin .login-field input { font-size: 16px; }
+}
+.login-error { min-width: 0; overflow-wrap: anywhere; }
+.login-error svg { flex: 0 0 auto; }
