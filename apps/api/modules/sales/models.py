@@ -96,6 +96,10 @@ class Sale(models.Model):
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
     tax_amount = models.DecimalField(max_digits=10, decimal_places=2)
     discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    # Tender is separate from the net cash posted to the payment ledger.
+    cash_received = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    # Preserve the store's printed details and terms when settings change.
+    receipt_details = models.JSONField(default=dict, blank=True)
     payment_method = models.CharField(max_length=10, choices=PaymentMethod.choices)
     status = models.CharField(
         max_length=10,

@@ -15,6 +15,8 @@ class OrganizationSerializer(serializers.ModelSerializer):
             "slug",
             "currency",
             "timezone",
+            "receipt_pin",
+            "receipt_footer",
             "business_type",
             "is_active",
             "created_at",

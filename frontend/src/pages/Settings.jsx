@@ -3,6 +3,8 @@ import { Building2, Gift, LogOut, Pencil, Plus, ShieldCheck, Store, UserRound, X
 import toast from 'react-hot-toast';
 import api, { apiError, logout } from '../services/api';
 
+const returnsExample = 'Please bring your receipt for returns within 7 days of purchase.';
+
 export default function Settings() {
   let user = {};
   try { user = JSON.parse(localStorage.getItem('user') || '{}'); } catch { /* ignore */ }
@@ -60,6 +62,8 @@ export default function Settings() {
         name: orgDraft.name.trim(),
         currency: orgDraft.currency.trim().toUpperCase(),
         timezone: orgDraft.timezone.trim(),
+        receipt_pin: orgDraft.receipt_pin.trim().toUpperCase(),
+        receipt_footer: orgDraft.receipt_footer.trim(),
       });
       toast.success('Organization updated');
       setOrgDraft(null);
@@ -138,7 +142,13 @@ export default function Settings() {
             {!user.is_superuser && org && (
               <button
                 className="btn-secondary !px-3 !py-1.5 !text-xs"
-                onClick={() => (orgDraft ? setOrgDraft(null) : setOrgDraft({ name: org.name, currency: org.currency || 'KES', timezone: org.timezone || 'Africa/Nairobi' }))}
+                onClick={() => setOrgDraft(orgDraft ? null : {
+                  name: org.name,
+                  currency: org.currency || 'KES',
+                  timezone: org.timezone || 'Africa/Nairobi',
+                  receipt_pin: org.receipt_pin || '',
+                  receipt_footer: org.receipt_footer || '',
+                })}
               >
                 <Pencil size={13} className="mr-1 inline" />{orgDraft ? 'Cancel' : 'Edit'}
               </button>
@@ -158,6 +168,29 @@ export default function Settings() {
                 <span className="text-xs uppercase tracking-wider text-slate-500">Timezone</span>
                 <input className="input mt-1" value={orgDraft.timezone} onChange={(e) => setOrgDraft({ ...orgDraft, timezone: e.target.value })} />
               </label>
+              <fieldset className="space-y-3 border-t border-stone-200 pt-3">
+                <legend className="pr-2 text-sm font-semibold">Sales receipts</legend>
+                <label className="block text-sm">
+                  Business KRA PIN (optional)
+                  <input className="input mt-1 uppercase" maxLength={32} autoComplete="off"
+                    value={orgDraft.receipt_pin}
+                    onChange={(e) => setOrgDraft({ ...orgDraft, receipt_pin: e.target.value })} />
+                </label>
+                <label className="block text-sm">
+                  Message below the thank-you line (optional)
+                  <textarea className="input mt-1" rows={3} maxLength={240}
+                    placeholder="Enter your returns policy or another short message"
+                    value={orgDraft.receipt_footer}
+                    onChange={(e) => setOrgDraft({ ...orgDraft, receipt_footer: e.target.value })} />
+                </label>
+                {!orgDraft.receipt_footer && (
+                  <button type="button" className="btn-secondary !py-1.5 !text-xs"
+                    onClick={() => setOrgDraft({ ...orgDraft, receipt_footer: returnsExample })}>
+                    Use 7-day returns example
+                  </button>
+                )}
+                <p className="text-xs text-stone-600">Applies to new sales at all branches. Edit the address and phone under Branches.</p>
+              </fieldset>
               <button type="submit" className="btn-primary w-full" disabled={saving}><Building2 size={16} />{saving ? 'Saving…' : 'Save organization'}</button>
             </form>
           ) : (
@@ -165,6 +198,13 @@ export default function Settings() {
               <div className="rounded-xl border border-slate-800 bg-slate-950 p-4"><p className="text-xs uppercase tracking-wider text-slate-500">Organization</p><p className="mt-1 font-semibold text-white">{org?.name || organization}</p></div>
               <div className="rounded-xl border border-slate-800 bg-slate-950 p-4"><p className="text-xs uppercase tracking-wider text-slate-500">Currency</p><p className="mt-1 font-semibold text-white">{org?.currency || 'KES'} — set on the profile</p></div>
               <div className="rounded-xl border border-slate-800 bg-slate-950 p-4"><p className="text-xs uppercase tracking-wider text-slate-500">Timezone</p><p className="mt-1 font-semibold text-white">{org?.timezone || 'Africa/Nairobi'}</p></div>
+              {org && (
+                <div className="rounded-xl border border-stone-200 p-4 text-sm">
+                  <p className="text-xs uppercase tracking-wider text-slate-500">Sales receipts</p>
+                  <p className="mt-1 break-words">KRA PIN · {org.receipt_pin || 'Not set'}</p>
+                  <p className="mt-1 break-words">{org.receipt_footer || 'No extra message'}</p>
+                </div>
+              )}
               {user.is_superuser && <p className="px-1 text-[11px] text-slate-600">Platform superusers manage organizations from the Super Admin console.</p>}
             </div>
           )}

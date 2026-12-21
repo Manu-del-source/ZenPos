@@ -1,32 +1,30 @@
-"""Receipt rendering (phase 5, workstream 4).
-
-Receipts render recorded truth and nothing else: the totals the server
-computed at sale time (workstream 1), the per-line tax snapshots, and the
-payment rows (workstream 3). The receipt shows only recorded ledger values. A staff-attested M-Pesa
-reference is explicitly labelled as manual, not provider-verified.
-
-The tax breakdown is grouped **per tax rate** — name, rate, net, tax. That
-grouping is what makes the eTIMS adapter (phase 8) a formatting concern
-instead of a data problem: eTIMS wants tax per rate, and the lines already
-carry the rate they were sold under, so a later price change on a product can
-never rewrite what this receipt says.
-
-Two renderings come from one context:
-
-- an HTML reprint for the back office (``?paper=80mm|a4``), and
-- a plain-text layout, 42 or 48 columns, that a POS terminal can pipe to a
-  thermal printer today. ESC/POS byte commands (cut, drawer, codepage)
-  arrive with the POS PWA in phase 6 — this is the text source.
-"""
+"""Build sale receipts from the recorded prices, tax bands and payment ledger."""
 
 from decimal import Decimal
+from textwrap import wrap
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from django.utils import timezone
 
 COLUMNS_80MM = 42
 COLUMNS_80MM_WIDE = 48
 COLUMNS_58MM = 32
 DEFAULT_THERMAL_COLUMNS = COLUMNS_80MM
 
-LINE = "-"
+
+def receipt_details(organization, branch, till) -> dict:
+    """Capture the store identity and terms at checkout for later reprints."""
+    return {
+        "organization_name": organization.name if organization else "",
+        "currency": organization.currency if organization else "KES",
+        "branch_name": branch.name if branch else "",
+        "business_address": branch.address if branch else "",
+        "business_phone": branch.phone if branch else "",
+        "timezone": (branch.timezone if branch else "") or getattr(organization, "timezone", ""),
+        "till_name": till.name if till else "",
+        "receipt_pin": organization.receipt_pin if organization else "",
+        "receipt_footer": organization.receipt_footer if organization else "",
+    }
 
 
 def build_receipt_context(sale) -> dict:
@@ -52,14 +50,17 @@ def build_receipt_context(sale) -> dict:
         group["net"] += item.subtotal
         group["tax"] += item.tax_amount
 
-    organization = sale.organization or getattr(sale.cashier, "organization", None)
+    details = sale.receipt_details
+    if not details:
+        # Older sales predate receipt settings. Never apply a new returns policy retroactively.
+        organization = sale.organization or getattr(sale.cashier, "organization", None)
+        details = receipt_details(organization, sale.branch, sale.till)
+        details.update(receipt_pin="", receipt_footer="")
 
     return {
-        "organization_name": organization.name if organization else "",
-        "currency": organization.currency if organization else "KES",
-        "branch_name": sale.branch.name if sale.branch_id else "",
-        "business_address": sale.branch.address if sale.branch_id else "",
-        "business_phone": sale.branch.phone if sale.branch_id else "",
+        **details,
+        "cash_received": sale.cash_received,
+        "status": sale.status,
         "sale_number": sale.sale_number,
         "created_at": sale.created_at,
         "cashier_name": sale.cashier.get_username(),
@@ -96,67 +97,121 @@ def _money(amount: Decimal) -> str:
     return f"{amount:.2f}"
 
 
-def render_thermal_receipt(context: dict, columns: int = DEFAULT_THERMAL_COLUMNS) -> str:
-    """Render the receipt as fixed-width text for a thermal printer.
+def _number(value) -> str:
+    return format(Decimal(value).normalize(), "f")
 
-    Names go left, money goes right, and anything wider than its column is
-    truncated rather than allowed to wrap — a misaligned receipt is a worse
-    failure than a truncated name.
-    """
-    width = columns
-    amount_width = 10
-    label_width = width - amount_width
 
-    def two_col(left: str, right: str) -> str:
-        return f"{left[:label_width]:<{label_width}}{right[:amount_width]:>{amount_width}}"
+def _local_time(context):
+    try:
+        zone = ZoneInfo(context["timezone"])
+    except (ValueError, ZoneInfoNotFoundError):
+        zone = timezone.get_default_timezone()
+    return timezone.localtime(context["created_at"], zone)
 
-    def centered(text: str) -> str:
-        return text[:width].center(width).rstrip()
 
-    lines: list[str] = [centered(context["organization_name"]), centered(context["sale_number"])]
+def _payment_rows(context):
+    paid = Decimal("0.00")
+    has_cash = False
+    for payment in context["payments"]:
+        label = payment["method"]
+        if payment["manual_confirmation"]:
+            label += " (staff-confirmed)"
+        if payment["status"] == "COMPLETED":
+            paid += payment["amount"]
+            has_cash |= payment["method"] == "CASH"
+        else:
+            label += f" ({payment['status']})"
+        if payment["provider_reference"]:
+            label += f" (Ref: {payment['provider_reference']})"
+        yield "payment", label, _money(payment["amount"])
 
-    if context.get("branch_name"):
-        lines.append(centered(context["branch_name"]))
-    for field in ("business_address", "business_phone"):
-        if context.get(field):
-            lines.append(centered(context[field]))
-    lines.append(context["created_at"].strftime("%Y-%m-%d %H:%M"))
-    lines.append(f"Cashier: {context['cashier_name']}")
+    if context["status"] == "VOIDED" or any(
+        payment["status"] == "REFUNDED" for payment in context["payments"]
+    ):
+        return
+    total = context["total_amount"]
+    if paid < total:
+        yield "balance", "BALANCE DUE", _money(total - paid)
+    elif has_cash:
+        # Older sales and split tenders may have only the amount applied to the bill.
+        received = context["cash_received"]
+        if received is not None:
+            if received > total:
+                yield "payment", "CASH RECEIVED", _money(received)
+            yield "change", "CHANGE", _money(received - total)
+    elif paid and paid == total:
+        yield "change", "CHANGE", "0.00"
+
+
+def receipt_rows(context):
+    """One layout for HTML and fixed-width printers. Each row is (style, left, right)."""
+    yield "double", "", ""
+    yield "store", context["organization_name"].upper(), ""
+    address = context["business_address"] or context["branch_name"]
+    if address:
+        yield "center", address, ""
+    if context["business_phone"]:
+        yield "center", f"Tel: {context['business_phone']}", ""
+    if context["receipt_pin"]:
+        yield "center", f"PIN: {context['receipt_pin']}", ""
+    yield "rule", "", ""
+    if context["status"] == "VOIDED":
+        yield "store", "VOIDED", ""
+    till = f"Till: {context['till_name']}" if context["till_name"] else ""
+    yield "meta", f"Receipt #: {context['sale_number']}", till
+    created = _local_time(context)
+    yield "meta", f"Date: {created:%d/%m/%Y}", f"{created:%H:%M}"
+    yield "meta", f"Cashier: {context['cashier_name']}", ""
     if context["customer_name"]:
-        lines.append(f"Customer: {context['customer_name']}")
-    lines.append(LINE * width)
+        yield "meta", f"Customer: {context['customer_name']}", ""
+    yield "rule", "", ""
 
     for item in context["items"]:
-        lines.append(item["name"][:width])
         unit = f" {item['unit_abbreviation']}" if item.get("unit_abbreviation") else ""
-        quantity_line = (
-            f"  {item['quantity']}{unit} x {_money(item['unit_price'])}/{unit.strip()}"
-            if unit
-            else f"  {item['quantity']} x {_money(item['unit_price'])}"
-        )
-        lines.append(two_col(quantity_line, _money(item["line_total"])))
-    lines.append(LINE * width)
+        label = f"{item['name']} x{_number(item['quantity'])}{unit}"
+        yield "item", label, _money(item["line_total"])
+    yield "rule", "", ""
 
+    # Sale lines already include tax on the receipt. Keep the net subtotal and
+    # per-band net figures in the shared context for the eTIMS invoice adapter.
+    gross = sum((item["line_total"] for item in context["items"]), Decimal("0.00"))
+    yield "subtotal", "SUBTOTAL", _money(gross)
+    if context["discount_amount"]:
+        yield "discount", "DISCOUNT", _money(-context["discount_amount"])
     for group in context["tax_groups"]:
-        rate = f" {_money(group['rate'])}%" if group["rate"] is not None else ""
-        lines.append(f"{group['name']}{rate}")
-        lines.append(two_col("  Net", _money(group["net"])))
-        lines.append(two_col("  Tax", _money(group["tax"])))
+        label = group["name"]
+        if group["rate"] is not None:
+            label += f" ({_number(group['rate'])}% incl.)"
+        yield "tax", label, _money(group["tax"])
+    yield "total", "TOTAL", f"{context['currency']} {_money(context['total_amount'])}"
+    yield from _payment_rows(context)
+    yield "rule", "", ""
+    yield "message", "Thank you for shopping with us!", ""
+    if context["receipt_footer"]:
+        yield "message", context["receipt_footer"], ""
+    yield "double", "", ""
 
-    lines.append(LINE * width)
-    lines.append(two_col("Subtotal", _money(context["subtotal"])))
-    lines.append(two_col("Tax", _money(context["tax_amount"])))
-    lines.append(two_col("TOTAL", _money(context["total_amount"])))
-    lines.append(LINE * width)
 
-    for payment in context["payments"]:
-        method = "MPESA MANUAL" if payment.get("manual_confirmation") else payment["method"]
-        label = f"{method} ({payment['status']})"
-        lines.append(two_col(label, _money(payment["amount"])))
-        if payment["provider_reference"]:
-            lines.append(f"  Ref: {payment['provider_reference']}"[:width])
+def _printable(value):
+    # Keep user-supplied names and terms from introducing printer controls.
+    return "".join(char if char.isprintable() else " " for char in value)
 
-    lines.append(LINE * width)
-    lines.append(centered("Thank you for shopping with us!"))
-    lines = [line[:width] for line in lines]
+
+def render_thermal_receipt(context: dict, columns: int = DEFAULT_THERMAL_COLUMNS) -> str:
+    """Wrap long names and references without ever clipping an amount or identifier."""
+    lines = []
+    for style, left, right in receipt_rows(context):
+        if style in ("rule", "double"):
+            lines.append(("-" if style == "rule" else "=") * columns)
+            continue
+        parts = wrap(_printable(left), columns, break_on_hyphens=False)
+        if style in ("store", "center"):
+            lines.extend(part.center(columns).rstrip() for part in parts)
+            continue
+        right = _printable(right)
+        if right and parts and len(parts[-1]) + 1 + len(right) <= columns:
+            parts[-1] = parts[-1].ljust(columns - len(right)) + right
+        elif right:
+            parts.extend(part.rjust(columns) for part in wrap(right, columns))
+        lines.extend(parts)
     return "\n".join(lines) + "\n"

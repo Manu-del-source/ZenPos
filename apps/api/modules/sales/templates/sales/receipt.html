@@ -1,117 +1,71 @@
-{# Reprint of a recorded sale. Every figure on this page was computed by the #}
-{# server and stored — the receipt renders history, not a request. #}
-{# A branch line is omitted until Sale carries a branch (phase 6 rebuild). #}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>Receipt {{ context.sale_number }}</title>
+    <title>Receipt {{ sale_number }}</title>
     <style>
         * { box-sizing: border-box; }
         {% if paper == "58mm" or paper == "80mm" %}@page { size: {{ paper }} auto; margin: 0; }{% endif %}
         body {
-            font-family: "Courier New", monospace;
-            color: #111;
             margin: 0;
-            padding: 16px;
-            background: #f4f4f4;
+            padding: 8px;
+            background: #f5f5f4;
+            color: #000;
+            font: 12px/1.38 "Courier New", monospace;
         }
         .receipt {
-            background: #fff;
             margin: 0 auto;
-            padding: 4mm;
-            border: 1px solid #ccc;
+            background: #fff;
+            max-width: 100%;
+            box-shadow: 0 0 0 1px #dededb;
+            overflow-wrap: anywhere;
             {% if paper == "58mm" %}
             width: 58mm;
-            max-width: 100%;
-            padding: 2mm;
+            padding: 3mm 3.5mm;
             font-size: 10px;
             {% elif paper == "80mm" %}
             width: 80mm;
-            max-width: 100%;
+            padding: 4mm;
+            font-size: 11px;
             {% else %}
             width: 160mm;
+            padding: 10mm;
+            font-size: 14px;
             {% endif %}
         }
-        h1 { font-size: 15px; text-align: center; margin: 0 0 2px; }
-        .muted { color: #555; font-size: 11px; text-align: center; margin: 0; }
-        .meta { font-size: 11px; margin: 10px 0; }
-        table { width: 100%; border-collapse: collapse; font-size: 12px; }
-        th, td { padding: 2px 0; text-align: left; }
-        .money { text-align: right; white-space: nowrap; }
-        thead th { border-bottom: 1px solid #111; }
-        .totals td { padding: 1px 0; }
-        .grand { font-weight: bold; border-top: 1px solid #111; font-size: 14px; }
-        .payments { margin-top: 8px; font-size: 12px; }
-        .footer { text-align: center; font-size: 11px; margin-top: 12px; }
+        .row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0 1ch;
+            break-inside: avoid;
+        }
+        .row span:first-child { flex: 1 1 11ch; }
+        .row.meta span:first-child { flex-basis: auto; }
+        .right { margin-left: auto; text-align: right; max-width: 100%; }
+        .store, .center { text-align: center; }
+        .store { font-size: 1.18em; font-weight: 700; }
+        .rule { margin: 0.55em 0; border-top: 1px dashed; }
+        .double { border-top: 3px double; }
+        .double:first-child { margin-bottom: 0.55em; }
+        .double:last-child { margin-top: 0.55em; }
+        .item { padding: 0.1em 0; }
+        .total { padding: 0.1em 0; font-size: 1.15em; font-weight: 700; }
+        .balance { font-weight: 700; }
+        .message + .message { margin-top: 0.25em; }
         @media print {
-            body { background: none; padding: 0; }
-            .receipt { border: none; margin: 0; }
+            body { padding: 0; background: none; }
+            .receipt { margin: 0; box-shadow: none; }
         }
     </style>
 </head>
 <body>
-    <div class="receipt">
-        <h1>{{ context.organization_name }}</h1>
-        {% if context.branch_name %}<p class="muted">{{ context.branch_name }}</p>{% endif %}
-        <p class="muted">{{ context.sale_number }}</p>
-
-        {% if context.business_address %}<div>{{ context.business_address }}</div>{% endif %}
-        {% if context.business_phone %}<div>{{ context.business_phone }}</div>{% endif %}
-        <div class="meta">
-            <div>{{ context.created_at|date:"Y-m-d H:i" }}</div>
-            <div>Cashier: {{ context.cashier_name }}</div>
-            {% if context.customer_name %}<div>Customer: {{ context.customer_name }}</div>{% endif %}
+    <main class="receipt">
+        {% for style, left, right in rows %}
+        <div class="row {{ style }}">
+            {% if left %}<span>{{ left }}</span>{% endif %}
+            {% if right %}<span class="right">{{ right }}</span>{% endif %}
         </div>
-
-        <table>
-            <thead>
-                <tr>
-                    <th>Item</th>
-                    <th class="money">Qty</th>
-                    <th class="money">Price</th>
-                    <th class="money">Total</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for item in context.items %}
-                <tr>
-                    <td>{{ item.name }}</td>
-                    <td class="money">{{ item.quantity }}</td>
-                    <td class="money">{{ item.unit_price }}</td>
-                    <td class="money">{{ item.line_total }}</td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-
-        <table class="totals">
-            <tbody>
-                <tr><td>Subtotal</td><td class="money">{{ context.subtotal }}</td></tr>
-                {% for group in context.tax_groups %}
-                <tr>
-                    <td>
-                        {% if group.rate %}{{ group.name }} ({{ group.rate }}%){% else %}{{ group.name }}{% endif %}
-                    </td>
-                    <td class="money">net {{ group.net }} / tax {{ group.tax }}</td>
-                </tr>
-                {% endfor %}
-                <tr><td>Tax</td><td class="money">{{ context.tax_amount }}</td></tr>
-                <tr class="grand"><td>TOTAL</td><td class="money">{{ context.currency }} {{ context.total_amount }}</td></tr>
-            </tbody>
-        </table>
-
-        <div class="payments">
-            {% for payment in context.payments %}
-            <div>
-                {{ payment.method }}{% if payment.manual_confirmation %} (staff-confirmed){% endif %} ({{ payment.status }}): {{ payment.amount }}
-                {% if payment.provider_reference %}&mdash; Ref {{ payment.provider_reference }}{% endif %}
-            </div>
-            {% endfor %}
-        </div>
-
-        <p class="footer">Thank you for shopping with us!</p>
-    </div>
+        {% endfor %}
+    </main>
 </body>
 </html>
-
