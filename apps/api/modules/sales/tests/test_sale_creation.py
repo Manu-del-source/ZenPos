@@ -604,10 +604,21 @@ class TestRestaurantOrders:
         assert RestaurantOrder.objects.count() == 1
         assert RestaurantOrder.objects.get().items.count() == 1
 
-    def test_dine_in_requires_table_reference(
+    def test_dine_in_without_table_reference(
         self, manager_client, branch, restaurant_unit, product
     ):
         payload = order_payload(branch, restaurant_unit, product, table_reference="")
+        response = manager_client.post(ORDERS_URL, payload, format="json")
+
+        assert response.status_code == 201
+        assert response.data["table"] is None
+        assert response.data["table_reference"] == ""
+        assert RestaurantOrder.objects.count() == 1
+
+    def test_dine_in_rejects_unknown_table_reference(
+        self, manager_client, branch, restaurant_unit, product
+    ):
+        payload = order_payload(branch, restaurant_unit, product, table_reference="Missing")
         response = manager_client.post(ORDERS_URL, payload, format="json")
 
         assert response.status_code == 400
