@@ -114,18 +114,12 @@ def apply_stock_movement(
             if kitchen and movement_type == InventoryMovement.MovementType.RESTAURANT_USE:
                 if kitchen.quantity < -quantity:
                     raise ValidationError(
-                        {
-                            "ingredients": f"Transfer more {product.name} to the kitchen."
-                        }
+                        {"ingredients": f"Transfer more {product.name} to the kitchen."}
                     )
                 kitchen.quantity += quantity
                 kitchen.save(update_fields=["quantity"])
             elif kitchens and after < sum(k.quantity for k in kitchens):
-                raise ValidationError(
-                    {
-                        "quantity": f"{product.name} is allocated to a kitchen."
-                    }
-                )
+                raise ValidationError({"quantity": f"{product.name} is allocated to a kitchen."})
         # Preserve any legacy, unallocated catalogue balance, but do not
         # repeatedly truncate fractional movements. The ledger is authoritative;
         # only the integer portion of the aggregate delta reaches stock_level.

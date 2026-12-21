@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.db import models
+from django.db import models, transaction
 from django.db.models.functions import Coalesce
 from django.http import StreamingHttpResponse
 from rest_framework import serializers, status, viewsets
@@ -13,7 +13,7 @@ from modules.accounts.permissions import user_has_permission, user_has_permissio
 from modules.accounts.stations import restaurant, station
 from modules.branches.models import Branch
 from modules.core.mixins import OrganizationScopedMixin
-from modules.inventory.models import BranchStock
+from modules.inventory.models import BranchStock, KitchenStock
 from modules.inventory.services import available_for_sale
 
 from .bulk import ImportRequestSerializer, export_rows, import_catalogue
@@ -175,6 +175,24 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
         return queryset
 
+    def _lock_product(self, instance, changes):
+        product = get_object_or_404(Product.objects.select_for_update(), pk=instance.pk)
+        if (
+            not changes.get("track_inventory", product.track_inventory)
+            or not changes.get("is_active", product.is_active)
+            or ("unit" in changes and getattr(changes["unit"], "pk", None) != product.unit_id)
+        ) and KitchenStock.objects.filter(stock__product=product, quantity__gt=0).exists():
+            raise serializers.ValidationError(
+                {"detail": "Return kitchen stock to the store before changing this product."}
+            )
+        return product
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        serializer.instance = self._lock_product(serializer.instance, serializer.validated_data)
+        super().perform_update(serializer)
+
+    @transaction.atomic
     def perform_destroy(self, instance):
         """Archive the product instead of deleting it.
 
@@ -185,7 +203,7 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         row is archived (``SoftDeleteModel``), which hides it from the catalogue
         and keeps every past sale explainable.
         """
-        instance.soft_delete()
+        self._lock_product(instance, {"is_active": False}).soft_delete()
 
     def _barcode_queryset(self):
         """Barcodes the caller may resolve, scoped the same way products are."""
