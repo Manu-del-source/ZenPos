@@ -758,3 +758,31 @@ def test_invalid_dish_rolls_back_catalogue_product(admin_client, restaurant_unit
     }
     assert admin_client.post(MENU + "add-dish/", data, format="json").status_code == 400
     assert not Product.objects.filter(name="Test dish").exists()
+
+
+def test_create_recipe_ingredient(admin_client, restaurant_units, branch, cashier):
+    from decimal import Decimal
+
+    from modules.catalog.models import Product
+    from modules.inventory.models import BranchStock
+
+    url = MENU + "add-ingredient/"
+    data = {
+        "business_unit": str(restaurant_units[0].pk),
+        "name": "Rice",
+        "abbreviation": "kg",
+        "opening": "5.250",
+        "cost_price": "100",
+        "price": "150",
+    }
+    response = admin_client.post(url, data, format="json")
+    assert response.status_code == 201, response.data
+    rice = Product.objects.get(pk=response.data["id"])
+    assert rice.track_inventory and rice.unit.allows_fraction
+    assert BranchStock.objects.get(product=rice, branch=branch).quantity == Decimal("5.250")
+    assert admin_client.post(url, data, format="json").status_code == 400
+    invalid = data | {"name": "Egg", "abbreviation": "pc"}
+    assert admin_client.post(url, invalid, format="json").status_code == 400
+    assert not Product.objects.filter(name="Egg").exists()
+    admin_client.force_authenticate(user=cashier)
+    assert admin_client.post(url, data, format="json").status_code == 403

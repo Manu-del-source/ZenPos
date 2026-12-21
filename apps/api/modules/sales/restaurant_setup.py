@@ -11,10 +11,12 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
-from modules.catalog.models import Product
+from modules.accounts.permissions import user_has_permission_at_branch
+from modules.catalog.models import Product, Unit
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
-from modules.inventory.models import BranchStock, KitchenStock
+from modules.inventory.models import BranchStock, InventoryMovement, KitchenStock
+from modules.inventory.services import apply_stock_movement
 from modules.organizations.models import BusinessUnit
 
 from .models import (
@@ -237,10 +239,24 @@ class RestaurantTableViewSet(DepartmentSetupViewSet):
             raise ValidationError({"detail": "An occupied table cannot be renamed or deactivated."})
 
 
-class DishInput(serializers.Serializer):
+class PricedItemInput(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     price = serializers.DecimalField(14, 2, min_value=Decimal("0.01"))
     cost_price = serializers.DecimalField(14, 2, min_value=Decimal("0"))
+
+
+class IngredientInput(PricedItemInput):
+    abbreviation = serializers.CharField(max_length=16)
+    opening = serializers.DecimalField(12, 3, min_value=Decimal("0"), default=Decimal("0"))
+
+
+STOCK_UNITS = {
+    "kg": ("Kilogram", True),
+    "g": ("Gram", True),
+    "L": ("Litre", True),
+    "ml": ("Millilitre", True),
+    "pc": ("Piece", False),
+}
 
 
 class TransferInput(serializers.Serializer):
@@ -261,6 +277,7 @@ class RestaurantMenuEntryViewSet(DepartmentSetupViewSet):
     ).prefetch_related("ingredients__ingredient", "ingredients__unit")
     serializer_class = RestaurantMenuEntrySerializer
     required_permissions_by_action = {
+        "add_ingredient": ("restaurant.setup.manage", "products.create", "products.view"),
         "add_dish": ("restaurant.setup.manage", "products.create", "products.view"),
         "kitchen_stock": ("inventory.view", "products.view"),
         "transfer_ingredient": ("inventory.view", "products.view", "inventory.transfer"),
@@ -279,7 +296,7 @@ class RestaurantMenuEntryViewSet(DepartmentSetupViewSet):
     @transaction.atomic
     def add_dish(self, request):
         unit = self._department(request.data.get("business_unit"), True)
-        dish = DishInput(data=request.data)
+        dish = PricedItemInput(data=request.data)
         dish.is_valid(raise_exception=True)
         if RestaurantMenuEntry.objects.filter(
             business_unit=unit, product__name__iexact=dish.validated_data["name"]
@@ -386,3 +403,64 @@ class RestaurantMenuEntryViewSet(DepartmentSetupViewSet):
             after=result,
         )
         return Response(result)
+
+    @action(detail=False, methods=["post"], url_path="add-ingredient")
+    @transaction.atomic
+    def add_ingredient(self, request):
+        department = self._department(request.data.get("business_unit"), True)
+        item = IngredientInput(data=request.data)
+        item.is_valid(raise_exception=True)
+        data = dict(item.validated_data)
+        opening = data.pop("opening")
+        if opening and not user_has_permission_at_branch(
+            request.user, "inventory.adjust", department.branch_id
+        ):
+            raise PermissionDenied("Opening stock requires inventory adjustment access.")
+        org = department.organization
+        abbreviation = data.pop("abbreviation")
+        unit = Unit.objects.filter(organization=org, abbreviation__iexact=abbreviation).first()
+        if unit is None:
+            if abbreviation not in STOCK_UNITS:
+                raise ValidationError(
+                    {"detail": "Choose an existing stock unit or a standard unit."}
+                )
+            name, fraction = STOCK_UNITS[abbreviation]
+            unit, _ = Unit.objects.get_or_create(
+                organization=org,
+                abbreviation=abbreviation,
+                defaults={"name": name, "allows_fraction": fraction},
+            )
+        if Product.objects.filter(organization=org, name__iexact=data["name"]).exists():
+            raise ValidationError(
+                {"detail": "This product already exists. Check its stock unit in Products."}
+            )
+        product = Product.objects.create(
+            organization=org, unit=unit, sku=f"ING-{uuid.uuid4().hex}", track_inventory=True, **data
+        )
+        if opening:
+            validate_ingredient(product, org.pk, opening)
+            apply_stock_movement(
+                product=product,
+                quantity=opening,
+                branch=department.branch,
+                movement_type=InventoryMovement.MovementType.OPENING_BALANCE,
+                actor=request.user,
+                request=request,
+                unit_cost=product.cost_price,
+                notes="Ingredient opening stock",
+            )
+        result = {
+            "id": str(product.pk),
+            "name": product.name,
+            "unit_abbreviation": unit.abbreviation,
+        }
+        record_audit(
+            action="restaurant_setup.ingredient_created",
+            entity_type="product",
+            entity_id=product.pk,
+            actor=request.user,
+            request=request,
+            branch=department.branch,
+            after=result,
+        )
+        return Response(result, status=201)
