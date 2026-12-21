@@ -6,7 +6,29 @@ import { Package, Plus, Pencil, Trash2, Search } from 'lucide-react';
 
 const emptyForm = { name: '', sku: '', barcode: '', price: '', cost_price: '', stock_level: '', unit: '', low_stock_threshold: 10, track_inventory: true, is_active: true, sale_by_weight: false, weighted_barcode_code: '' };
 
-const Inventory = ({ user = {} }) => {
+import { restaurantEnabled, hasPermission } from '../lib/restaurantAccess';
+import KitchenInventory from './KitchenInventory';
+
+function Inventory({ user = {} }) {
+  const [tab, setTab] = useState('Products');
+  const [busy, setBusy] = useState(false);
+  const tabs = ['Products'];
+  if (restaurantEnabled(user) && hasPermission(user, 'products.view')) {
+    if (hasPermission(user, 'inventory.view')) tabs.push('Kitchen stock');
+    if (hasPermission(user, 'restaurant.setup.manage')) tabs.push('Restaurant menu');
+  }
+  const active = tabs.includes(tab) ? tab : tabs[0];
+  return <>
+    {tabs.length > 1 && <nav aria-label="Inventory sections" className="mb-5 flex flex-wrap gap-2">
+      {tabs.map(label => <button key={label} disabled={busy} aria-pressed={active === label}
+        className={active === label ? 'btn-primary' : 'btn-secondary'} onClick={() => setTab(label)}>{label}</button>)}
+    </nav>}
+    {active === 'Products' ? <Catalogue user={user} /> :
+      <KitchenInventory user={user} tab={active} busy={busy} onBusy={setBusy} />}
+  </>;
+}
+
+const Catalogue = ({ user = {} }) => {
   const permissions = Array.isArray(user.permissions) ? user.permissions : [];
   const isPlatformAdmin = Boolean(user.is_superuser);
   const canCreateProducts = isPlatformAdmin || permissions.includes('products.create');

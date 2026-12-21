@@ -108,3 +108,17 @@ it('registers a new restaurant till without assigning it until the manager confi
     vi.unstubAllGlobals();
   }
 });
+
+it('publishes a new dish directly to the selected department', async () => {
+  await act(async () => { view = create(<RestaurantSetup user={{ ...user, permissions: ['products.create'] }} />); });
+  for (const label of ['Menu', 'Create dish']) {
+    await act(async () => { view.root.findAllByType('button').find(button => button.children.includes(label)).props.onClick(); });
+  }
+  for (const [label, value] of [['Dish name', 'Pilau'], ['Selling price', '450'], ['Cost per serving', '200']]) {
+    await act(async () => { change(label, value); });
+  }
+  await act(async () => { await submit(); });
+  expect(api.post).toHaveBeenCalledWith('/restaurant-menu/add-dish/', {
+    business_unit: unit.id, name: 'Pilau', section: 'Mains', price: '450', cost_price: '200', ingredients: [],
+  });
+});

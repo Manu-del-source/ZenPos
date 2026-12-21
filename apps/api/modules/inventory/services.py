@@ -20,7 +20,14 @@ from rest_framework.exceptions import ValidationError
 from modules.catalog.models import Product
 from modules.core.audit import record_audit
 
-from .models import BranchStock, InventoryMovement, StockAdjustment, StockCount, StockCountLine
+from .models import (
+    BranchStock,
+    InventoryMovement,
+    KitchenStock,
+    StockAdjustment,
+    StockCount,
+    StockCountLine,
+)
 
 ADJUSTMENT_TO_MOVEMENT = {
     StockAdjustment.AdjustmentType.RESTOCK: InventoryMovement.MovementType.PURCHASE_RECEIPT,
@@ -98,6 +105,21 @@ def apply_stock_movement(
             raise ValidationError(
                 f"Insufficient stock for {product.name} at {branch.name}. Available: {before}."
             )
+        if quantity < 0:
+            # Product and branch locks also serialize internal transfers.
+            kitchens = list(stock.kitchens.select_for_update())
+            kitchen = next(
+                (k for k in kitchens if k.department_id == getattr(business_unit, "pk", None)), None
+            )
+            if kitchen and movement_type == InventoryMovement.MovementType.RESTAURANT_USE:
+                if kitchen.quantity < -quantity:
+                    raise ValidationError(
+                        {"ingredients": f"Transfer more {product.name} to the kitchen."}
+                    )
+                kitchen.quantity += quantity
+                kitchen.save(update_fields=["quantity"])
+            elif kitchens and after < sum(k.quantity for k in kitchens):
+                raise ValidationError({"quantity": f"{product.name} is allocated to a kitchen."})
         # Preserve any legacy, unallocated catalogue balance, but do not
         # repeatedly truncate fractional movements. The ledger is authoritative;
         # only the integer portion of the aggregate delta reaches stock_level.
@@ -112,6 +134,13 @@ def apply_stock_movement(
     else:
         before = Decimal(product.stock_level)
         after = before + quantity
+        if (
+            quantity < 0
+            and KitchenStock.objects.filter(stock__product=product, quantity__gt=0).exists()
+        ):
+            raise ValidationError(
+                {"quantity": "Use a branch stock count for products allocated to kitchens."}
+            )
         if after < 0 and not allow_negative:
             raise ValidationError(f"Insufficient stock for {product.name}. Available: {before}.")
 
@@ -288,5 +317,8 @@ def available_for_sale(product, branch=None) -> Decimal:
     if branch is not None:
         row = BranchStock.objects.filter(branch=branch, product=product).first()
         if row is not None:
-            return row.quantity
+            reserved = row.kitchens.aggregate(total=Sum("quantity"))["total"] or Decimal("0")
+            return row.quantity - reserved
+        if BranchStock.objects.filter(product=product).exists():
+            return Decimal("0")
     return Decimal(product.stock_level)

@@ -91,7 +91,7 @@ function Tables({ unit, onBusy }) {
   </div>;
 }
 
-function Menu({ unit, onBusy }) {
+export function Menu({ unit, onBusy, user }) {
   const [query, setQuery] = useState('');
   const [products, setProducts] = useState([]);
   const [productPage, setProductPage] = useState(1);
@@ -144,11 +144,13 @@ function Menu({ unit, onBusy }) {
     } catch (error) { toast.error(apiError(error, 'Could not save menu item.')); refresh(); }
     finally { lock.current = false; setSaving(false); onBusy(false); }
   }
-  if (recipeEntry) return <RecipeEditor key={recipeEntry.id} entry={recipeEntry} onBusy={onBusy}
+  if (recipeEntry) return <RecipeEditor newUnit={recipeEntry.newUnit} key={recipeEntry.id} entry={recipeEntry} onBusy={onBusy}
     onClose={() => setRecipeEntry(null)} onSaved={() => { setRecipeEntry(null); refresh(); }} />;
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)]">
     <form className="panel space-y-4 p-5" onSubmit={save}>
       <h2 className="text-lg font-bold">{editing ? 'Edit menu item' : 'Add menu item'}</h2>
+      {!editing && user?.permissions?.includes('products.create') && <button type="button" className="btn-primary" disabled={saving}
+        onClick={() => setRecipeEntry({ newUnit: unit, product_tracks_stock: false, product_available: true })}>Create dish</button>}
       {editing ? <p className="font-semibold">{editing.product_name}</p> : <>
         <label className="block text-sm font-semibold">Search catalogue
           <input aria-label="Search catalogue" className="input mt-1 w-full" value={query} disabled={saving}
@@ -223,7 +225,7 @@ export default function RestaurantSetup({ user }) {
         <button type="button" className={tab === 'menu' ? 'btn-primary' : 'btn-secondary'} disabled={busy} onClick={() => setTab('menu')}>Menu</button>
       </div>
       {tab === 'tables' ? <Tables key={workspace.unit} unit={workspace.unit} onBusy={setBusy} /> :
-        <Menu key={workspace.unit} unit={workspace.unit} onBusy={setBusy} />}
+        <Menu user={user} key={workspace.unit} unit={workspace.unit} onBusy={setBusy} />}
     </>}
   </div>;
 }
