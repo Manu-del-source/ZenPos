@@ -74,6 +74,8 @@ cp .env.production.example .env.production
 chmod 600 .env.production
 openssl rand -hex 32  # use the output as POSTGRES_PASSWORD
 openssl rand -hex 48  # separate output as DJANGO_SECRET_KEY
+openssl rand -hex 48  # separate output as JWT_SIGNING_KEY
+openssl rand -hex 48  # separate output as POSTGRES_RUNTIME_PASSWORD
 openssl rand -hex 32  # separate MPESA_CALLBACK_SECRET, when enabled
 openssl rand -hex 32  # separate MPESA_C2B_CALLBACK_SECRET, when enabled
 ```
@@ -105,16 +107,16 @@ curl --fail https://pos.client.example/healthz/
 docker compose --env-file .env.production exec -it api python manage.py bootstrap_superuser
 ```
 
-Replace the example hostname. The API starts by applying migrations and
-collecting static files; it does not insert demo data or create a default
-password. Run `bootstrap_superuser` once, after the initial deployment is
+Replace the example hostname. The migration job runs before the API starts.
+The API collects static files at startup. Neither step inserts demo data
+or creates a default password. Run `bootstrap_superuser` once, after the initial deployment is
 healthy (the `curl` check above succeeds). It is for a fresh client
 installation only: the command prompts interactively for the platform
 administrator's username, email and password (validated by Django's password
 rules), creates a single superuser with no organisation, and refuses to run
 again if a superuser already exists — so it never creates or resets platform
-administrators on later runs. Container restarts apply migrations and
-collectstatic only; they must never create or reset platform administrators.
+administrators on later runs. Use Compose up for migrations. Restarting the API alone
+does not run migrations or change platform administrators.
 Store the platform administrator credentials in a password manager. Log into
 the SPA with that operator and use `/super-admin` to onboard the business as
 HYBRID and invite its owner (platform onboarding sends the existing password
@@ -231,15 +233,23 @@ Audit-referenced users and branches are protected from hard deletion rather
 than being nulled out by a foreign-key cleanup; deactivate or retire them
 instead.
 
-These triggers protect against ordinary application/SQL mutation mistakes; it is not
-a tamper-proof boundary against the PostgreSQL superuser or table owner. This
-single-install Compose deployment currently uses the `zenpos` database
-credential for the API and migrations, and that role owns application tables.
-Anyone with that credential or host/Docker administrator access can alter or
-disable the trigger. Keep `.env.production`, Docker access and database backups
-restricted; do not treat this trigger as protection from a compromised owner
-credential. A stronger boundary would require a separately managed non-owner
-runtime database role, which this deployment does not currently configure.
+Production Compose runs migrations and provisions grants in the one-shot
+`migrate` service. The API connects as `zenpos_runtime` with only SELECT and
+INSERT on the audit log. Host administrators and the database owner retain
+control. Keep their credentials, backups and Docker access restricted.
+
+Before upgrading, back up the database, add both new secrets above and run
+the full Compose stack with `up -d --build`. Rebuild the API and frontend
+together. The signing key change requires staff to sign in again. Custom
+production deployments also need JWT_SIGNING_KEY and must configure a
+separate migration role themselves.
+
+C2B callbacks queue unverified receipts. A reviewer with sales.create and
+cash.review at the sale branch must independently verify the receipt number,
+till and amount on the merchant statement before confirming Match Till
+Payment. This is human verification. It does not authenticate the callback
+with a provider signature. Reset emails are capped at five sends per address
+per local day, including accounts sharing an address.
 
 Routine migrations and maintenance must not update or delete audit rows. An
 exceptional, explicitly approved migration that must change historical rows

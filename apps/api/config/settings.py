@@ -181,13 +181,21 @@ REST_FRAMEWORK = {
     },
 }
 
+JWT_SIGNING_KEY = os.environ.get("JWT_SIGNING_KEY", "").strip()
+if not JWT_SIGNING_KEY and DEBUG:
+    JWT_SIGNING_KEY = "development-only-jwt-key-never-use-in-production"
+if len(JWT_SIGNING_KEY) < 32 or JWT_SIGNING_KEY == SECRET_KEY:
+    raise ImproperlyConfigured(
+        "Set JWT_SIGNING_KEY to a separate random key of at least 32 characters."
+    )
+
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=_env_int("JWT_ACCESS_MINUTES", 30)),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=_env_int("JWT_REFRESH_DAYS", 7)),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "ALGORITHM": "HS256",
-    "SIGNING_KEY": SECRET_KEY,
+    "SIGNING_KEY": JWT_SIGNING_KEY,
     "AUTH_HEADER_TYPES": ("Bearer",),
     # The project's pair serializer writes the ``auth.login`` audit row; the
     # stock one does not, and SimpleJWT never fires ``user_logged_in`` on the
@@ -213,7 +221,7 @@ MPESA_C2B_ENV = os.environ.get("MPESA_C2B_ENV", MPESA_ENV)
 
 # Explicit allowlists only — never `CORS_ALLOW_ALL_ORIGINS` in any environment.
 CORS_ALLOWED_ORIGINS = _env_list("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
-CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_CREDENTIALS = False
 CSRF_TRUSTED_ORIGINS = _env_list("CSRF_TRUSTED_ORIGINS", "http://localhost:5173")
 
 SESSION_COOKIE_HTTPONLY = True

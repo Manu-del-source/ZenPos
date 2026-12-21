@@ -3,7 +3,11 @@ from decimal import Decimal
 import pytest
 from rest_framework.test import APIClient
 
-from modules.payments.models import IncomingTillTransaction, MerchantTillAccount, Payment
+from modules.payments.models import (
+    IncomingTillTransaction,
+    MerchantTillAccount,
+    Payment,
+)
 from modules.sales.models import Sale
 
 
@@ -73,9 +77,12 @@ class TestC2BTillCallbacks:
         assert first.status_code == 200
         assert first.data["ResultCode"] == 0
         assert second.status_code == 200
-        assert IncomingTillTransaction.objects.filter(
-            account=till_account, receipt_number="QK71HLN2X9"
-        ).count() == 1
+        assert (
+            IncomingTillTransaction.objects.filter(
+                account=till_account, receipt_number="QK71HLN2X9"
+            ).count()
+            == 1
+        )
         incoming = IncomingTillTransaction.objects.get(account=till_account)
         assert incoming.payer_phone == ""
         assert incoming.payer_first_name == ""
@@ -106,8 +113,8 @@ class TestC2BTillCallbacks:
 
 @pytest.mark.django_db
 class TestManualTillMatching:
-    def test_cashier_can_match_one_unmatched_receipt_to_sale(
-        self, authenticated_client, till_account, till_sale
+    def test_reviewer_can_match_one_unmatched_receipt_to_sale(
+        self, admin_client, till_account, till_sale
     ):
         incoming = IncomingTillTransaction.objects.create(
             account=till_account,
@@ -119,7 +126,7 @@ class TestManualTillMatching:
             raw_payload=c2b_payload(),
         )
 
-        queue = authenticated_client.get(
+        queue = admin_client.get(
             "/api/v2/mpesa/till-transactions/",
             {"sale": str(till_sale.pk)},
         )
@@ -129,9 +136,20 @@ class TestManualTillMatching:
         assert "payer_name" not in queue.data["results"][0]
         assert "bill_reference" not in queue.data["results"][0]
 
-        matched = authenticated_client.post(
+        unverified = admin_client.post(
             "/api/v2/mpesa/till-transactions/match/",
             {"transaction_id": str(incoming.pk), "sale_id": str(till_sale.pk)},
+            format="json",
+        )
+        assert unverified.status_code == 400
+        assert not till_sale.payments.exists()
+        matched = admin_client.post(
+            "/api/v2/mpesa/till-transactions/match/",
+            {
+                "transaction_id": str(incoming.pk),
+                "sale_id": str(till_sale.pk),
+                "statement_verified": True,
+            },
             format="json",
         )
         assert matched.status_code == 200, matched.data
@@ -144,7 +162,7 @@ class TestManualTillMatching:
         assert payment.amount == Decimal("500.00")
 
     def test_receipt_cannot_be_matched_twice(
-        self, authenticated_client, till_account, till_sale
+        self, admin_client, till_account, till_sale
     ):
         incoming = IncomingTillTransaction.objects.create(
             account=till_account,
@@ -152,11 +170,15 @@ class TestManualTillMatching:
             amount=Decimal("500.00"),
             transaction_time="2026-10-17T14:05:30Z",
         )
-        payload = {"transaction_id": str(incoming.pk), "sale_id": str(till_sale.pk)}
-        first = authenticated_client.post(
+        payload = {
+            "transaction_id": str(incoming.pk),
+            "sale_id": str(till_sale.pk),
+            "statement_verified": True,
+        }
+        first = admin_client.post(
             "/api/v2/mpesa/till-transactions/match/", payload, format="json"
         )
-        second = authenticated_client.post(
+        second = admin_client.post(
             "/api/v2/mpesa/till-transactions/match/", payload, format="json"
         )
         assert first.status_code == 200
@@ -164,7 +186,7 @@ class TestManualTillMatching:
         assert Payment.objects.filter(provider_reference="QK71HLN2Y0").count() == 1
 
     def test_receipt_larger_than_outstanding_is_rejected(
-        self, authenticated_client, till_account, till_sale
+        self, admin_client, till_account, till_sale
     ):
         incoming = IncomingTillTransaction.objects.create(
             account=till_account,
@@ -172,9 +194,13 @@ class TestManualTillMatching:
             amount=Decimal("501.00"),
             transaction_time="2026-10-17T14:05:30Z",
         )
-        response = authenticated_client.post(
+        response = admin_client.post(
             "/api/v2/mpesa/till-transactions/match/",
-            {"transaction_id": str(incoming.pk), "sale_id": str(till_sale.pk)},
+            {
+                "transaction_id": str(incoming.pk),
+                "sale_id": str(till_sale.pk),
+                "statement_verified": True,
+            },
             format="json",
         )
         assert response.status_code == 400
@@ -183,20 +209,52 @@ class TestManualTillMatching:
 
 @pytest.mark.django_db
 def test_till_match_cannot_settle_a_sale_with_pending_stk(
-    authenticated_client, till_account, till_sale
+    admin_client, till_account, till_sale
 ):
     Payment.objects.create(
         sale=till_sale, method="MPESA", status="PENDING", amount=till_sale.total_amount
     )
     incoming = IncomingTillTransaction.objects.create(
-        account=till_account, receipt_number="BLOCKED-STK", amount=till_sale.total_amount,
+        account=till_account,
+        receipt_number="BLOCKED-STK",
+        amount=till_sale.total_amount,
         transaction_time="2026-10-17T14:05:30Z",
     )
-    response = authenticated_client.post(
+    response = admin_client.post(
         "/api/v2/mpesa/till-transactions/match/",
-        {"transaction_id": str(incoming.pk), "sale_id": str(till_sale.pk)}, format="json",
+        {
+            "transaction_id": str(incoming.pk),
+            "sale_id": str(till_sale.pk),
+            "statement_verified": True,
+        },
+        format="json",
     )
     assert response.status_code == 400
     incoming.refresh_from_db()
     assert incoming.status == IncomingTillTransaction.Status.UNMATCHED
     assert till_sale.payments.count() == 1
+
+
+@pytest.mark.django_db
+def test_cashier_cannot_self_approve_org_wide_receipt(
+    authenticated_client, till_account, till_sale
+):
+    till_account.branch = None
+    till_account.save()
+    incoming = IncomingTillTransaction.objects.create(
+        account=till_account,
+        receipt_number="REVIEW1234",
+        amount=till_sale.total_amount,
+        transaction_time="2026-10-17T14:05:30Z",
+    )
+    response = authenticated_client.post(
+        "/api/v2/mpesa/till-transactions/match/",
+        {
+            "transaction_id": str(incoming.pk),
+            "sale_id": str(till_sale.pk),
+            "statement_verified": True,
+        },
+        format="json",
+    )
+    assert response.status_code == 403
+    assert not till_sale.payments.exists()

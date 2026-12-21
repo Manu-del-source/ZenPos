@@ -49,10 +49,10 @@ restore_stream | "${compose[@]}" exec -T db pg_restore --exit-on-error --single-
     --no-owner --no-privileges -U zenpos -d zenpos
 
 echo 'Archive restored into the confirmed empty database; applying pending migrations.'
-"${compose[@]}" run --rm --no-deps --build -T api python manage.py migrate --noinput
+"${compose[@]}" run --rm --no-deps --build -T migrate
 
 financial_status=0
-if "${compose[@]}" run --rm --no-deps -T api \
+if "${compose[@]}" run --rm --no-deps --build -T api \
     python manage.py check_financial_integrity --format=json; then
     echo 'Financial integrity check: PASS.'
 else
@@ -61,7 +61,7 @@ else
 fi
 
 split_status=0
-if "${compose[@]}" run --rm --no-deps -T api \
+if "${compose[@]}" run --rm --no-deps --build -T api \
     python manage.py check_split_bill_integrity --format=json; then
     echo 'Split-bill integrity check: PASS.'
 else

@@ -335,3 +335,14 @@ class Employee(SoftDeleteModel):
     def full_name(self):
         return f"{self.first_name} {self.last_name}".strip()
 
+
+
+class ResetMailBudget(models.Model):
+    """One cross-worker delivery budget per normalized recipient."""
+
+    recipient = models.CharField(primary_key=True, max_length=64)
+    day = models.DateField()
+    sent = models.PositiveSmallIntegerField(default=0)
+
+    def __str__(self):
+        return f"Reset deliveries on {self.day}: {self.sent}"

@@ -26,6 +26,8 @@ jobs:
           ZENPOS_HOST=zenpos.test
           ZENPOS_TLS_DIR=${PWD}/deploy/tls
           POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          POSTGRES_RUNTIME_PASSWORD=$(openssl rand -hex 32)
+          JWT_SIGNING_KEY=$(openssl rand -hex 48)
           DJANGO_SECRET_KEY=$(openssl rand -hex 48)
           VITE_PRIVACY_OPERATOR_NAME=Smoke Test
           VITE_PRIVACY_CONTACT_EMAIL=privacy@zenpos.test
@@ -54,6 +56,12 @@ jobs:
           test "$("${request[@]}" -o /dev/null -w '%{http_code}' https://zenpos.test/api/v2/auth/me/)" = 401
           test -z "$(docker port "$("${c[@]}" ps -q db)")"
           test -z "$(docker port "$("${c[@]}" ps -q api)")"
+          "${c[@]}" exec -T api python manage.py shell -c "
+          from django.db import connection
+          with connection.cursor() as cur:
+              cur.execute(\"SELECT current_user, has_table_privilege('core_auditlog','INSERT'), has_table_privilege('core_auditlog','UPDATE,DELETE,TRUNCATE,TRIGGER')\")
+              assert cur.fetchone() == ('zenpos_runtime', True, False)
+          "
           "${c[@]}" exec -T api python manage.py check --deploy --fail-level ERROR
       - name: Seed synthetic operator and verify login through proxy
         run: |

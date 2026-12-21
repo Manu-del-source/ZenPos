@@ -12,6 +12,8 @@ services:
         value: "false"
       - key: DJANGO_SECRET_KEY
         generateValue: true
+      - key: JWT_SIGNING_KEY
+        generateValue: true
       - key: DATABASE_URL
         sync: false
       - key: POSTGRES_CONN_MAX_AGE
