@@ -307,6 +307,13 @@ class StockCountLineSerializer(serializers.ModelSerializer):
     """
 
     product_name = serializers.CharField(source="product.name", read_only=True)
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+    product_unit = serializers.CharField(
+        source="product.unit.abbreviation", read_only=True, default=""
+    )
+    product_barcodes = serializers.SlugRelatedField(
+        source="product.barcodes", slug_field="barcode", many=True, read_only=True
+    )
     variance_cost = serializers.SerializerMethodField()
 
     class Meta:
@@ -315,6 +322,9 @@ class StockCountLineSerializer(serializers.ModelSerializer):
             "id",
             "product",
             "product_name",
+            "product_sku",
+            "product_unit",
+            "product_barcodes",
             "book_quantity",
             "counted_quantity",
             "variance",
@@ -336,6 +346,9 @@ class StockCountReadSerializer(serializers.ModelSerializer):
     """
 
     branch_name = serializers.CharField(source="branch.name", read_only=True)
+    organization_name = serializers.CharField(
+        source="organization.name", read_only=True
+    )
     counted_by_name = serializers.SerializerMethodField()
     lines = StockCountLineSerializer(many=True, read_only=True)
 
@@ -344,6 +357,7 @@ class StockCountReadSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "number",
+            "organization_name",
             "branch",
             "branch_name",
             "counted_at",
