@@ -683,3 +683,78 @@ def test_setup_respects_branch_and_tenant_scope(
         ).status_code
         == 400
     )
+
+
+def test_kitchen_transfer_and_dispatch(admin_client, restaurant_units, branch, product, cashier):
+    from decimal import Decimal
+
+    from modules.catalog.models import Product, Unit
+    from modules.inventory.models import BranchStock
+    from modules.inventory.services import available_for_sale
+
+    unit, _ = restaurant_units
+    product.unit = Unit.objects.create(
+        organization=branch.organization, name="Litre", abbreviation="L", allows_fraction=True
+    )
+    product.save(update_fields=["unit"])
+    stock = BranchStock.objects.create(
+        organization=branch.organization, branch=branch, product=product, quantity=50
+    )
+    scope = {"business_unit": str(unit.pk)}
+    move = scope | {
+        "product": str(product.pk),
+        "quantity": "10",
+        "direction": "TO_KITCHEN",
+        "expected_kitchen": "0",
+    }
+    url = MENU + "transfer-ingredient/"
+    response = admin_client.post(url, move, format="json")
+    assert response.status_code == 200, response.data
+    assert admin_client.post(url, move, format="json").status_code == 400
+    assert (
+        admin_client.post(
+            url, move | {"quantity": "41", "expected_kitchen": "10"}, format="json"
+        ).status_code
+        == 400
+    )
+    assert available_for_sale(product, branch) == 40
+    dish = scope | {
+        "name": "Milk tea",
+        "price": "70",
+        "cost_price": "25",
+        "section": "Drinks",
+        "ingredients": [{"ingredient": str(product.pk), "quantity": "0.150"}],
+    }
+    response = admin_client.post(MENU + "add-dish/", dish, format="json")
+    assert response.status_code == 201, response.data
+    served_order(admin_client, unit, Product.objects.get(pk=response.data["product"]))
+    stock.refresh_from_db()
+    assert stock.quantity == Decimal("49.700")
+    assert stock.kitchens.get().quantity == Decimal("9.700")
+    assert available_for_sale(product, branch) == 40
+    response = admin_client.get(MENU + "kitchen-stock/", scope)
+    assert response.data["results"][0]["separate"]
+    response = admin_client.post(
+        url,
+        move | {"direction": "TO_STORE", "quantity": "2", "expected_kitchen": "9.700"},
+        format="json",
+    )
+    assert response.status_code == 200
+    assert available_for_sale(product, branch) == 42
+    admin_client.force_authenticate(user=cashier)
+    assert admin_client.post(url, move, format="json").status_code == 403
+
+
+def test_invalid_dish_rolls_back_catalogue_product(admin_client, restaurant_units, product):
+    from modules.catalog.models import Product
+
+    data = {
+        "business_unit": str(restaurant_units[0].pk),
+        "name": "Test dish",
+        "section": "Food",
+        "price": "50",
+        "cost_price": "10",
+        "ingredients": [{"ingredient": str(product.pk), "quantity": "0"}],
+    }
+    assert admin_client.post(MENU + "add-dish/", data, format="json").status_code == 400
+    assert not Product.objects.filter(name="Test dish").exists()

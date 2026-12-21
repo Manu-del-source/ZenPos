@@ -1,3 +1,4 @@
+import uuid
 from decimal import Decimal
 
 from django.conf import settings
@@ -448,3 +449,21 @@ class StockTransferLine(BaseModel):
 
     def __str__(self):
         return f"{self.transfer_id}: {self.product_id} x {self.requested_quantity}"
+
+
+class KitchenStock(models.Model):
+    """Portion of a branch balance set aside for recipe use at one kitchen."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    stock = models.ForeignKey(BranchStock, on_delete=models.PROTECT, related_name="kitchens")
+    department = models.ForeignKey("organizations.BusinessUnit", on_delete=models.PROTECT)
+    quantity = models.DecimalField(**QTY)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["stock", "department"], name="unique_kitchen_stock"),
+            models.CheckConstraint(condition=models.Q(quantity__gte=0), name="kitchen_nonnegative"),
+        ]
+
+    def __str__(self):
+        return f"{self.department_id}: {self.stock_id} x {self.quantity}"

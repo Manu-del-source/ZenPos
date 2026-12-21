@@ -6,11 +6,15 @@ from decimal import Decimal
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef
 from rest_framework import mixins, serializers, viewsets
+from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.generics import get_object_or_404
+from rest_framework.response import Response
 
 from modules.catalog.models import Product
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
+from modules.inventory.models import BranchStock, KitchenStock
 from modules.organizations.models import BusinessUnit
 
 from .models import (
@@ -19,7 +23,7 @@ from .models import (
     RestaurantRecipeIngredient,
     RestaurantTable,
 )
-from .recipes import replace_recipe
+from .recipes import replace_recipe, validate_ingredient
 from .restaurant import occupied_orders, restaurant_departments
 
 
@@ -233,8 +237,152 @@ class RestaurantTableViewSet(DepartmentSetupViewSet):
             raise ValidationError({"detail": "An occupied table cannot be renamed or deactivated."})
 
 
+class DishInput(serializers.Serializer):
+    name = serializers.CharField(max_length=255)
+    price = serializers.DecimalField(14, 2, min_value=Decimal("0.01"))
+    cost_price = serializers.DecimalField(14, 2, min_value=Decimal("0"))
+
+
+class TransferInput(serializers.Serializer):
+    product = serializers.UUIDField()
+    quantity = serializers.DecimalField(12, 3, min_value=Decimal("0.001"))
+    expected_kitchen = serializers.DecimalField(12, 3, min_value=Decimal("0"))
+    direction = serializers.ChoiceField(["TO_STORE", "TO_KITCHEN"])
+
+
+def balance(row):
+    kitchens = list(row.kitchens.all())
+    return row.quantity - sum(k.quantity for k in kitchens)
+
+
 class RestaurantMenuEntryViewSet(DepartmentSetupViewSet):
     queryset = RestaurantMenuEntry.objects.select_related(
         "business_unit", "product"
     ).prefetch_related("ingredients__ingredient", "ingredients__unit")
     serializer_class = RestaurantMenuEntrySerializer
+    required_permissions_by_action = {
+        "add_dish": ("restaurant.setup.manage", "products.create", "products.view"),
+        "kitchen_stock": ("inventory.view", "products.view"),
+        "transfer_ingredient": ("inventory.view", "products.view", "inventory.transfer"),
+    }
+
+    def _department(self, value, lock=False):
+        units = BusinessUnit.objects.filter(organization_id=self.request.user.organization_id)
+        if lock:
+            units = units.select_for_update()
+        unit = get_object_or_404(restaurant_departments(units), pk=value)
+        self.assert_branch_access(unit.branch_id)
+        self.assert_branch_permissions(unit.branch_id)
+        return unit
+
+    @action(detail=False, methods=["post"], url_path="add-dish")
+    @transaction.atomic
+    def add_dish(self, request):
+        unit = self._department(request.data.get("business_unit"), True)
+        dish = DishInput(data=request.data)
+        dish.is_valid(raise_exception=True)
+        if RestaurantMenuEntry.objects.filter(
+            business_unit=unit, product__name__iexact=dish.validated_data["name"]
+        ).exists():
+            raise ValidationError({"name": "This dish is already on the department menu."})
+        product = Product.objects.create(
+            organization=unit.organization,
+            sku=f"DISH-{uuid.uuid4().hex}",
+            track_inventory=False,
+            **dish.validated_data,
+        )
+        entry = self.get_serializer(
+            data={
+                "business_unit": str(unit.pk),
+                "product": str(product.pk),
+                "section": request.data.get("section", ""),
+                "is_active": True,
+                "ingredients": request.data.get("ingredients", []),
+            }
+        )
+        entry.is_valid(raise_exception=True)
+        self.perform_create(entry)
+        return Response(entry.data, status=201)
+
+    @action(detail=False, url_path="kitchen-stock")
+    def kitchen_stock(self, request):
+        unit = self._department(request.query_params.get("business_unit"))
+        rows = (
+            BranchStock.objects.filter(
+                organization_id=unit.organization_id,
+                branch_id=unit.branch_id,
+                product__organization_id=unit.organization_id,
+                product__is_active=True,
+                product__track_inventory=True,
+                product__deleted_at__isnull=True,
+                product__unit__isnull=False,
+                product__name__icontains=request.query_params.get("search", "").strip(),
+            )
+            .select_related("product__unit")
+            .prefetch_related("kitchens")
+            .order_by("product__name", "pk")
+        )
+        page = self.paginate_queryset(rows)
+        data = []
+        for row in page if page is not None else rows:
+            own = next((k for k in row.kitchens.all() if k.department_id == unit.pk), None)
+            data.append(
+                {
+                    "product": str(row.product_id),
+                    "name": row.product.name,
+                    "unit": row.product.unit.abbreviation,
+                    "store": str(balance(row)),
+                    "kitchen": str(own.quantity if own else 0),
+                    "separate": own is not None,
+                }
+            )
+        return self.get_paginated_response(data) if page is not None else Response(data)
+
+    @action(detail=False, methods=["post"], url_path="transfer-ingredient")
+    @transaction.atomic
+    def transfer_ingredient(self, request):
+        unit = self._department(request.data.get("business_unit"), True)
+        transfer = TransferInput(data=request.data)
+        transfer.is_valid(raise_exception=True)
+        data = transfer.validated_data
+        product = get_object_or_404(
+            Product.objects.select_for_update(),
+            pk=data["product"],
+            organization_id=unit.organization_id,
+        )
+        qty = data["quantity"]
+        validate_ingredient(product, unit.organization_id, qty)
+        row = get_object_or_404(
+            BranchStock.objects.select_for_update(),
+            organization_id=unit.organization_id,
+            branch_id=unit.branch_id,
+            product=product,
+        )
+        own, _ = KitchenStock.objects.get_or_create(
+            stock=row, department=unit, defaults={"quantity": Decimal(0)}
+        )
+        if own.quantity != data["expected_kitchen"]:
+            raise ValidationError({"detail": "Kitchen stock changed. Refresh and try again."})
+        inward = data["direction"] == "TO_KITCHEN"
+        if qty > (balance(row) if inward else own.quantity):
+            raise ValidationError({"detail": "Insufficient stock for this transfer."})
+        own.quantity += qty if inward else -qty
+        own.save(update_fields=["quantity"])
+        result = {
+            "department": str(unit.pk),
+            "product": str(product.pk),
+            "quantity": str(qty),
+            "direction": data["direction"],
+            "kitchen": str(own.quantity),
+            "store": str(balance(row)),
+        }
+        record_audit(
+            action="inventory.kitchen_transfer",
+            entity_type="kitchen_stock",
+            entity_id=own.pk,
+            actor=request.user,
+            request=request,
+            branch=unit.branch,
+            after=result,
+        )
+        return Response(result)

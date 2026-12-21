@@ -7,7 +7,8 @@ import { OrderPager, rowsOf } from './RestaurantWorkspace';
 const quantityValid = (quantity) =>
   /^(?:\d{1,9}(?:\.\d{1,3})?|\.\d{1,3})$/.test(quantity) && Number(quantity) > 0;
 
-export default function RecipeEditor({ entry, onClose, onSaved, onBusy }) {
+export default function RecipeEditor({ newUnit, entry, onClose, onSaved, onBusy }) {
+  const [draft, setDraft] = useState({ name: '', section: 'Mains', price: '', cost_price: '' });
   const [lines, setLines] = useState(() => (entry.ingredients || []).map((row) => ({
     ...row, quantity: String(row.quantity),
   })));
@@ -55,10 +56,10 @@ export default function RecipeEditor({ entry, onClose, onSaved, onBusy }) {
     if (lock.current || !valid) return;
     lock.current = true; setSaving(true); setError(''); onBusy(true);
     try {
-      await api.patch(`/restaurant-menu/${entry.id}/`, {
-        ingredients: lines.map(({ ingredient, quantity }) => ({ ingredient, quantity })),
-      });
-      toast.success('Recipe saved.');
+      const ingredients = lines.map(({ ingredient, quantity }) => ({ ingredient, quantity }));
+      if (newUnit) await api.post('/restaurant-menu/add-dish/', { ...draft, business_unit: newUnit, ingredients });
+      else await api.patch(`/restaurant-menu/${entry.id}/`, { ingredients });
+      toast.success(newUnit ? 'Dish added to the menu.' : 'Recipe saved.');
       onSaved();
     } catch (err) {
       setError(apiError(err, 'Could not save recipe.'));
@@ -67,9 +68,18 @@ export default function RecipeEditor({ entry, onClose, onSaved, onBusy }) {
 
   return <form className="panel max-w-3xl space-y-5 p-5" onSubmit={save}>
     <div>
-      <h2 className="text-lg font-bold">Recipe · {entry.product_name}</h2>
+      <h2 className="text-lg font-bold">{newUnit ? 'Create dish' : <>Recipe · {entry.product_name}</>}</h2>
       <p className="text-sm text-slate-500">Enter ingredients for one serving, in each product’s inventory unit. Stock is deducted when the order is sent to the kitchen.</p>
     </div>
+    {newUnit && <fieldset disabled={saving} className="grid gap-4 sm:grid-cols-2">
+      {Object.entries({ name: 'Dish name', section: 'Menu section', price: 'Selling price', cost_price: 'Cost per serving' }).map(([key, label]) =>
+        <label key={key} className="text-sm font-semibold">{label}
+          <input required className="input mt-1 w-full" aria-label={label} value={draft[key]}
+            {...(key.includes('price') ? { type: 'number', step: '0.01', min: key === 'price' ? '0.01' : '0' } : { maxLength: key === 'section' ? 64 : 255 })}
+            onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
+        </label>)}
+      {!lines.length && <p className="text-sm text-amber-800 sm:col-span-2">Without a recipe this dish will use no stock.</p>}
+    </fieldset>}
     {!validDish && <p role="alert" className="rounded-lg bg-amber-100 p-3 text-sm text-amber-900">The dish must be an active catalogue product with stock tracking turned off. Packaged drinks and other stocked items do not need recipes.</p>}
     {validDish && <section className="space-y-3 rounded-xl border border-slate-200 p-4">
       <label className="block text-sm font-semibold">Find an ingredient
@@ -116,7 +126,7 @@ export default function RecipeEditor({ entry, onClose, onSaved, onBusy }) {
     <p className="text-xs text-slate-500">Use actual branch inventory balances. Reversing or refunding a prepared meal does not automatically restore ingredients.</p>
     {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
     <div className="flex gap-2">
-      <button type="submit" className="btn-primary" disabled={saving || !valid}>{saving ? 'Saving…' : 'Save recipe'}</button>
+      <button type="submit" className="btn-primary" disabled={saving || !valid}>{saving ? 'Saving…' : newUnit ? 'Publish dish' : 'Save recipe'}</button>
       <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>Cancel</button>
     </div>
   </form>;
