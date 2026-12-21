@@ -603,3 +603,52 @@ it('creates a dine-in order without configuring any tables', async () => {
   expect(api.post.mock.calls[0][1]).toMatchObject({ order_type: 'DINE_IN', table: null });
   expect(api.get.mock.calls.some(([path]) => path === '/restaurant-tables/')).toBe(false);
 });
+
+it('filters menu categories and saves delivery with quantities, prices and notes', async () => {
+  const waiter = { ...user, permissions: ['restaurant.orders.view', 'restaurant.orders.create'] };
+  api.get.mockImplementation(async path => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/restaurant-orders/menu/') return { data: {
+      results: [menuItem], count: 1, sections: ['Mains', 'Drinks'],
+    } };
+    return paginated([]);
+  });
+  api.post.mockResolvedValueOnce({ data: { order_number: 'R-42' } });
+  await act(async () => { view = create(<RestaurantOrders user={waiter} />); });
+  const click = label => act(async () => {
+    view.root.findAllByType('button').find(button => button.children.includes(label)).props.onClick();
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  await click('Drinks');
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(api.get).toHaveBeenCalledWith('/restaurant-orders/menu/', {
+    params: expect.objectContaining({ section: 'Drinks', include_sections: 1, business_unit: unit.id }),
+  });
+  await click('Delivery');
+  const add = view.root.findByProps({ 'aria-label': 'Add Tea' });
+  act(() => { add.props.onClick(); add.props.onClick(); });
+  expect(view.root.findByProps({ 'aria-live': 'polite' }).children).toEqual(['KES 100']);
+  act(() => view.root.findByProps({ 'aria-label': 'Edit Tea' }).props.onClick());
+  act(() => view.root.findByProps({ 'aria-label': 'Kitchen notes for Tea' }).props.onChange({ target: { value: 'No sugar' } }));
+  await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  expect(api.post.mock.calls[0][1]).toMatchObject({
+    order_type: 'DELIVERY', table: null, items: [{ product: menuItem.id, quantity: 2, notes: 'No sugar' }],
+  });
+});
+
+it('limits live order actions to the waiter permissions and sends the observed revision', async () => {
+  const waiter = { ...user, permissions: ['restaurant.orders.view', 'restaurant.orders.create', 'restaurant.orders.serve'] };
+  queueFixture(() => ['OPEN', 'SENT', 'READY'].map(status => ({ ...served, id: status, status })));
+  api.post.mockResolvedValueOnce({ data: {} });
+  await act(async () => { view = create(<RestaurantOrders user={waiter} />); });
+  const buttons = view.root.findAllByType('button');
+  expect(buttons.some(button => button.children.includes('Serve & pay'))).toBe(false);
+  expect(buttons.some(button => button.children.includes('Mark ready'))).toBe(false);
+  expect(buttons.some(button => button.children.includes('Mark served'))).toBe(true);
+  expect(api.get).toHaveBeenCalledWith('/restaurant-orders/', {
+    params: expect.objectContaining({ live: 1, business_unit: unit.id }),
+  });
+  await act(async () => buttons.find(button => button.children.includes('Start preparing')).props.onClick());
+  expect(api.post).toHaveBeenCalledWith('/restaurant-orders/OPEN/send/', { revision: 5 });
+});

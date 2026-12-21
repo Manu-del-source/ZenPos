@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { ArrowRight, ReceiptText, ScanBarcode, Store, Utensils } from 'lucide-react';
 import api from '../../services/api';
-import { hasPermission } from '../../lib/restaurantAccess';
+import { hasPermission, orderName } from '../../lib/restaurantAccess';
 import { checkoutTills } from '../../lib/station';
 import RestaurantBilling from './RestaurantBilling';
 import { parseSlip, slipCode } from '../../lib/restaurantSlip';
@@ -13,7 +13,6 @@ import './RestaurantRegister.css';
 const amount = value => Number(value).toLocaleString('en-KE', {
   minimumFractionDigits: 2, maximumFractionDigits: 2,
 });
-const orderName = order => order.table_reference || (order.order_type === 'DINE_IN' ? 'Dine in' : 'Takeaway');
 
 function RegisterTools({ workspace, user, reset, target }) {
   const { station, branch } = workspace;

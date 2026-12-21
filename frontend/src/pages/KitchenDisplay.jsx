@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { ChefHat, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
-import { hasPermission } from '../lib/restaurantAccess';
+import { hasPermission, orderName } from '../lib/restaurantAccess';
 import {
   OrderPager, useRestaurantFeed, useRestaurantWorkspace, WorkspacePicker,
 } from '../components/restaurant/RestaurantWorkspace';
@@ -56,7 +56,7 @@ function KitchenBoard({ unit, user }) {
             {feed.rows.filter((order) => order.status === status).map((order) => (
               <article key={order.id} className={`panel space-y-4 border-l-4 p-5 ${status === 'SENT' ? 'border-l-amber-500' : 'border-l-emerald-500'}`}>
                 <div className="flex justify-between gap-2">
-                  <div><h3 className="text-xl font-bold">{order.table_reference || 'Takeaway'}</h3>
+                  <div><h3 className="text-xl font-bold">{orderName(order)}</h3>
                     <p className="text-xs text-slate-500">{order.order_number}</p></div>
                   <span className="text-xs font-semibold text-slate-500">
                     {order.sent_at ? new Date(order.sent_at).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }) : ''}

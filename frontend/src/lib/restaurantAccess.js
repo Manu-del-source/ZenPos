@@ -75,3 +75,6 @@ export const lineActions = (order, item, user) => {
   }
   return actions;
 };
+
+export const orderTypes = { DINE_IN: 'Dine in', TAKEAWAY: 'Takeaway', DELIVERY: 'Delivery' };
+export const orderName = order => order.table_reference || orderTypes[order.order_type] || 'Takeaway';

@@ -417,6 +417,7 @@ class RestaurantOrder(BaseModel):
     class OrderType(models.TextChoices):
         DINE_IN = "DINE_IN", "Dine in"
         TAKEAWAY = "TAKEAWAY", "Takeaway"
+        DELIVERY = "DELIVERY", "Delivery"
 
     class Status(models.TextChoices):
         OPEN = "OPEN", "Open"

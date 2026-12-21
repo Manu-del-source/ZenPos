@@ -3,7 +3,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import F, Q, Sum
+from django.db.models import Count, F, Q, Sum
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
@@ -40,6 +40,7 @@ from .recipes import consume_recipe_ingredients
 from .restaurant import (
     active_order_items,
     derived_order_status,
+    occupied_orders,
     order_item_totals,
     restaurant_departments,
     table_is_occupied,
@@ -542,7 +543,7 @@ class RestaurantOrderViewSet(
             queryset = queryset.filter(business_unit_id=employee.assigned_unit_id)
         status_value = self.request.query_params.get("status")
         unit_id = self.request.query_params.get("business_unit")
-        if status_value:
+        if status_value and not self._live_list():
             queryset = queryset.filter(status=status_value.upper())
         if unit_id:
             try:
@@ -564,6 +565,27 @@ class RestaurantOrderViewSet(
                     Q(order_number__icontains=search) | Q(table_reference__icontains=search)
                 )
         return queryset
+
+    def _live_list(self):
+        return self.action == "list" and self.request.query_params.get("live") == "1"
+
+    def list(self, request, *args, **kwargs):
+        if not self._live_list():
+            return super().list(request, *args, **kwargs)
+        # Apply the same scope and settlement rules as table occupancy. Counts
+        # cover the entire department even when filtering a single queue page.
+        live = occupied_orders(self.filter_queryset(self.get_queryset()))
+        counts = dict(live.order_by().values_list("status").annotate(total=Count("pk")))
+        selected = request.query_params.get("status")
+        if selected:
+            live = live.filter(status=selected.upper())
+        page = self.paginate_queryset(live)
+        rows = self.get_serializer(page if page is not None else live, many=True).data
+        response = (
+            self.get_paginated_response(rows) if page is not None else Response({"results": rows})
+        )
+        response.data["status_counts"] = counts
+        return response
 
     @action(detail=False, methods=["get"])
     def menu(self, request):
@@ -605,13 +627,20 @@ class RestaurantOrderViewSet(
             restaurant_menu_entries__business_unit=unit,
             restaurant_menu_entries__is_active=True,
         ).annotate(section=F("restaurant_menu_entries__section"))
+        sections = products.order_by("section").values_list("section", flat=True).distinct()
+        section = request.query_params.get("section")
+        if section:
+            products = products.filter(section=section)
         search = request.query_params.get("search", "").strip()
         if search:
             products = products.filter(Q(name__icontains=search) | Q(sku__icontains=search))
         products = products.order_by("section", "name", "id")
         page = self.paginate_queryset(products)
         if page is not None:
-            return self.get_paginated_response(self.get_serializer(page, many=True).data)
+            response = self.get_paginated_response(self.get_serializer(page, many=True).data)
+            if request.query_params.get("include_sections") == "1":
+                response.data["sections"] = list(sections)
+            return response
         return Response(self.get_serializer(products, many=True).data)
 
     @action(detail=False, methods=["get"])
@@ -984,7 +1013,7 @@ class RestaurantOrderViewSet(
             if order.status == RestaurantOrder.Status.CANCELLED:
                 raise ValidationError({"detail": "This order is cancelled."})
             if order.order_type != RestaurantOrder.OrderType.DINE_IN:
-                raise ValidationError({"table": "Takeaway orders have no table to transfer."})
+                raise ValidationError({"table": "Only dine-in orders can transfer tables."})
             try:
                 target_uuid = uuid.UUID(str(table_id))
             except (TypeError, ValueError):

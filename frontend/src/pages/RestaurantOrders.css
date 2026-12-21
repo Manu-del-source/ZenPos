@@ -1,0 +1,193 @@
+/* The order desk uses the same header slot and navigation as the till. */
+.zen-main:has(.ro-page) { background: #f4f2e9; }
+.workspace-header:has(.ro-tools) {
+  background: #171717;
+  height: 50px;
+  padding: 0 20px;
+  gap: 12px;
+}
+.workspace-header:has(.ro-tools) .workspace-brand { font-size: 16px; margin: 0; gap: 7px; }
+.workspace-header:has(.ro-tools) .workspace-brand strong { font-weight: 750; }
+.workspace-header:has(.ro-tools) .workspace-brand strong span { color: white; }
+.workspace-header:has(.ro-tools) .workspace-brand > span {
+  display: grid; width: 26px; height: 26px; border-radius: 7px; color: white; background: #cf391b;
+}
+.workspace-header:has(.ro-tools) .workspace-identity { display: grid; font-size: 12px; }
+.workspace-header:has(.ro-tools) .workspace-avatar { display: none; }
+.workspace-header:has(.ro-tools) .workspace-toggle { width: 24px; }
+.workspace-header:has(.ro-tools) nav { left: 0; }
+.ro-page, .reg-tools.ro-tools {
+  --ro-ink: #191918;
+  --ro-accent: #d23d1d;
+  --ro-border: #e2e0d7;
+  --ro-cream: #f0ede2;
+  --ro-muted: #5a5954;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 500;
+  letter-spacing: -.015em;
+}
+.reg-tools.ro-tools { display: flex; gap: 14px; color: white; padding: 0; }
+.ro-tools::before { content: ''; width: 1px; height: 22px; background: #494949; }
+.ro-tools select {
+  height: 33px; max-width: min(16vw, 200px); padding: 0 7px; background: #262626; color: white;
+  border: 1px solid #454545; border-radius: 8px; text-overflow: ellipsis; cursor: pointer;
+}
+.ro-tools select:disabled { cursor: default; color: #e0dfdb; opacity: .85; }
+.ro-help { margin-left: auto; color: #cecec9; font-size: 11px; }
+.ro-page .ro-cta, .reg-tools.ro-tools .ro-cta, .ro-page .ro-start {
+  background: var(--ro-accent); color: white; font-weight: 720; padding: 8px 16px; border-radius: 9px;
+  font-size: 13px; line-height: 1.35; min-height: 34px; height: auto; justify-content: center;
+}
+.ro-page .ro-cta:hover, .reg-tools.ro-tools .ro-cta:hover { background: #b73016; }
+.ro-page :is(button, select, input):disabled, .reg-tools.ro-tools button:disabled { opacity: .55; cursor: not-allowed; }
+.ro-page :is(button, input, select, summary):focus-visible { outline: solid 2px #d34926; outline-offset: 2px; }
+.ro-page {
+  width: min(1246px, calc(100% - 40px)); margin: auto; padding: 14px 0;
+  color: var(--ro-ink); color-scheme: light; overflow-wrap: anywhere;
+}
+.ro-grid {
+  display: grid; gap: 14px;
+  grid-template-columns: minmax(0,2.06fr) minmax(270px,1fr) minmax(270px,.94fr);
+  height: calc(100dvh - 78px); min-height: 475px;
+}
+.ro-panel {
+  min-width: 0; min-height: 0; background: white; border: 1px solid var(--ro-border); border-radius: 15px;
+  padding: 14px; overflow-y: auto; scrollbar-color: #ccc9bd transparent;
+}
+.ro-head, .ro-ticket-head, .ro-submit > div, .ro-line-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.ro-head { margin-bottom: 10px; flex-wrap: wrap; }
+.ro-head :is(h2, strong) { font-size: 16px; font-weight: 760; letter-spacing: -.03em; }
+.ro-head strong { font-variant-numeric: tabular-nums; }
+.ro-hint { color: var(--ro-muted); padding-block: 10px; }
+.ro-page [role=alert] { color: #a22e15; padding-block: 8px; }
+.ro-search {
+  display: flex; align-items: center; gap: 9px; padding-inline: 11px; height: 38px;
+  border-radius: 10px; border: 1px solid #cbc9bf; color: var(--ro-muted); font-size: 12px;
+}
+.ro-search:focus-within { border-color: #cf391b; box-shadow: 0 0 0 2px #cf391b1c; }
+.zen-page .ro-search input {
+  color: var(--ro-ink); flex: 1; min-width: 0; background: transparent; box-shadow: none;
+  outline: none; height: 100%; font-size: inherit;
+}
+.ro-search input::placeholder { color: #75736d; }
+.ro-search kbd { background: var(--ro-cream); color: var(--ro-ink); border-radius: 5px; padding: 1px 7px; font-size: 10px; }
+.ro-pills { display: flex; gap: 7px; flex-wrap: wrap; margin: 11px 0; }
+.ro-pills button, .ro-types { background: var(--ro-cream); border-radius: 999px; }
+.ro-pills button { min-height: 29px; padding: 4px 14px; }
+.ro-pills button:hover, .ro-types button:hover { background: #e6e1d4; }
+.ro-panel [aria-pressed=true]:is(.ro-pills button, .ro-types button) { background: #171717; color: white; font-weight: 700; }
+.ro-dishes { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 11px; margin-bottom: 12px; }
+.ro-dishes button {
+  background: #fbf9f0; min-height: 78px; padding: 12px; border-radius: 11px; border: 1px solid #dfddd4;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 3px; text-align: left; line-height: 1.35;
+  color: #12120f; font-size: 12.5px; font-weight: 750; transition: background-color .12s, border-color .12s;
+}
+.ro-dishes button:hover:not(:disabled) { background: #fff2de; border-color: #d36a42; }
+.ro-dishes button:active:not(:disabled) { background: #fbe1cb; }
+.ro-dishes strong { color: #ad3013; font-size: 12px; font-weight: 800; }
+.ro-current { display: flex; flex-direction: column; }
+.ro-types { display: grid; grid-template-columns: repeat(3,1fr); padding: 4px; border-radius: 9px; margin-bottom: 11px; }
+.ro-types button { border-radius: 7px; padding: 5px 0; min-height: 28px; }
+.ro-table label, .ro-table select, .ro-edit > input {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; position: relative;
+  padding-inline: 9px; min-height: 36px; width: 100%; border-radius: 9px; border: 1px solid #cbc9bf; background: white; cursor: pointer;
+}
+.ro-table label input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.ro-table label:focus-within { outline: 2px solid #d34926; }
+.ro-skip { color: #aa3217; font-size: 11px; margin-top: 4px; }
+.ro-lines { flex: 1 0 auto; margin: 4px 0 15px; }
+.ro-line + .ro-line { border-top: 1px solid #edece6; }
+.ro-line-toggle { width: 100%; padding-block: 7px; text-align: left; }
+.ro-line-toggle:hover, .ro-line-toggle[aria-expanded=true] { color: #ae3217; }
+.ro-line-toggle span + span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ro-line-toggle small { display: block; font-size: 11px; color: var(--ro-muted); }
+.ro-edit { padding: 6px 0 10px; }
+.ro-edit > input { cursor: text; margin-top: 7px; }
+.ro-steppers { display: flex; align-items: center; gap: 5px; }
+.ro-steppers :is(button,input) { display: grid; place-items: center; height: 30px; width: 32px; border-radius: 7px; background: var(--ro-cream); }
+.ro-steppers input { text-align: center; width: 56px; }
+.ro-steppers button:last-child { margin-left: auto; color: #ae3116; }
+.ro-submit { border-top: 1px solid var(--ro-border); }
+.ro-submit .ro-hint { font-size: 11px; }
+.ro-clear { padding: 7px; color: var(--ro-muted); font-weight: 650; }
+.ro-submit .ro-cta { flex: 1; }
+.ro-single { max-width: 680px; margin: auto; }
+.ro-live .ro-head { margin-bottom: 9px; }
+.ro-icon-buttons, .ro-ticket-action { display: flex; gap: 4px; align-items: center; }
+.ro-icon-buttons button { display: grid; place-items: center; color: var(--ro-muted); width: 24px; height: 24px; border-radius: 6px; }
+.ro-icon-buttons button:hover, .ro-icon-buttons button[aria-pressed=true] { background: var(--ro-cream); color: var(--ro-ink); }
+.ro-live .ro-pills { gap: 5px; margin: 0 0 11px; }
+.ro-live .ro-pills button { padding: 3px 9px; min-height: 25px; }
+.ro-ticket {
+  --ro-time: #317b3a;
+  border: 1px solid #dfddd4; border-left: 5px solid var(--ro-time); padding: 10px;
+  border-radius: 11px; margin-bottom: 10px;
+}
+.ro-ticket[data-delay=late] { --ro-time: #b52618; }
+.ro-ticket[data-delay=slow] { --ro-time: #af4a09; }
+.ro-ticket summary { list-style: none; cursor: pointer; }
+.ro-ticket summary::-webkit-details-marker { display: none; }
+.ro-ticket-head { font-weight: 700; flex-wrap: wrap; gap: 2px 7px; }
+.ro-ticket-head strong { font-weight: 750; }
+.ro-ticket summary .ro-ticket-head > span { color: var(--ro-time); font-size: 11.5px; }
+.ro-ticket summary:hover strong { text-decoration: underline; }
+.ro-ticket-items { display: block; color: var(--ro-muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 3px 0 5px; }
+.ro-ticket-detail { border-block: 1px solid var(--ro-border); padding: 8px 0; margin: 6px 0; display: grid; gap: 9px; }
+.ro-ticket-action { flex-wrap: wrap; }
+.ro-ticket-action > span { font-weight: 650; font-size: 11px; padding-right: 5px; }
+.ro-ticket .ro-ticket-action button, .ro-ticket .btn-secondary, .ro-ticket .btn-primary {
+  font-size: 11px; padding: 6px 11px; border-radius: 7px; min-height: 28px; line-height: 1.3; font-weight: 700;
+}
+.ro-ticket .ro-start { background: #171717; }
+.ro-ticket .ro-start:hover { background: #343434; }
+.ro-ticket .btn-primary { background: var(--ro-accent); color: white; }
+.ro-ticket :is(input, select) { min-width: 0; width: 100%; max-width: 100%; padding: 8px; }
+.ro-ticket .restaurant-payment { padding: 7px 0 0; border: 0; }
+.ro-ticket .restaurant-payment-actions p { font-size: 11px; }
+.ro-payment { padding: 18px; background: white; margin: auto; border-radius: 15px; width: min(440px, 94vw); }
+.ro-payment::backdrop { background: #15151575; }
+@media (max-width: 1150px) {
+  .ro-page { width: calc(100% - 22px); }
+  .ro-grid { gap: 10px; }
+  .ro-panel { padding: 11px; }
+  .ro-dishes { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+  .ro-help { display: none; }
+  .ro-tools .ro-cta { margin-left: auto; }
+}
+@media (max-width: 980px) {
+  .ro-grid { grid-template-columns: minmax(0,1.35fr) minmax(260px,1fr); height: auto; }
+  .ro-live { grid-column: 1/-1; }
+  .ro-menu, .ro-current { max-height: 66dvh; min-height: 350px; }
+  .ro-dishes { grid-template-columns: repeat(auto-fit,minmax(min(112px,100%),1fr)); }
+  .workspace-header:has(.ro-tools) { padding-inline: 10px; gap: 8px; }
+  .reg-tools.ro-tools { gap: 7px; }
+  .workspace-header:has(.ro-tools) .workspace-identity { display: none; }
+  .workspace-header:has(.ro-tools) .workspace-avatar { display: grid; height: 28px; width: 28px; }
+}
+@media (max-width: 800px) {
+  .workspace-header:has(.ro-tools) { height: auto; flex-wrap: wrap; gap: 0 8px; padding: 3px 10px 8px; }
+  .workspace-header:has(.ro-tools) .workspace-register { order: 5; flex: 0 0 100%; height: 38px; }
+  .workspace-header:has(.ro-tools) .workspace-account { margin-left: auto; }
+  .workspace-header .ro-tools select { flex: 1; min-width: 0; max-width: none; font-size: 12px; }
+  .reg-tools.ro-tools .ro-cta { padding: 6px 10px; font-size: 12px; }
+  .ro-tools::before { display: none; }
+  .ro-page { padding: 10px 0; }
+  .ro-dishes button { padding: 10px; }
+}
+@media (max-width: 650px) {
+  .ro-grid { display: flex; flex-direction: column; }
+  .ro-menu { min-height: 0; max-height: 42dvh; }
+  .ro-current { min-height: 0; max-height: none; }
+  .ro-dishes { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .ro-pills { gap: 5px; }
+  .ro-pills button { padding-inline: 10px; }
+  .ro-page .ro-ticket-action button { min-height: 34px; }
+  .ro-line-toggle { min-height: 38px; }
+  .ro-steppers button { height: 36px; width: 36px; }
+}
+@media (max-width: 380px) {
+  .ro-dishes { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
