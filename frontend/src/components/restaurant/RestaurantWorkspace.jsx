@@ -109,8 +109,8 @@ export function WorkspacePicker({ workspace, locked = false }) {
 
 // Poll the active scope, ignore obsolete responses, and retain last successful
 // tickets with an error indicator if the connection temporarily fails.
-export function useRestaurantFeed({ endpoint, unit, status = '', orderNumber = '', page = 1, revision = 0, interval = 10000 }) {
-  const scope = JSON.stringify([endpoint, unit, status, orderNumber, page]);
+export function useRestaurantFeed({ endpoint, unit, status = '', orderNumber = '', live = false, page = 1, revision = 0, interval = 10000 }) {
+  const scope = JSON.stringify([endpoint, unit, status, orderNumber, live, page]);
   const [state, setState] = useState({ rows: [], count: 0, error: '', loading: true, scope });
   useEffect(() => {
     let disposed = false;
@@ -122,9 +122,9 @@ export function useRestaurantFeed({ endpoint, unit, status = '', orderNumber = '
       try {
         const { data } = await api.get(endpoint, { params: {
           business_unit: unit, page, page_size: 24, ...(status ? { status } : {}),
-          ...(orderNumber ? { order_number: orderNumber } : {}),
+          ...(live ? { live: 1 } : {}), ...(orderNumber ? { order_number: orderNumber } : {}),
         } });
-        if (!disposed) setState({ rows: rowsOf(data), count: data?.count ?? rowsOf(data).length, error: '', loading: false, scope });
+        if (!disposed) setState({ rows: rowsOf(data), statusCounts: data?.status_counts, count: data?.count ?? rowsOf(data).length, error: '', loading: false, scope });
       } catch (err) {
         if (!disposed) setState((prev) => ({ ...prev, error: apiError(err, 'Could not refresh orders.'), loading: false }));
       } finally { inFlight = false; }
@@ -132,7 +132,7 @@ export function useRestaurantFeed({ endpoint, unit, status = '', orderNumber = '
     poll();
     const timer = setInterval(poll, interval);
     return () => { disposed = true; clearInterval(timer); };
-  }, [endpoint, unit, status, orderNumber, page, revision, interval, scope]);
+  }, [endpoint, unit, status, orderNumber, live, page, revision, interval, scope]);
   // Never offer the previous page's bill while a different query is loading.
   return state.scope === scope ? state : { rows: [], count: 0, error: '', loading: true };
 }

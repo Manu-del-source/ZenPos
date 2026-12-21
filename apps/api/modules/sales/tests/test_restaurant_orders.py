@@ -805,3 +805,41 @@ def test_dine_in_without_table_and_optional_table_validation(
         format="json",
     )
     assert invalid.status_code == 400
+
+
+def test_delivery_order_and_live_queue(manager_client, restaurant_units, product):
+    unit, other = restaurant_units
+    data = payload(unit, product, "delivery") | {"order_type": "DELIVERY"}
+    assert manager_client.post(URL, data, format="json").status_code == 400
+    data["table_reference"] = ""
+    result = manager_client.post(URL, data, format="json")
+    assert result.status_code == 201, result.data
+    assert result.data["order_type"] == "DELIVERY"
+    assert result.data["table"] is None
+    served_order(manager_client, unit, product)
+    assert (
+        manager_client.post(URL, payload(other, product, "elsewhere"), format="json").status_code
+        == 201
+    )
+    scope = {"business_unit": str(unit.pk), "live": "1", "status": "OPEN"}
+    queue = manager_client.get(URL, scope).data
+    assert queue["status_counts"] == {"OPEN": 1, "SERVED": 1}
+    assert [row["id"] for row in queue["results"]] == [result.data["id"]]
+    cancel = manager_client.post(
+        f"{URL}{result.data['id']}/cancel/",
+        {"reason": "Customer left", "revision": result.data["revision"]},
+        format="json",
+    )
+    assert cancel.status_code == 200
+    assert manager_client.get(URL, scope).data["status_counts"] == {"SERVED": 1}
+
+
+def test_menu_section_filter_is_department_scoped(manager_client, restaurant_units, product):
+    unit, other = restaurant_units
+    RestaurantMenuEntry.objects.filter(business_unit=other).update(section="Other")
+    params = {"business_unit": str(unit.pk), "branch": str(unit.branch_id), "include_sections": "1"}
+    data = manager_client.get(f"{URL}menu/", params | {"section": "Other"}).data
+    assert data["sections"] == ["Drinks"]
+    assert data["results"] == []
+    data = manager_client.get(f"{URL}menu/", params | {"section": "Drinks"}).data
+    assert data["results"][0]["id"] == str(product.pk)

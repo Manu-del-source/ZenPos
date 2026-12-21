@@ -476,11 +476,11 @@ function SplitBuilder({ order, refresh, disabled }) {
   );
 }
 
-export default function RestaurantBilling({ order, user, refresh, disabled }) {
+export default function RestaurantBilling({ order, user, refresh, disabled, startOpen = false }) {
   const billing = order.billing || { status: 'UNBILLED' };
   const splitBills = billing.split ? (billing.bills || []) : [];
   const canCheckout = hasPermission(user, 'sales.create') && hasPermission(user, 'sales.view');
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen && canCheckout);
   const [tills, setTills] = useState([]);
   const [till, setTill] = useState('');
   const [method, setMethod] = useState('CASH');

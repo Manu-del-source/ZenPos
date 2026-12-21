@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { orderName } from '../../lib/restaurantAccess';
 import JsBarcode from 'jsbarcode';
 import { Printer } from 'lucide-react';
 import api from '../../services/api';
@@ -34,7 +35,7 @@ export function SlipContent({ order, shop }) {
   return <>
     <h1>{shop || 'Restaurant'}</h1>
     <b>UNPAID BILL</b>
-    <div>{order.table_reference || (order.order_type === 'DINE_IN' ? 'Dine in' : 'Takeaway')}</div>
+    <div>{orderName(order)}</div>
     <div className="lines">
       {order.items.filter(item => item.preparation_status !== 'CANCELLED').map(item =>
         <div className="row" key={item.id}>

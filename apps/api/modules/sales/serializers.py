@@ -1183,9 +1183,9 @@ class RestaurantOrderSerializer(OrganizationScopedSerializerMixin, serializers.M
             )
         if table is not None and table.business_unit_id != unit.pk:
             raise serializers.ValidationError({"table": "Choose a table in this department."})
-        if order_type == "TAKEAWAY" and (table_reference or table):
+        if order_type != "DINE_IN" and (table_reference or table):
             raise serializers.ValidationError(
-                {"table_reference": "Takeaway orders must not specify a table."}
+                {"table_reference": "Only dine-in orders can specify a table."}
             )
 
         for line in items:

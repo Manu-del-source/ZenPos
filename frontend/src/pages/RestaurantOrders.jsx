@@ -1,22 +1,49 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, RefreshCw, Trash2, Utensils } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import './RestaurantOrders.css';
+import { ChevronDown, History, Minus, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
 import RestaurantBilling from '../components/restaurant/RestaurantBilling';
-import { hasPermission, lineActions, orderActions, restaurantCheckoutOnly } from '../lib/restaurantAccess';
+import { hasPermission, lineActions, orderActions, orderName, orderTypes, restaurantCheckoutOnly } from '../lib/restaurantAccess';
 import RestaurantRegister from '../components/restaurant/RestaurantRegister';
 import PaymentSlip from '../components/restaurant/PaymentSlip';
 import { printableSlip } from '../lib/restaurantSlip';
 import {
   money, OrderPager, rowsOf, statusText, useRestaurantFeed,
-  useRestaurantWorkspace, WorkspacePicker,
+  useRestaurantWorkspace,
 } from '../components/restaurant/RestaurantWorkspace';
 
 const URL = '/restaurant-orders/';
 const reference = () => Array.from(crypto.getRandomValues(new Uint32Array(4)),
   (value) => value.toString(16).padStart(8, '0')).join('');
 
-function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, onCloseAddition }) {
+const amount = value => Number(value).toLocaleString('en-KE', { maximumFractionDigits: 2 });
+const kes = value => 'KES ' + amount(value);
+const phases = { OPEN: 'New', SENT: 'Preparing', READY: 'Ready', SERVED: 'Served' };
+
+function OrderBar({ workspace, target, locked, onNew, disabled }) {
+  const { station, branch, branches, changeBranch, unit, units, setUnit, loading } = workspace;
+  const controls = <div className="reg-tools ro-tools">
+    <select aria-label="Branch" value={branch} disabled={!!station || locked || loading}
+      onChange={event => changeBranch(event.target.value)}>
+      {!branch && <option value="">Choose branch</option>}
+      {branches.map(row => <option value={row.id} key={row.id}>{row.name}</option>)}
+    </select>
+    <select aria-label="Department" value={unit} disabled={!!station || locked || loading || !branch}
+      onChange={event => setUnit(event.target.value)}>
+      {!unit && <option value="">Choose restaurant</option>}
+      {units.map(row => <option value={row.id} key={row.id}>{row.name}</option>)}
+    </select>
+    {onNew && <>
+      <span className="ro-help">Shortcuts: / search · F2 new order · Ctrl+Enter create</span>
+      <button type="button" className="ro-cta" disabled={disabled} onClick={onNew}>New order</button>
+    </>}
+  </div>;
+  return target ? createPortal(controls, target) : controls;
+}
+
+function OrderComposer({ branch, unit, workspace, target, revision, addition, onCreated, onDirty, onCloseAddition }) {
   const [orderType, setOrderType] = useState('DINE_IN');
   const [table, setTable] = useState('');
   const [assignTable, setAssignTable] = useState(false);
@@ -25,6 +52,8 @@ function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, o
   const freeTable = tableFeed.rows.some((row) => row.id === table && row.is_active && !row.occupied);
   const [items, setItems] = useState([]);
   const [query, setQuery] = useState('');
+  const [sections, setSections] = useState([]);
+  const [section, setSection] = useState('');
   const [products, setProducts] = useState([]);
   const [productPage, setProductPage] = useState(1);
   const [productCount, setProductCount] = useState(0);
@@ -43,10 +72,11 @@ function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, o
     setMenuLoading(true);
     setMenuError('');
     const timer = setTimeout(() => {
-      api.get(`${URL}menu/`, { params: { branch, business_unit: unit, search: query.trim(), page: productPage, page_size: 24 } })
+      api.get(`${URL}menu/`, { params: { branch, business_unit: unit, search: query.trim(), section, include_sections: 1, page: productPage, page_size: 24 } })
         .then(({ data }) => {
           if (!cancelled) {
             setProducts(rowsOf(data));
+            setSections([...new Set((data.sections || rowsOf(data).map(row => row.section)).filter(Boolean))]);
             setProductCount(data?.count ?? rowsOf(data).length);
           }
         }).catch((err) => {
@@ -54,11 +84,16 @@ function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, o
         }).finally(() => { if (!cancelled) setMenuLoading(false); });
     }, 200);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [branch, unit, query, productPage, revision]);
+  }, [branch, unit, query, section, productPage, revision]);
 
-  const add = (product) => setItems((previous) => [
-    ...previous, { key: reference(), product: product.id, name: product.name, quantity: 1, notes: '', price: product.price },
-  ]);
+  const add = product => {
+    const key = reference();
+    setItems(previous => {
+      const existing = previous.find(row => row.product === product.id && !row.notes && Number(row.quantity) > 0);
+      if (existing) return previous.map(row => row.key === existing.key ? { ...row, quantity: Number(row.quantity) + 1 } : row);
+      return [...previous, { key, product: product.id, name: product.name, quantity: 1, notes: '', price: product.price }];
+    });
+  };
   const updateLine = (key, patch) => setItems((previous) =>
     previous.map((line) => line.key === key ? { ...line, ...patch } : line));
   const clear = () => { setItems([]); setTable(''); setError(''); };
@@ -98,89 +133,139 @@ function OrderComposer({ branch, unit, revision, addition, onCreated, onDirty, o
     } finally { busy.current = false; setSaving(false); }
   }
 
-  return (
-    <form className="panel space-y-4 p-4 sm:p-5" onSubmit={submit}>
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-lg font-bold">{addition ? `Add items · ${addition.table_reference || addition.order_number}` : 'New order'}</h2>
-        {addition ? <button type="button" className="btn-secondary" disabled={locked} onClick={onCloseAddition}>Discard & return</button> :
-          <button type="button" className="btn-secondary" disabled={locked || !items.length} onClick={clear}>Clear draft</button>}
-      </div>
-      {addition && <p className="text-sm text-slate-500">{addition.order_number} · {money(addition.total_amount)} current total. {addition.status === 'OPEN' ? 'New items will be added to the draft.' : 'New items will be sent directly to the kitchen.'}</p>}
-      {!addition && <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-xs font-bold text-slate-500">Order type
-          <select className="input mt-1 w-full" value={orderType} disabled={locked}
-            onChange={(event) => { setOrderType(event.target.value); setTable(''); }}>
-            <option value="DINE_IN">Dine in</option><option value="TAKEAWAY">Takeaway</option>
-          </select>
-        </label>
-        {orderType === 'DINE_IN' && <label className="flex items-center gap-2 self-end text-sm">
-          <input type="checkbox" checked={assignTable} disabled={locked} onChange={event => {
-            setAssignTable(event.target.checked); setTable(''); setTablePage(1);
-          }} /> Assign a table (optional)
-        </label>}
-        {needsTable && <div className="space-y-2">
-          <label className="block text-xs font-bold text-slate-500">Table
-            <select aria-label="Table reference" className="input mt-1 w-full" value={table}
-              disabled={locked || tableFeed.loading || Boolean(tableFeed.error)} required
-              onChange={(event) => setTable(event.target.value)}>
-              <option value="">Choose an available table</option>
-              {tableFeed.rows.map((row) => <option key={row.id} value={row.id}
-                disabled={!row.is_active || row.occupied}>{row.name}{row.capacity ? ` · ${row.capacity} seats` : ''}
-                {row.occupied ? ' · Occupied' : !row.is_active ? ' · Inactive' : ' · Available'}</option>)}
-            </select>
-          </label>
-          {tableFeed.error && <p role="alert" className="text-xs text-red-500">{tableFeed.error}</p>}
-          {!tableFeed.loading && !tableFeed.error && !tableFeed.rows.length &&
-            <p className="text-xs text-slate-500">No tables configured. Uncheck Assign a table to continue.</p>}
-          {!locked && (tableFeed.count > 24 || tablePage > 1) &&
-            <OrderPager page={tablePage} count={tableFeed.count} onChange={(page) => { setTable(''); setTablePage(page); }} />}
-        </div>}
-      </div>}
-      <label className="block text-xs font-bold text-slate-500">Search menu
-        <input className="input mt-1 w-full" value={query} disabled={locked}
-          onChange={(event) => { setQuery(event.target.value); setProductPage(1); }} placeholder="Search by name or SKU" />
+  const total = items.reduce((sum, line) => sum + Math.round(Number(line.price) * 100) * Number(line.quantity), 0) / 100;
+  const blocked = !items.length || (needsTable && (!freeTable || tableFeed.loading || Boolean(tableFeed.error)));
+  const search = useRef(null);
+  const form = useRef(null);
+  const [expanded, setExpanded] = useState('');
+  function newOrder() {
+    if (locked) return;
+    if (items.length && !window.confirm('Discard this unsaved order and start a new one?')) return;
+    if (addition) { onCloseAddition(); return; }
+    clear(); setAssignTable(false); setTablePage(1); setOrderType('DINE_IN');
+    setQuery(''); setSection(''); setProductPage(1);
+    search.current?.focus();
+  }
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.addEventListener) return;
+    function shortcut(event) {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || document.querySelector('dialog[open]')) return;
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey &&
+          !event.target.closest?.('input, textarea, select, [contenteditable]')) {
+        event.preventDefault(); search.current?.focus();
+      } else if (event.key === 'F2') {
+        event.preventDefault(); newOrder();
+      } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) &&
+          !event.target.closest?.('.ro-live') && !locked && !blocked) {
+        event.preventDefault(); form.current?.requestSubmit();
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  });
+
+  return <>
+    <OrderBar workspace={workspace} target={target} locked={locked || items.length > 0 || Boolean(addition)}
+      onNew={newOrder} disabled={locked} />
+    <section className="ro-panel ro-menu" aria-label="Restaurant menu">
+      <label className="ro-search">
+        Search
+        <input type="search" aria-label="Search menu" ref={search} value={query} disabled={locked}
+          placeholder="Name or SKU" onChange={event => { setQuery(event.target.value); setProductPage(1); }} />
+        <kbd>/</kbd>
       </label>
-      {menuError && <p role="alert" className="text-sm text-red-500">{menuError}</p>}
-      <div className="max-h-60 divide-y divide-slate-200 overflow-y-auto rounded-xl border border-slate-200">
-        {menuLoading ? <p className="p-4 text-sm text-slate-500">Loading menu…</p> :
-          products.length === 0 ? <p className="p-4 text-sm text-slate-500">No matching menu items. Ask a manager to assign products to this department.</p> :
-          products.map((product) => (
-            <button type="button" key={product.id} aria-label={`Add ${product.name}`} disabled={locked} onClick={() => add(product)}
-              className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-slate-100 disabled:opacity-50">
-              <span className="min-w-0"><span className="block truncate font-semibold">{product.name}</span>
-                <span className="text-xs text-slate-500">{[product.section, product.sku].filter(Boolean).join(' · ')}</span></span>
-              <span className="flex shrink-0 items-center gap-2 text-sm">{money(product.price)}<Plus size={16} /></span>
-            </button>
-          ))}
+      <div className="ro-pills" role="group" aria-label="Menu sections">
+        {['', ...sections].map(name => <button type="button" key={name} aria-pressed={section === name}
+          disabled={locked} onClick={() => { setSection(name); setProductPage(1); }}>{name || 'All'}</button>)}
       </div>
-      {productCount > 24 && <OrderPager page={productPage} count={productCount} onChange={setProductPage} />}
-      <div className="space-y-2">
-        <h3 className="text-sm font-bold">Items</h3>
-        {!items.length && <p className="text-sm text-slate-500">Add items from the menu.</p>}
-        {items.map((line) => (
-          <div key={line.key} className="space-y-2 rounded-lg border border-slate-200 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold">{line.name}</span>
-              <div className="flex shrink-0 items-center gap-2">
-                <input aria-label={`Quantity for ${line.name}`} className="input !w-20" type="number" min="1" step="1"
-                  value={line.quantity} disabled={locked} onChange={(event) => updateLine(line.key, { quantity: event.target.value })} />
-                <button type="button" aria-label={`Remove ${line.name}`} disabled={locked}
-                  className="p-2 text-red-500" onClick={() => setItems((old) => old.filter((row) => row.key !== line.key))}><Trash2 size={17} /></button>
-              </div>
-            </div>
-            <input aria-label={`Kitchen notes for ${line.name}`} className="input w-full text-sm" value={line.notes}
-              placeholder="Kitchen notes (optional)" maxLength={255} disabled={locked}
-              onChange={(event) => updateLine(line.key, { notes: event.target.value })} />
+      {menuError ? <p role="alert">{menuError}</p> : menuLoading ? <p className="ro-hint">Loading menu…</p> :
+        !products.length ? <p className="ro-hint">{query || section ? 'No matching dishes. Try another search or section.' :
+          'No dishes available. Add dishes to this department in Restaurant setup.'}</p> :
+        <div className="ro-dishes">
+          {products.map(product =>
+            <button type="button" key={product.id} disabled={locked} aria-label={'Add ' + product.name}
+              onClick={() => add(product)}>
+              <span>{product.name}</span><strong>{kes(product.price)}</strong>
+            </button>)}
+        </div>}
+      {(productCount > 24 || productPage > 1) && <OrderPager page={productPage} count={productCount} onChange={setProductPage} />}
+    </section>
+    <form className="ro-panel ro-current" ref={form} onSubmit={submit}>
+      <div className="ro-head">
+        <h2>{addition ? 'Add items' : 'Current order'}</h2>
+        <strong aria-live="polite">{kes(total)}</strong>
+      </div>
+      {addition ? <p className="ro-hint">{addition.order_number} · {money(addition.total_amount)} current total.
+        {addition.status === 'OPEN' ? ' Add to the draft.' : ' New items go directly to the kitchen.'}</p> :
+        <>
+          <div className="ro-types" role="group" aria-label="Order type">
+            {Object.entries(orderTypes).map(([key, label]) => <button key={key} type="button"
+              disabled={locked} aria-pressed={key === orderType}
+              onClick={() => { setOrderType(key); setTable(''); setAssignTable(false); setTablePage(1); }}>{label}</button>)}
           </div>
-        ))}
+          {orderType === 'DINE_IN' && <div className="ro-table">
+            {!assignTable ? <label>
+              <input type="checkbox" checked={false} disabled={locked} onChange={event => setAssignTable(event.target.checked)} />
+              Assign a table (optional)<ChevronDown size={15} />
+            </label> : <>
+              <select aria-label="Table reference" value={table} disabled={locked || tableFeed.loading}
+                onChange={event => {
+                  if (event.target.value === 'none') { setAssignTable(false); setTable(''); setTablePage(1); }
+                  else setTable(event.target.value);
+                }}>
+                <option value="">{tableFeed.loading ? 'Loading tables…' : 'Choose a table'}</option>
+                <option value="none">Continue without a table</option>
+                {tableFeed.rows.map(row => <option key={row.id} value={row.id} disabled={!row.is_active || row.occupied}>
+                  {row.name}{row.occupied ? ' · Occupied' : !row.is_active ? ' · Inactive' : ''}</option>)}
+              </select>
+              {tableFeed.error && <p role="alert">{tableFeed.error}</p>}
+              {!tableFeed.loading && !tableFeed.error && !tableFeed.rows.length && <p className="ro-hint">No tables available.</p>}
+              {!locked && (tableFeed.count > 24 || tablePage > 1) &&
+                <OrderPager page={tablePage} count={tableFeed.count} onChange={page => { setTable(''); setTablePage(page); }} />}
+              {!locked && (!table || tableFeed.error) && <button type="button" className="ro-skip"
+                onClick={() => { setAssignTable(false); setTable(''); setTablePage(1); }}>Remove table</button>}
+            </>}
+          </div>}
+        </>}
+      <div className="ro-lines">
+        {!items.length && <p className="ro-hint">Select a dish to add it here.</p>}
+        {items.map(line => <div key={line.key} className="ro-line">
+          <button type="button" className="ro-line-toggle" aria-expanded={expanded === line.key}
+            aria-label={'Edit ' + line.name} disabled={locked} onClick={() => setExpanded(expanded === line.key ? '' : line.key)}>
+            <span>{line.name}{line.notes && <small>{line.notes}</small>}</span>
+            <span>{line.quantity || 0} × {amount(line.price)}</span>
+          </button>
+          {expanded === line.key && <div className="ro-edit">
+            <div className="ro-steppers">
+              <button type="button" disabled={locked || line.quantity <= 1} aria-label={'Decrease ' + line.name}
+                onClick={() => updateLine(line.key, { quantity: Number(line.quantity) - 1 })}><Minus size={14} /></button>
+              <input aria-label={'Quantity for ' + line.name} type="number" min="1" step="1"
+                value={line.quantity} disabled={locked} onChange={event => updateLine(line.key, { quantity: event.target.value })} />
+              <button type="button" disabled={locked} aria-label={'Increase ' + line.name}
+                onClick={() => updateLine(line.key, { quantity: Number(line.quantity) + 1 })}><Plus size={14} /></button>
+              <button type="button" aria-label={'Remove ' + line.name} disabled={locked}
+                onClick={() => setItems(old => old.filter(row => row.key !== line.key))}><Trash2 size={15} /></button>
+            </div>
+            <input aria-label={'Kitchen notes for ' + line.name} value={line.notes} disabled={locked}
+              placeholder="Kitchen notes (optional)" maxLength={255}
+              onChange={event => updateLine(line.key, { notes: event.target.value })} />
+          </div>}
+        </div>)}
       </div>
-      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-      <p className="text-xs text-slate-500">Menu prices are indicative. The server calculates the order total and tax when saved.</p>
-      <button type="submit" disabled={saving || (!pending && (!items.length || (needsTable && (!freeTable || tableFeed.loading || Boolean(tableFeed.error)))))} className="btn-primary w-full">
-        {saving ? 'Saving…' : pending ? 'Retry same request' : addition ? (addition.status === 'OPEN' ? 'Add to order' : 'Add & send to kitchen') : 'Create order'}
-      </button>
+      <div className="ro-submit">
+        {error && <p role="alert">{error}</p>}
+        <p className="ro-hint">Prices and tax are confirmed when saved.</p>
+        <div>
+          <button type="button" className="ro-clear" disabled={locked || (!addition && !items.length)}
+            onClick={addition ? onCloseAddition : clear}>{addition ? 'Discard & return' : 'Clear draft'}</button>
+          <button type="submit" className="ro-cta" disabled={saving || (!pending && blocked)}>
+            {saving ? 'Saving…' : pending ? 'Retry same request' : addition ? (addition.status === 'OPEN' ? 'Add to order' : 'Add & send to kitchen') : 'Create order'}
+          </button>
+        </div>
+      </div>
     </form>
-  );
+  </>;
 }
 
 function TableTransfer({ order, unit, revision, onDone, onCancel }) {
@@ -243,6 +328,33 @@ function TableTransfer({ order, unit, revision, onDone, onCancel }) {
   );
 }
 
+function OrderPayment({ order, user, onClose, refresh }) {
+  const dialog = useRef(null);
+  const [revision, setRevision] = useState(0);
+  const feed = useRestaurantFeed({ endpoint: URL, unit: order.business_unit, orderNumber: order.order_number, revision });
+  const current = feed.rows.find(row => row.id === order.id && row.status === 'SERVED');
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog className="ro-payment" ref={dialog} onCancel={onClose} aria-label="Restaurant payment">
+    <div className="ro-head"><h2>{orderName(order)} · {order.order_number}</h2>
+      <button type="button" className="ro-clear" onClick={onClose}>Close</button>
+    </div>
+    {feed.error ? <p role="alert">{feed.error}</p> : feed.loading ? <p>Checking bill…</p> :
+      current && current.revision === order.revision ? <>
+        <p className="my-3 font-bold">{money(current.total_amount)}</p>
+        <RestaurantBilling order={current} user={user} startOpen refresh={() => {
+          setRevision(value => value + 1); refresh();
+        }} />
+      </> : <p role="alert">This order changed. Close and check the latest order before payment.</p>}
+  </dialog>;
+}
+
+function ticketAge(order) {
+  const start = Date.parse(order.created_at);
+  const minutes = Number.isFinite(start) ? Math.max(0, Math.floor((Date.now() - start) / 60000)) : null;
+  const delay = minutes >= 20 ? 'late' : minutes >= 10 ? 'slow' : '';
+  return { delay, text: minutes === null ? '' : minutes + ' min' + (delay ? ' · ' + delay : '') };
+}
+
 function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked, adding }) {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
@@ -254,9 +366,11 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
   const [lineReason, setLineReason] = useState('');
   const [transferring, setTransferring] = useState('');
   const working = useRef(false);
-  const feed = useRestaurantFeed({ endpoint: URL, unit, status, page, revision });
+  const [history, setHistory] = useState(false);
+  const [payment, setPayment] = useState(null);
+  const feed = useRestaurantFeed({ endpoint: URL, unit, status, page, revision, live: !history });
 
-  async function transition(order, action) {
+  async function transition(order, action, pay = false) {
     if (working.current || feed.error || adding) return;
     if (action === 'cancel' && (cancelling !== order.id || !reason.trim())) {
       setCancelling(order.id);
@@ -268,7 +382,8 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
     try {
       const payload = order.revision === undefined ? {} : { revision: order.revision };
       if (action === 'cancel') payload.reason = reason.trim();
-      await api.post(`${URL}${order.id}/${action}/`, payload);
+      const { data } = await api.post(`${URL}${order.id}/${action}/`, payload);
+      if (pay && data?.id === order.id && data.status === 'SERVED') setPayment(data);
       toast.success('Order updated.');
       setCancelling('');
       setReason('');
@@ -302,29 +417,54 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
     } finally { working.current = false; setBusyLine(''); }
   }
 
+  const counts = feed.statusCounts || feed.rows.reduce((map, row) => {
+    map[row.status] = (map[row.status] || 0) + 1;
+    return map;
+  }, {});
+  const disabled = adding || Boolean(busyId) || Boolean(busyLine) || Boolean(feed.error) || feed.loading;
+  const choose = value => { setStatus(value); setPage(1); };
   return (
-    <section className="panel space-y-4 p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-bold">Orders</h2>
-        <div className="flex items-center gap-2">
-          <select aria-label="Filter order status" className="input !w-auto" value={status}
-            onChange={(event) => { setStatus(event.target.value); setPage(1); }}>
-            <option value="">All statuses</option>
-            {Object.entries(statusText).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
-          <button type="button" aria-label="Refresh orders" className="btn-secondary" onClick={refresh}><RefreshCw size={16} /></button>
+    <section className="ro-panel ro-live" aria-label="Restaurant orders">
+      <div className="ro-head">
+        <h2>{history ? 'Order history' : 'Live orders'}</h2>
+        <div className="ro-icon-buttons">
+          <button type="button" title={history ? 'Live orders' : 'Order history'} aria-label={history ? 'Live orders' : 'Order history'}
+            aria-pressed={history} onClick={() => { setHistory(!history); choose(''); }}><History size={15} /></button>
+          <button type="button" aria-label="Refresh orders" title="Refresh orders" onClick={refresh}><RefreshCw size={14} /></button>
         </div>
       </div>
-      {feed.error && <p role="alert" className="text-sm text-red-500">Refresh failed. {feed.error}</p>}
-      {feed.loading && <p className="text-sm text-slate-500">Loading orders…</p>}
-      {!feed.error && !feed.loading && !feed.rows.length && <p className="text-sm text-slate-500">No orders found.</p>}
-      {feed.rows.map((order) => (
-        <article key={order.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
-          <div className="flex flex-wrap justify-between gap-2">
-            <div><h3 className="font-bold">{order.table_reference || (order.order_type === 'DINE_IN' ? 'Dine in' : 'Takeaway')} · {order.order_number}</h3>
-              <p className="text-xs text-slate-500">{statusText[order.status] || order.status}</p></div>
-            <strong>{money(order.total_amount)}</strong>
-          </div>
+      {history ? <select aria-label="Filter order status" className="input" value={status} onChange={event => choose(event.target.value)}>
+        <option value="">All statuses</option>
+        {Object.entries(statusText).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select> : <div className="ro-pills" role="group" aria-label="Filter order status">
+        {Object.entries(phases).map(([key, name]) =>
+          <button key={key} type="button" aria-pressed={key === status} title={status === key ? 'Show all live orders' : 'Show ' + name.toLowerCase() + ' orders'}
+            onClick={() => choose(status === key ? '' : key)}>{name} {counts[key] || 0}</button>)}
+      </div>}
+      {payment && <OrderPayment order={payment} user={user} refresh={refresh} onClose={() => setPayment(null)} />}
+      {feed.error && <p role="alert">Refresh failed. {feed.error}</p>}
+      {feed.loading && <p className="ro-hint">Loading orders…</p>}
+      {!feed.error && !feed.loading && !feed.rows.length && <p className="ro-hint">No orders found.</p>}
+      {feed.rows.map(order => {
+        const active = order.items.filter(item => item.preparation_status !== 'CANCELLED');
+        const count = active.reduce((sum, row) => sum + Number(row.quantity), 0);
+        const age = history ? { text: phases[order.status] || statusText[order.status] } : ticketAge(order);
+        const canPay = hasPermission(user, 'sales.create') && hasPermission(user, 'sales.view');
+        const servePay = canPay && order.status === 'READY' && hasPermission(user, 'restaurant.orders.serve');
+        const quick = order.status === 'OPEN' && hasPermission(user, 'restaurant.orders.create') ? ['send', 'Start preparing'] :
+          order.status === 'SENT' && hasPermission(user, 'restaurant.kitchen.view') && hasPermission(user, 'restaurant.kitchen.ready') ? ['ready', 'Mark ready'] :
+          order.status === 'READY' && hasPermission(user, 'restaurant.orders.serve') ? ['serve', servePay ? 'Serve & pay' : 'Mark served'] : null;
+        return <article key={order.id} className="ro-ticket" data-delay={age.delay || ''}>
+          <details>
+            <summary title="View order details and actions">
+              <span className="ro-ticket-head">
+                <strong>{orderName(order)} · {order.order_number}</strong>
+                <span>{age.text}</span>
+              </span>
+              <span className="ro-ticket-items">{count} {count === 1 ? 'item' : 'items'} · {active.map(row => row.product_name).join(', ')}</span>
+            </summary>
+            <div className="ro-ticket-detail">
+              <div className="ro-ticket-head"><span>{statusText[order.status]}</span><strong>{money(order.total_amount)}</strong></div>
           <ul className="space-y-2 text-sm">{order.items.map((item) => {
             const actions = lineActions(order, item, user);
             const key = `${order.id}:${item.id}`;
@@ -357,9 +497,7 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
             </li>;
           })}</ul>
           <div className="flex flex-wrap gap-2">
-            {(hasPermission(user, 'restaurant.orders.serve') || hasPermission(user, 'restaurant.orders.create')) &&
-              printableSlip(order) && <PaymentSlip key={order.revision} order={order} shop={user.organization_name}
-                disabled={adding || Boolean(busyId) || Boolean(busyLine) || Boolean(feed.error) || feed.loading} />}
+
             {hasPermission(user, 'restaurant.orders.create') && order.billing?.status === 'UNBILLED' &&
               !order.billing?.split && ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
               <button type="button" className="btn-secondary" disabled={composerLocked || Boolean(busyId) || Boolean(feed.error) || feed.loading}
@@ -368,8 +506,8 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
               order.table && order.billing?.status === 'UNBILLED' && !order.billing?.split && ['OPEN', 'SENT', 'READY', 'SERVED'].includes(order.status) &&
               <button type="button" className="btn-secondary" disabled={composerLocked || Boolean(busyId) || Boolean(feed.error) || feed.loading}
                 onClick={() => setTransferring(transferring === order.id ? '' : order.id)}>Transfer table</button>}
-            {orderActions(order.status, user).filter((action) => action.key !== 'cancel' ||
-              !order.items.some((item) => item.preparation_status === 'SERVED')).map((action) => (
+            {orderActions(order.status, user).filter(action => (action.key === 'cancel' &&
+              !order.items.some(item => item.preparation_status === 'SERVED')) || (action.key === 'serve' && servePay)).map((action) => (
               <button key={action.key} type="button" className={action.key === 'cancel' ? 'btn-secondary text-red-500' : 'btn-primary'}
                 disabled={adding || Boolean(busyId) || Boolean(feed.error) || feed.loading}
                 onClick={() => transition(order, action.key)}>
@@ -377,8 +515,7 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
               </button>
             ))}
           </div>
-          {order.status === 'SERVED' && <RestaurantBilling key={order.revision ?? 0} order={order} user={user} refresh={refresh}
-            disabled={adding || Boolean(busyId) || Boolean(feed.error) || feed.loading} />}
+
           {transferring === order.id && <TableTransfer key={order.revision ?? 0} order={order} unit={unit} revision={revision}
             onDone={() => { setTransferring(''); refresh(); }} onCancel={() => setTransferring('')} />}
           {cancelling === order.id && <div className="space-y-2 rounded-lg bg-slate-100 p-3">
@@ -392,8 +529,19 @@ function OrderQueue({ unit, user, revision, refresh, onAddItems, composerLocked,
               <button type="button" className="btn-secondary" onClick={() => setCancelling('')}>Keep order</button>
             </div>
           </div>}
-        </article>
-      ))}
+            </div>
+          </details>
+          <div className="ro-ticket-action">
+            {quick ? <button type="button" disabled={disabled} className={quick[0] === 'serve' ? 'ro-cta' : 'ro-start'}
+              onClick={() => transition(order, quick[0], servePay)}>{busyId === order.id ? 'Updating…' : quick[1]}</button> :
+              <span>{phases[order.status] || statusText[order.status]}</span>}
+            {(hasPermission(user, 'restaurant.orders.serve') || hasPermission(user, 'restaurant.orders.create')) &&
+              printableSlip(order) && <PaymentSlip key={order.revision} order={order} shop={user.organization_name} disabled={disabled} />}
+          </div>
+          {order.status === 'SERVED' && <RestaurantBilling key={order.revision ?? 0} order={order} user={user} refresh={refresh}
+            disabled={disabled || Boolean(payment)} />}
+        </article>;
+      })}
       {(feed.count > 24 || page > 1) && <OrderPager count={feed.count} page={page} onChange={setPage} />}
     </section>
   );
@@ -413,16 +561,13 @@ export default function RestaurantOrders({ user, registerBar }) {
   }
 
   return (
-    <div className="page-shell space-y-5 p-4 sm:p-6">
-      <header className="flex items-center gap-3"><Utensils size={28} />
-        <div><h1 className="page-title">Restaurant orders</h1><p className="page-subtitle">Take, prepare, serve and settle orders.</p></div>
-      </header>
-      {workspace.station && hasPermission(user, 'cash.open') && !dirty && !addition && (
-        <a className="btn-secondary inline-flex" href="/shift">My restaurant shift</a>
-      )}
-      <WorkspacePicker workspace={workspace} locked={dirty || Boolean(addition)} />
-      {workspace.unit && <div className={`grid gap-5 ${canCreate ? 'xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : ''}`}>
-        {canCreate && <OrderComposer key={`${workspace.unit}:${addition?.id || 'new'}`} branch={workspace.branch} unit={workspace.unit}
+    <div className="ro-page">
+      <h1 className="sr-only">Restaurant orders</h1>
+      {(!workspace.unit || !canCreate) && <OrderBar workspace={workspace} target={registerBar} />}
+      {workspace.error && <p className="ro-panel" role="alert">{workspace.error}</p>}
+      {!workspace.error && !workspace.unit && <p className="ro-panel">{workspace.loading ? 'Loading restaurant…' : 'No active restaurant or café department at this branch.'}</p>}
+      {workspace.unit && <div className={canCreate ? 'ro-grid' : 'ro-single'}>
+        {canCreate && <OrderComposer workspace={workspace} target={registerBar} key={`${workspace.unit}:${addition?.id || 'new'}`} branch={workspace.branch} unit={workspace.unit}
           revision={revision} addition={addition}
           onCloseAddition={() => { setAddition(null); setDirty(false); refresh(); }}
           onDirty={setDirty} onCreated={(order) => {
@@ -431,7 +576,7 @@ export default function RestaurantOrders({ user, registerBar }) {
               setAddition(null); setDirty(false);
             } else {
               setNewOrderKey(order.id || order.order_number);
-              toast.success(`Order ${order.order_number} saved. Send it from the order list.`);
+              toast.success(`Order ${order.order_number} saved. Select Start preparing to send it to the kitchen.`);
             }
             refresh();
           }} />}
