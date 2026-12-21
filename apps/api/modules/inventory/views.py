@@ -619,7 +619,7 @@ class StockCountViewSet(
 
     queryset = (
         StockCount.objects.select_related("branch", "counted_by", "organization")
-        .prefetch_related("lines__product")
+        .prefetch_related("lines__product__unit", "lines__product__barcodes")
         .all()
     )
     serializer_class = StockCountReadSerializer
