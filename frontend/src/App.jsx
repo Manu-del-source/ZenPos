@@ -28,9 +28,8 @@ import Staff from './pages/Staff';
 import AccessManagement from './pages/AccessManagement';
 import Reports from './pages/Reports';
 import Etims from './pages/Etims';
-import Landing from './pages/Landing';
 import Privacy from './pages/Privacy';
-import { isPublicRoute } from './lib/publicRoutes';
+import { entryDestination, isPublicRoute } from './lib/publicRoutes';
 import SettingsPage from './pages/Settings';
 import SuperAdmin from './pages/SuperAdmin';
 import RestaurantSetup from './pages/RestaurantSetup';
@@ -148,15 +147,16 @@ const AppLayout = ({ token, user, handleLogout }) => {
   }
 
   if (!showAppNav) {
+    const entry = entryDestination(token, token ? homePath(user) : null);
     return (
       <main className="zen-public-shell min-h-screen">
         <Routes>
-          <Route path="/login" element={<Login />} />
+          <Route path="/login" element={token ? <Navigate to={entry} replace /> : <Login />} />
           <Route path="/forgot-password" element={<PasswordReset />} />
           <Route path="/set-password" element={<PasswordReset />} />
-          <Route path="/" element={<Landing />} />
+          <Route path="/" element={<Navigate to={entry} replace />} />
           <Route path="/privacy" element={<Privacy />} />
-          <Route path="*" element={<Navigate to={token ? '/pos' : '/login'} replace />} />
+          <Route path="*" element={<Navigate to={entry} replace />} />
         </Routes>
       </main>
     );

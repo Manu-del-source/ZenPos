@@ -104,12 +104,15 @@ export const logout = async () => {
 
 /** Convert API errors into readable messages without hiding HTTP failures. */
 export const apiError = (error, fallback = 'Something went wrong.') => {
+  const status = error?.response?.status;
   const data = error?.response?.data;
-  if (typeof data === 'string' && data) return data;
+  // A misconfigured proxy or Django debug response can contain HTML or a
+  // plaintext traceback. Never render an unstructured server body to staff.
+  if (status >= 500) return 'The server could not complete the request. Please try again or contact your administrator.';
   if (typeof data?.detail === 'string') return data.detail;
   if (data && typeof data === 'object') {
     for (const value of Object.values(data)) {
-      if (Array.isArray(value) && value.length) return String(value[0]);
+      if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
       if (typeof value === 'string') return value;
     }
   }

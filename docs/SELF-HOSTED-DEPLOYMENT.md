@@ -6,6 +6,57 @@ Vercel, Render or Neon. Only Nginx publishes ports. PostgreSQL persists in the
 with four threads is deliberate: Django's default rate-limit cache is local to
 one process. Do not replicate the API without a shared throttle/cache design.
 
+## Private phone testing through Tailscale Serve
+
+A phone that can load the SPA but receives Django `DisallowedHost` at
+`/api/v2/auth/login/` is reaching the API; the API's hostname allowlist
+does not include the URL. Configure the deployment, not the user account.
+Never hard-code a particular installation's hostname in application code
+or use a wildcard for the host or origin allowlists.
+
+For a **private demo** behind Tailscale Serve HTTPS, use the actual DNS
+name reported by `tailscale serve status`. For example, the API service
+must receive these environment values (replace the example hostname and
+retain any other explicitly required hosts):
+
+```yaml
+environment:
+  DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,zenpos-demo.example.ts.net
+  CORS_ALLOWED_ORIGINS: https://zenpos-demo.example.ts.net
+  CSRF_TRUSTED_ORIGINS: https://zenpos-demo.example.ts.net
+  FRONTEND_URL: https://zenpos-demo.example.ts.net
+  DJANGO_DEBUG: "false"
+```
+
+If Compose specifies these variables inline under `services.api.environment`,
+changing only an `env_file` will not override them. Preserve the existing
+database volume, database credentials, and nonempty random Django secret.
+Use a secure API secret and check the TLS forwarding before setting debug
+off on a development stack: the production API enforces HTTPS when debug
+is false.
+
+Tailscale Serve terminates TLS. A dedicated web listener used **only**
+as the private HTTPS Serve upstream may bind its published port to
+`127.0.0.1` and forward `Host $host` and `X-Forwarded-Proto https` to
+Django, as the production proxy does. Do not expose that HTTP listener to
+a LAN, and do not unconditionally trust headers from internet clients.
+Connect browsers using the Serve HTTPS URL, not the loopback upstream,
+and keep the API and database ports private. If supporting more than one
+ingress, configure and validate TLS/forwarded headers separately for each.
+The API health probe must use the trusted local HTTPS-forwarding
+configuration too, as in the production Compose file.
+
+After changing the local deployment configuration, validate it with
+`docker compose config --quiet` and recreate the affected API/web
+containers using the same project and Compose files. Do not run
+`docker compose down -v` (that removes database volumes).
+
+Check that the Serve URL opens the sign-in form, that a request with
+invalid credentials returns a normal authentication error rather than
+a redirect or a Django traceback, and then sign in using an ordinary
+test staff account on the phone. Confirm unknown hosts are still
+rejected. Use the same HTTPS URL on all test devices.
+
 ## Before installation
 
 - Obtain the client's VPS console, SSH access (key-based, restricted to the

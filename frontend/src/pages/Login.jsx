@@ -4,7 +4,7 @@ import { loginAndLoadProfile } from '../services/loginSession';
 import { loginDestination } from '../lib/restaurantAccess';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowUpRight, Check, CircleDollarSign, Lock, ShieldCheck,
+  Check, CircleDollarSign, Lock, ShieldCheck,
   Smartphone, User, Warehouse,
 } from 'lucide-react';
 import Brand from '../components/site/Brand';
@@ -84,7 +84,7 @@ const Login = () => {
   };
 
   return (
-    <div className="login-page">
+    <div className="login-page login-page--signin">
       <aside className="login-brand-panel" aria-label="About ZenPOS">
         <div className="login-brand-top"><Brand tone="dark" /></div>
         <div className="login-brand-body">
@@ -110,15 +110,10 @@ const Login = () => {
         </div>
         <div className="login-brand-foot">
           <span>© {new Date().getFullYear()} ZenPOS</span>
-          <Link to="/"><ArrowLeft size={14} /> Back to home</Link>
         </div>
       </aside>
 
       <main className="login-form-panel">
-        <div className="login-form-top">
-          <span>New to ZenPOS?</span>
-          <Link to="/">Get started <ArrowUpRight size={14} /></Link>
-        </div>
         <div className="login-form-wrap">
           <div className="login-form-card">
             <div className="login-mobile-brand"><Brand /></div>
@@ -163,7 +158,6 @@ const Login = () => {
               <ShieldCheck size={16} /> Use the staff account provided by your administrator. Ask them if you need access.
             </div>
             <Link className="mt-4 block text-center text-sm font-semibold text-blue-400 hover:text-blue-300" to="/privacy">Privacy notice</Link>
-            <Link className="login-back-link" to="/"><ArrowLeft size={14} /> Back to ZenPOS home</Link>
           </div>
         </div>
       </main>

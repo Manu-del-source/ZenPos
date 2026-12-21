@@ -20,7 +20,7 @@ export default function Privacy() {
     <div className="zenpos-site">
       <div className="privacy-header">
         <Brand />
-        <Link to="/">Back to home</Link>
+        <Link to="/">Open ZenPOS</Link>
       </div>
       <article className="privacy-document" aria-labelledby="privacy-title">
         <h1 id="privacy-title">Privacy notice</h1>
