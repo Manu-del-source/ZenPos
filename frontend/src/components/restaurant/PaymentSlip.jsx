@@ -34,7 +34,7 @@ export function SlipContent({ order, shop }) {
   return <>
     <h1>{shop || 'Restaurant'}</h1>
     <b>UNPAID BILL</b>
-    <div>{order.table_reference || 'Takeaway'}</div>
+    <div>{order.table_reference || (order.order_type === 'DINE_IN' ? 'Dine in' : 'Takeaway')}</div>
     <div className="lines">
       {order.items.filter(item => item.preparation_status !== 'CANCELLED').map(item =>
         <div className="row" key={item.id}>
