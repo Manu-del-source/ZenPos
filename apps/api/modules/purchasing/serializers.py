@@ -86,6 +86,13 @@ class PurchaseOrderLineSerializer(serializers.ModelSerializer):
         read_only=True,
     )
     product_name = serializers.CharField(source="product.name", read_only=True)
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+    product_unit = serializers.CharField(
+        source="product.unit.abbreviation", read_only=True, default=""
+    )
+    product_barcodes = serializers.SlugRelatedField(
+        source="product.barcodes", slug_field="barcode", many=True, read_only=True
+    )
     quantity_received = serializers.DecimalField(
         max_digits=12, decimal_places=3, read_only=True
     )
@@ -99,6 +106,9 @@ class PurchaseOrderLineSerializer(serializers.ModelSerializer):
             "id",
             "product",
             "product_name",
+            "product_sku",
+            "product_unit",
+            "product_barcodes",
             "quantity",
             "quantity_received",
             "quantity_outstanding",
@@ -111,6 +121,9 @@ class PurchaseOrderLineSerializer(serializers.ModelSerializer):
         read_only_fields = (
             "id",
             "product_name",
+            "product_sku",
+            "product_unit",
+            "product_barcodes",
             "quantity_received",
             "quantity_outstanding",
             "line_total",
@@ -147,6 +160,9 @@ class PurchaseOrderSerializer(
     lines = PurchaseOrderLineSerializer(many=True, required=False)
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
     branch_name = serializers.CharField(source="branch.name", read_only=True)
+    organization_name = serializers.CharField(
+        source="organization.name", read_only=True
+    )
     total_cost = serializers.DecimalField(
         max_digits=14, decimal_places=2, read_only=True
     )
@@ -161,6 +177,7 @@ class PurchaseOrderSerializer(
             "id",
             "number",
             "organization",
+            "organization_name",
             "branch",
             "branch_name",
             "supplier",
@@ -180,6 +197,7 @@ class PurchaseOrderSerializer(
             "id",
             "number",
             "organization",
+            "organization_name",
             "status",
             "total_cost",
             "created_by",
@@ -292,6 +310,13 @@ class PurchaseOrderSerializer(
 
 class GoodsReceivedLineSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+    product_unit = serializers.CharField(
+        source="product.unit.abbreviation", read_only=True, default=""
+    )
+    product_barcodes = serializers.SlugRelatedField(
+        source="product.barcodes", slug_field="barcode", many=True, read_only=True
+    )
     quantity_outstanding = serializers.DecimalField(
         max_digits=12, decimal_places=3, read_only=True
     )
@@ -304,6 +329,9 @@ class GoodsReceivedLineSerializer(serializers.ModelSerializer):
             "purchase_order_line",
             "product",
             "product_name",
+            "product_sku",
+            "product_unit",
+            "product_barcodes",
             "ordered_quantity",
             "previously_received",
             "quantity_outstanding",
@@ -317,6 +345,9 @@ class GoodsReceivedLineSerializer(serializers.ModelSerializer):
             "id",
             "product",
             "product_name",
+            "product_sku",
+            "product_unit",
+            "product_barcodes",
             "ordered_quantity",
             "previously_received",
             "quantity_outstanding",
@@ -336,6 +367,9 @@ class GoodsReceivedNoteSerializer(
     lines = GoodsReceivedLineSerializer(many=True, required=False)
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
     branch_name = serializers.CharField(source="branch.name", read_only=True)
+    organization_name = serializers.CharField(
+        source="organization.name", read_only=True
+    )
     purchase_order_number = serializers.CharField(
         source="purchase_order.number", read_only=True
     )
@@ -353,6 +387,7 @@ class GoodsReceivedNoteSerializer(
             "id",
             "number",
             "organization",
+            "organization_name",
             "branch",
             "branch_name",
             "supplier",
@@ -377,6 +412,7 @@ class GoodsReceivedNoteSerializer(
             "id",
             "number",
             "organization",
+            "organization_name",
             "branch",
             "branch_name",
             "supplier",
