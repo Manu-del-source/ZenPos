@@ -32,6 +32,7 @@ from .models import (
     SaleReturn,
     SaleReturnLine,
 )
+from .receipts import receipt_details
 from .recipes import consume_recipe_ingredients, recipe_unit_cost
 from .restaurant import active_order_items, occupied_orders, restaurant_departments
 from .restaurant_bills import (
@@ -522,6 +523,12 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
                     client_reference=reference,
                     total_amount=computed_total,
                     tax_amount=tax_total,
+                    cash_received=(
+                        cash_received
+                        if validated_data.get("payment_method") == Sale.PaymentMethod.CASH
+                        else None
+                    ),
+                    receipt_details=receipt_details(cashier.organization, branch, till),
                 )
         except IntegrityError:
             # Two retries raced. The loser reads the winner's sale and returns

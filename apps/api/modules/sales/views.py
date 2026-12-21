@@ -34,6 +34,7 @@ from .receipts import (
     COLUMNS_80MM,
     COLUMNS_80MM_WIDE,
     build_receipt_context,
+    receipt_rows,
     render_thermal_receipt,
 )
 from .recipes import consume_recipe_ingredients
@@ -100,6 +101,8 @@ class SaleViewSet(
 
     def get_queryset(self):
         queryset = super().get_queryset()
+        if self.action == "receipt":
+            queryset = queryset.prefetch_related("items__product")
         employee = station(self.request.user)
         if employee:
             queryset = queryset.filter(
@@ -257,16 +260,15 @@ class SaleViewSet(
         returns 404 across the tenant *and* branch boundary, consistent with
         every other sale route. ``?paper=a4`` widens the HTML for A4;
         ``?output=thermal`` renders the plain-text 42/48-column source a POS
-        terminal pipes to a thermal printer (ESC/POS bytes are a phase-6
-        concern).
+        terminal pipes to a thermal printer. Use width=58 for 32 columns.
         """
         sale = self.get_object()
-        context = {"context": build_receipt_context(sale), "paper": "80mm"}
+        context = build_receipt_context(sale)
 
         if request.query_params.get("output") == "thermal":
             widths = {"48": COLUMNS_80MM_WIDE, "58": COLUMNS_58MM}
             columns = widths.get(request.query_params.get("width"), COLUMNS_80MM)
-            text = render_thermal_receipt(context["context"], columns=columns)
+            text = render_thermal_receipt(context, columns=columns)
             response = HttpResponse(text, content_type="text/plain; charset=utf-8")
             response["Content-Disposition"] = f'inline; filename="{sale.sale_number}.txt"'
             return response
@@ -274,8 +276,11 @@ class SaleViewSet(
         paper = request.query_params.get("paper", "80mm")
         if paper not in {"58mm", "80mm", "a4"}:
             raise Http404("Unknown paper size.")
-        context["paper"] = paper
-        return render(request, "sales/receipt.html", context)
+        return render(
+            request,
+            "sales/receipt.html",
+            {"sale_number": sale.sale_number, "rows": receipt_rows(context), "paper": paper},
+        )
 
     @action(detail=False, methods=["get"])
     def reports(self, request):
