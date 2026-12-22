@@ -70,12 +70,19 @@ def main():
     server.mkdir()
     for file in ("runtime.py", "worker.py", "desktop.env.example"):
         shutil.copy2(HERE / file, server / file)
-    rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    manifest = ROOT / ".desktop-source-version"
+    if manifest.exists():
+        # CI source job exported only tracked files on Linux. Checkout of the
+        # legacy repository itself is not portable to NTFS.
+        rev = manifest.read_text().strip()
+        shutil.copytree(ROOT / "apps/api", server / "api")
+    else:
+        rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        api_archive = work / "api.tar"
+        run("git", "archive", "--format=tar", f"--output={api_archive}", "HEAD", "apps/api")
+        extract_tar(api_archive, work)
+        shutil.move(str(work / "apps/api"), str(server / "api"))
     (server / "version.txt").write_text(rev + "\n")
-    api_archive = work / "api.tar"
-    run("git", "archive", "--format=tar", f"--output={api_archive}", "HEAD", "apps/api")
-    extract_tar(api_archive, work)
-    shutil.move(str(work / "apps/api"), str(server / "api"))
 
     # An entire relocatable Python runtime plus wheel dependencies, no
     # pyinstaller heuristics, external Python, pip or network on the till.

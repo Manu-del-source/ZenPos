@@ -8,7 +8,23 @@ on:
 permissions:
   contents: read
 jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Export portable source
+        run: |
+          git archive HEAD apps/api frontend deploy/desktop -o "$RUNNER_TEMP/desktop-source.zip"
+          python -c 'import os, subprocess, zipfile; p=os.path.join(os.environ["RUNNER_TEMP"],"desktop-source.zip"); z=zipfile.ZipFile(p,"a"); z.writestr(".desktop-source-version",subprocess.check_output(["git","rev-parse","HEAD"]).decode()); z.close()'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-build-source
+          path: ${{ runner.temp }}/desktop-source.zip
+          retention-days: 1
   native:
+    needs: source
     strategy:
       fail-fast: false
       matrix:
@@ -20,16 +36,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            apps/api
-            frontend
-            deploy/desktop
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build-source
+          path: ${{ runner.temp }}/desktop-source
+      - name: Extract portable source
+        shell: pwsh
+        run: python -m zipfile -e (Join-Path $env:RUNNER_TEMP desktop-source/desktop-source.zip) .
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
