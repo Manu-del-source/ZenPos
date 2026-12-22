@@ -23,6 +23,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: |
+            apps/api
+            frontend
+            deploy/desktop
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -43,17 +47,15 @@ jobs:
           choco install nsis -y --no-progress
           if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed" }
       - name: Build native bundle
-        shell: bash
-        run: python deploy/desktop/build.py "$RUNNER_TEMP/native"
+        shell: pwsh
+        run: python deploy/desktop/build.py (Join-Path $env:RUNNER_TEMP native)
       - name: Exercise native packaged services
-        shell: bash
+        shell: pwsh
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            PY="$RUNNER_TEMP/native/bundle/resources/runtime/python.exe"
-          else
-            PY="$RUNNER_TEMP/native/bundle/resources/runtime/bin/python3"
-          fi
-          "$PY" -I -u deploy/desktop/smoke.py "$RUNNER_TEMP/native/bundle"
+          $bundle = Join-Path $env:RUNNER_TEMP native/bundle
+          $runtime = if ($IsWindows) { Join-Path $bundle resources/runtime/python.exe } else { Join-Path $bundle resources/runtime/bin/python3 }
+          & $runtime -I -u deploy/desktop/smoke.py $bundle
+          if ($LASTEXITCODE -ne 0) { throw "Packaged service smoke test failed" }
       - name: Create Windows executable installer
         if: runner.os == 'Windows'
         shell: pwsh
