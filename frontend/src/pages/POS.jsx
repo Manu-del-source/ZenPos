@@ -1,3 +1,4 @@
+import { isLocalTill } from '../services/localTill';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, Banknote, CheckCircle2, ChevronLeft, CloudOff, Keyboard, Minus,
@@ -684,7 +685,7 @@ export default function POS({ registerBar } = {}) {
 
   const payMpesa = async () => {
     if (method === 'MANUAL_MPESA') return;
-    if (!navigator.onLine) {
+    if (isLocalTill() || !navigator.onLine) {
       // An STK push is live money on a phone screen: it cannot be queued and
       // replayed later, because the replay would be a different charge at a
       // different moment. Cash, on the other hand, queues safely.
@@ -860,6 +861,7 @@ export default function POS({ registerBar } = {}) {
   };
 
   const enterMpesa = () => {
+    if (isLocalTill()) return enterManual();
     if (scanLock.current || busy) return;
     if (saleRef.current || (outcome?.paymentId && outcome?.status !== 'paid')) {
       setStep('payment');
@@ -1205,14 +1207,14 @@ export default function POS({ registerBar } = {}) {
                 </span>
                 <kbd className="kbd">F3</kbd>
               </button>
-              <button className="payment-choice" onClick={enterMpesa}>
+              {!isLocalTill() && <button className="payment-choice" onClick={enterMpesa}>
                 <Smartphone size={22} className="text-amber-800" />
                 <span>
                   <b>M-Pesa</b>
                   <small>Send an STK push to the customer's phone.</small>
                 </span>
                 <kbd className="kbd">F4</kbd>
-              </button>
+              </button>}
               {accountWarning}
               {manualAvailable && <button className="payment-choice" onClick={enterManual}>
                 <Smartphone size={22} className="text-emerald-700" />
@@ -1261,9 +1263,9 @@ export default function POS({ registerBar } = {}) {
           <button className={`method-tab ${method === 'CASH' ? 'method-tab--active' : ''}`} onClick={enterCash}>
             <Wallet size={17} /> Cash <kbd className="kbd">F3</kbd>
           </button>
-          <button className={`method-tab ${method === 'MPESA' ? 'method-tab--active' : ''}`} onClick={enterMpesa}>
+          {!isLocalTill() && <button className={`method-tab ${method === 'MPESA' ? 'method-tab--active' : ''}`} onClick={enterMpesa}>
             <Smartphone size={17} /> M-Pesa <kbd className="kbd">F4</kbd>
-          </button>
+          </button>}
           {manualAvailable && <button className={`method-tab ${method === 'MANUAL_MPESA' ? 'method-tab--active' : ''}`} onClick={enterManual}>
             <Smartphone size={17} /> Manual M-Pesa
           </button>}
@@ -1549,12 +1551,17 @@ export default function POS({ registerBar } = {}) {
           <div className="reg-actions">
             <div className="reg-methods" role="group" aria-label="Payment method">
               <h2>Payment method</h2>
+              {isLocalTill() && manualAvailable && (
+                <button disabled={!cart.length || blocked || !online} onClick={() => { if (checkoutReady()) enterManual(); }}>
+                  <Smartphone size={22} />Manual M-Pesa
+                </button>
+              )}
               <button aria-pressed={choice === 'CASH'} onClick={() => { setChoice('CASH'); focusScan(); }}>
                 <Banknote size={22} />Cash{choice === 'CASH' && <CheckCircle2 size={18} />}
               </button>
-              <button aria-pressed={choice === 'MPESA'} onClick={() => { setChoice('MPESA'); focusScan(); }}>
+              {!isLocalTill() && <button aria-pressed={choice === 'MPESA'} onClick={() => { setChoice('MPESA'); focusScan(); }}>
                 <Smartphone size={22} />M-Pesa{choice === 'MPESA' && <CheckCircle2 size={18} />}
-              </button>
+              </button>}
             </div>
             <button type="button" className="reg-checkout" disabled={!cart.length || blocked} onClick={beginCheckout}>
               <ShoppingBag size={19} />Checkout <kbd>F8</kbd>
@@ -1570,7 +1577,7 @@ export default function POS({ registerBar } = {}) {
         <span><kbd>Enter</kbd> Add item or review sale</span>
         <span><kbd>F3</kbd> Cash</span>
         <span><kbd>F4</kbd> M-Pesa</span>
-        {manualAvailable && <button onClick={() => { if (checkoutReady()) enterManual(); }} disabled={!cart.length || blocked}>
+        {!isLocalTill() && manualAvailable && <button onClick={() => { if (checkoutReady()) enterManual(); }} disabled={!cart.length || blocked}>
           Already paid? Manual M-Pesa
         </button>}
       </div>

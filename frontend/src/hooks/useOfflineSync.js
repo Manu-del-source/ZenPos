@@ -1,3 +1,4 @@
+import { canTryApi, isLocalTill } from '../services/localTill';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import api, { apiError } from '../services/api';
@@ -83,7 +84,7 @@ const useOfflineSync = () => {
   const storage = storageRef.current;
 
   const [online, setOnline] = useState(
-    () => (typeof navigator === 'undefined' ? true : navigator.onLine),
+    canTryApi,
   );
   const [queue, setQueue] = useState(() => (storage ? loadQueue(storage).entries : []));
   const [history, setHistory] = useState(() => (storage ? loadHistory(storage) : []));
@@ -111,7 +112,7 @@ const useOfflineSync = () => {
     if (!storage || activeFlush) return activeFlush;
     activeFlush = (async () => {
       for (;;) {
-        if (!navigator.onLine || !readToken(storage)) {
+        if (!canTryApi() || !readToken(storage)) {
           refresh();
           return;
         }
@@ -176,7 +177,7 @@ const useOfflineSync = () => {
       saveQueue(storage, enqueueSale(entries, entry));
       notifyQueueChanged();
       refresh();
-      if (navigator.onLine) flush(); // a blip may have passed already
+      if (canTryApi()) flush(); // a blip may have passed already
     },
     [storage, refresh, flush],
   );
@@ -188,18 +189,40 @@ const useOfflineSync = () => {
       saveQueue(storage, clearConflict(entries, clientReference));
       notifyQueueChanged();
       refresh();
-      if (navigator.onLine) flush();
+      if (canTryApi()) flush();
     },
     [storage, refresh, flush],
   );
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
+    let disposed = false;
+    let checking = false;
+    const probe = async () => {
+      if (checking) return;
+      checking = true;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 4000);
+      try {
+        const response = await fetch('/healthz/', { cache: 'no-store', signal: controller.signal });
+        if (disposed) return;
+        setOnline(response.ok);
+        if (response.ok && storage && nextQueued(loadQueue(storage).entries)) flush();
+      } catch {
+        if (!disposed) setOnline(false);
+      } finally {
+        clearTimeout(timeout);
+        checking = false;
+      }
+    };
+    const timer = isLocalTill() ? setInterval(probe, 10000) : null;
+    if (isLocalTill()) probe();
     const onOnline = () => {
+      if (isLocalTill()) return probe();
       setOnline(true);
       flush();
     };
-    const onOffline = () => setOnline(false);
+    const onOffline = () => isLocalTill() ? probe() : setOnline(false);
     const onAuth = () => flush(); // a re-login gives the queue a fresh token
     const onQueueChanged = () => refresh(); // another instance wrote the store
     window.addEventListener('online', onOnline);
@@ -207,12 +230,14 @@ const useOfflineSync = () => {
     window.addEventListener('zenpos:auth', onAuth);
     window.addEventListener(QUEUE_CHANGED_EVENT, onQueueChanged);
     return () => {
+      disposed = true;
+      clearInterval(timer);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('zenpos:auth', onAuth);
       window.removeEventListener(QUEUE_CHANGED_EVENT, onQueueChanged);
     };
-  }, [flush, refresh]);
+  }, [flush, refresh, storage]);
 
   // The browser opens with a queue (closed during the outage, or the network
   // is back): no `online` event fires on startup, so sync once on mount.
@@ -220,7 +245,7 @@ const useOfflineSync = () => {
   useEffect(() => {
     if (didInitialFlush.current) return;
     didInitialFlush.current = true;
-    if (navigator.onLine) flush();
+    if (canTryApi()) flush();
   }, [flush]);
 
   return {

@@ -1,0 +1,102 @@
+name: Desktop packages
+on:
+  pull_request:
+    paths:
+      - 'deploy/desktop/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Export portable source
+        run: |
+          git archive HEAD apps/api frontend deploy/desktop -o "$RUNNER_TEMP/desktop-source.zip"
+          python -c 'import os, subprocess, zipfile; p=os.path.join(os.environ["RUNNER_TEMP"],"desktop-source.zip"); z=zipfile.ZipFile(p,"a"); z.writestr(".desktop-source-version",subprocess.check_output(["git","rev-parse","HEAD"]).decode()); z.close()'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-build-source
+          path: ${{ runner.temp }}/desktop-source.zip
+          retention-days: 1
+  native:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: Linux
+          - os: windows-2025
+            name: Windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build-source
+          path: ${{ runner.temp }}/desktop-source
+      - name: Extract portable source
+        shell: pwsh
+        run: python -m zipfile -e (Join-Path $env:RUNNER_TEMP desktop-source/desktop-source.zip) .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install build tool
+        run: python -m pip install uv
+      - name: Linux PostgreSQL build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential bison flex zlib1g-dev unzip
+      - name: Windows installer compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed" }
+      - name: Build native bundle
+        shell: pwsh
+        run: python deploy/desktop/build.py (Join-Path $env:RUNNER_TEMP native)
+      - name: Exercise native packaged services
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $env:RUNNER_TEMP native/bundle
+          $runtime = if ($IsWindows) { Join-Path $bundle resources/runtime/python.exe } else { Join-Path $bundle resources/runtime/bin/python3 }
+          & $runtime -I -u deploy/desktop/smoke.py $bundle
+          if ($LASTEXITCODE -ne 0) { throw "Packaged service smoke test failed" }
+      - name: Create Windows executable installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP native
+          Copy-Item deploy/desktop/setup.nsi $out
+          Set-Location $out
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { $nsis = (Get-Command makensis.exe -ErrorAction Stop).Source }
+          & $nsis setup.nsi
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          (Get-FileHash ZenPOS-Setup.exe -Algorithm SHA256).Hash + "  ZenPOS-Setup.exe" | Set-Content -Encoding ascii SHA256SUMS
+      - name: Create Linux archive
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/native"
+          tar -czf ZenPOS-Linux-x64.tar.gz --transform='s,^bundle,zenpos-desktop,' bundle
+          sha256sum ZenPOS-Linux-x64.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZenPOS-Desktop-${{ matrix.name }}-x64
+          path: |
+            ${{ runner.temp }}/native/ZenPOS-Setup.exe
+            ${{ runner.temp }}/native/ZenPOS-Linux-x64.tar.gz
+            ${{ runner.temp }}/native/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 21

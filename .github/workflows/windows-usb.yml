@@ -1,0 +1,41 @@
+name: Windows USB kit
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'deploy/windows/offline/**'
+      - '.github/workflows/windows-usb.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Linux container images for Windows Docker Desktop
+        run: bash deploy/windows/offline/package.sh "$RUNNER_TEMP/ZenPOS-USB"
+      - name: Parse PowerShell and smoke test the packaged installer
+        shell: pwsh
+        run: |
+          Set-Location "$env:RUNNER_TEMP/ZenPOS-USB"
+          Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+            [void][scriptblock]::Create((Get-Content -LiteralPath $_.FullName -Raw))
+          }
+          sha256sum -c SHA256SUMS
+          if ($LASTEXITCODE) { throw 'Bad checksum' }
+          $env:LOCALAPPDATA = $env:RUNNER_TEMP
+          ./setup.ps1
+          Set-Location "$env:RUNNER_TEMP/ZenPOS"
+          $login = Invoke-WebRequest http://localhost:8090/admin/login/
+          if ($login.Content -notmatch 'csrfmiddlewaretoken') { throw 'Admin route failed' }
+          ./backup.ps1
+          ./verify-restore.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZenPOS-USB
+          path: ${{ runner.temp }}/ZenPOS-USB/
+          retention-days: 21
+          if-no-files-found: error

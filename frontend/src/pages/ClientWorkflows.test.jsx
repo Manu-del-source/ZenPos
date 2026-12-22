@@ -12,6 +12,7 @@ afterEach(() => {
   act(() => view?.unmount());
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 it('restores an auto-selected own shift and clears it when reassigned', async () => {
@@ -44,6 +45,8 @@ it('keeps purchasing totals visible when the returns report fails', async () => 
 
 it.each([{}, { sale: 'other' }, { amount: '90.00' }, { manual_shortcode: '9999' }, { provider_reference: 'DIFFERENT' }])(
   'requires matching merchant details before confirming %j', async (override) => {
+    vi.stubEnv('VITE_LOCAL_TILL', 'true');
+    vi.stubGlobal('navigator', { onLine: false });
     const onConfirmed = vi.fn();
     api.get.mockResolvedValue({ data: { results: [{ id: 'a', shortcode: '1234' }] } });
     api.post.mockResolvedValue({ data: {
