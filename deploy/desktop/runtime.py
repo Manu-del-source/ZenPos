@@ -1,6 +1,7 @@
 """Supervise a private native PostgreSQL cluster and the local ZenPOS WSGI app."""
 import argparse
 import contextlib
+import csv
 import datetime as dt
 import json
 import os
@@ -32,12 +33,28 @@ def secret_file(path, value):
         f.write(value)
 
 
+def secure_windows_data(data):
+    # PostgreSQL drops the Administrators SID from its Windows token. Give
+    # the exact account an explicit ACE before initializing, and do not
+    # grant broad access to the password file or database.
+    system32 = Path(os.environ["SystemRoot"]) / "System32"
+    row = subprocess.check_output([str(system32 / "whoami.exe"), "/user", "/fo", "csv", "/nh"],
+                                  text=True, errors="replace")
+    sid = next(csv.reader(row.strip().splitlines()))[1]
+    if not sid.startswith("S-1-"):
+        raise RuntimeError("Could not determine the current Windows account SID.")
+    subprocess.run([str(system32 / "icacls.exe"), str(data), "/inheritance:r", "/grant:r",
+                    f"*{sid}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"], check=True)
+
+
 def ensure_config(data):
     data.mkdir(mode=0o700, parents=True, exist_ok=True)
     cfg = data / ".env"
     if not cfg.exists():
         if (data / "postgres").exists():
             raise RuntimeError("Database exists but configuration is missing. Restore .env from your protected backup.")
+        if WINDOWS:
+            secure_windows_data(data)
         secret_file(cfg, (ROOT / "desktop.env.example").read_text(encoding="utf-8") + "\n" +
                     "\n".join(f"{k}={secrets.token_hex(48)}" for k in
                               ("DJANGO_SECRET_KEY", "JWT_SIGNING_KEY", "POSTGRES_OWNER_PASSWORD",
