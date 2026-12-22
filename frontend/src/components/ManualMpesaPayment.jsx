@@ -91,7 +91,7 @@ export default function ManualMpesaPayment({ branch, saleId, total, disabled, on
       </label>
       <label className="block text-sm font-semibold">M-Pesa transaction code
         <input aria-label="M-Pesa transaction code" className="input mt-1 w-full" autoComplete="off" maxLength={20}
-          placeholder="e.g. ULMQB6N59Z" required value={receipt} disabled={busy || disabled} onChange={(event) => { setReceipt(event.target.value.toUpperCase()); setChecked(false); }} />
+          placeholder="e.g. TEST1234AB" required value={receipt} disabled={busy || disabled} onChange={(event) => { setReceipt(event.target.value.toUpperCase()); setChecked(false); }} />
       </label>
       <label className="block text-sm font-semibold">Amount received (KES)
         <input aria-label="Merchant amount received" className="input mt-1 w-full" type="number" inputMode="decimal"

@@ -13,6 +13,7 @@ HYBRID_PAYLOAD = {
     "branch_code": "NRB-001",
     "admin_username": "market-kitchen-admin",
     "admin_email": "owner@market-kitchen.example",
+    "admin_password": "Example-only-pass-2027!",
     "business_type": "HYBRID",
 }
 
@@ -26,9 +27,9 @@ class TestBusinessUnitOnboarding:
         assert organization.business_type == Organization.BusinessType.HYBRID
         branch = organization.branches.get(code="NRB-001")
         units = list(
-            BusinessUnit.objects.filter(branch=branch).order_by("unit_type").values_list(
-                "name", "unit_type"
-            )
+            BusinessUnit.objects.filter(branch=branch)
+            .order_by("unit_type")
+            .values_list("name", "unit_type")
         )
         assert units == [
             ("Restaurant", BusinessUnit.UnitType.RESTAURANT),
@@ -67,8 +68,7 @@ class TestBusinessUnitAccess:
 
         assert response.status_code == 200, response.data
         own_unit_ids = {
-            str(unit_id)
-            for unit_id in organization.business_units.values_list("id", flat=True)
+            str(unit_id) for unit_id in organization.business_units.values_list("id", flat=True)
         }
         foreign_unit_ids = {
             str(unit_id)

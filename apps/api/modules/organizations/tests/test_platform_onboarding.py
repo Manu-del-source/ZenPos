@@ -50,7 +50,10 @@ class TestOnboarding:
 
         login = APIClient().post(
             LOGIN_URL,
-            {"username": ONBOARD_PAYLOAD["admin_username"], "password": ONBOARD_PAYLOAD["admin_password"]},
+            {
+                "username": ONBOARD_PAYLOAD["admin_username"],
+                "password": ONBOARD_PAYLOAD["admin_password"],
+            },
             format="json",
         )
         assert login.status_code == 200
@@ -63,7 +66,12 @@ class TestOnboarding:
         assert not Organization.objects.filter(slug="savannah-traders").exists()
 
     def test_email_is_optional_contact_data(self, platform_client):
-        payload = {**ONBOARD_PAYLOAD, "name": "Offline Shop", "slug": "offline-shop", "admin_email": ""}
+        payload = {
+            **ONBOARD_PAYLOAD,
+            "name": "Offline Shop",
+            "slug": "offline-shop",
+            "admin_email": "",
+        }
         response = platform_client.post(PLATFORM_ORGS_URL, payload, format="json")
         assert response.status_code == 201, response.data
         admin = User.objects.get(username=ONBOARD_PAYLOAD["admin_username"])
@@ -95,7 +103,9 @@ class TestOnboarding:
         assert response.status_code == 400
         assert "admin_username" in response.data
 
-    def test_onboarding_leaves_no_half_tenant_on_validation_failure(self, platform_client, organization):
+    def test_onboarding_leaves_no_half_tenant_on_validation_failure(
+        self, platform_client, organization
+    ):
         before = Organization.objects.count()
         response = platform_client.post(
             PLATFORM_ORGS_URL, {**ONBOARD_PAYLOAD, "slug": organization.slug}, format="json"
@@ -106,19 +116,30 @@ class TestOnboarding:
 
 class TestPlatformAccess:
     def test_a_tenant_admin_cannot_reach_the_platform_surface(self, admin_client, organization):
-        assert admin_client.post(PLATFORM_ORGS_URL, ONBOARD_PAYLOAD, format="json").status_code == 403
-        assert admin_client.post(f"{PLATFORM_ORGS_URL}{organization.id}/suspend/").status_code == 403
+        assert (
+            admin_client.post(PLATFORM_ORGS_URL, ONBOARD_PAYLOAD, format="json").status_code == 403
+        )
+        assert (
+            admin_client.post(f"{PLATFORM_ORGS_URL}{organization.id}/suspend/").status_code == 403
+        )
 
-    def test_another_tenant_admin_cannot_suspend_a_rival(self, api_client, rival_user, organization):
+    def test_another_tenant_admin_cannot_suspend_a_rival(
+        self, api_client, rival_user, organization
+    ):
         client = _client_for(rival_user)
         assert client.post(f"{PLATFORM_ORGS_URL}{organization.id}/suspend/").status_code == 403
 
     def test_anonymous_is_rejected(self, api_client):
-        assert api_client.post(PLATFORM_ORGS_URL, ONBOARD_PAYLOAD, format="json").status_code in (401, 403)
+        assert api_client.post(PLATFORM_ORGS_URL, ONBOARD_PAYLOAD, format="json").status_code in (
+            401,
+            403,
+        )
 
 
 class TestTenantSwitch:
-    def test_suspending_a_tenant_locks_it_out_and_is_audited(self, platform_client, organization, cashier):
+    def test_suspending_a_tenant_locks_it_out_and_is_audited(
+        self, platform_client, organization, cashier
+    ):
         response = platform_client.post(f"{PLATFORM_ORGS_URL}{organization.id}/suspend/")
         assert response.status_code == 200, response.data
         organization.refresh_from_db()

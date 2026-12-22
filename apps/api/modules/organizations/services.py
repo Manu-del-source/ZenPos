@@ -41,11 +41,16 @@ def onboard_organization(
     with transaction.atomic():
         try:
             organization = Organization.objects.create(
-                name=name, slug=slug, currency=currency, timezone=timezone,
+                name=name,
+                slug=slug,
+                currency=currency,
+                timezone=timezone,
                 business_type=business_type,
             )
         except IntegrityError:
-            raise ValidationError({"slug": "An organization with this slug already exists."}) from None
+            raise ValidationError(
+                {"slug": "An organization with this slug already exists."}
+            ) from None
 
         branch = Branch.objects.create(
             organization=organization, name=branch_name, code=branch_code

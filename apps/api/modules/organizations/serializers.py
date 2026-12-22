@@ -10,8 +10,17 @@ class OrganizationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Organization
         fields = (
-            "id", "name", "slug", "currency", "timezone", "receipt_pin",
-            "receipt_footer", "business_type", "is_active", "created_at", "updated_at",
+            "id",
+            "name",
+            "slug",
+            "currency",
+            "timezone",
+            "receipt_pin",
+            "receipt_footer",
+            "business_type",
+            "is_active",
+            "created_at",
+            "updated_at",
         )
         read_only_fields = ("id", "slug", "business_type", "is_active", "created_at", "updated_at")
 
@@ -23,8 +32,16 @@ class BusinessUnitSerializer(serializers.ModelSerializer):
     class Meta:
         model = BusinessUnit
         fields = (
-            "id", "organization", "branch", "branch_name", "name", "code",
-            "unit_type", "is_active", "created_at", "updated_at",
+            "id",
+            "organization",
+            "branch",
+            "branch_name",
+            "name",
+            "code",
+            "unit_type",
+            "is_active",
+            "created_at",
+            "updated_at",
         )
         read_only_fields = ("id", "organization", "created_at", "updated_at")
 
@@ -46,18 +63,22 @@ class BusinessUnitSerializer(serializers.ModelSerializer):
         unit_type = attrs.get("unit_type", getattr(self.instance, "unit_type", None))
         allowed = {
             Organization.BusinessType.RETAIL: {
-                BusinessUnit.UnitType.RETAIL, BusinessUnit.UnitType.BAKERY,
-                BusinessUnit.UnitType.BUTCHERY, BusinessUnit.UnitType.OTHER,
+                BusinessUnit.UnitType.RETAIL,
+                BusinessUnit.UnitType.BAKERY,
+                BusinessUnit.UnitType.BUTCHERY,
+                BusinessUnit.UnitType.OTHER,
             },
             Organization.BusinessType.RESTAURANT: {
-                BusinessUnit.UnitType.RESTAURANT, BusinessUnit.UnitType.CAFE,
-                BusinessUnit.UnitType.DELIVERY, BusinessUnit.UnitType.OTHER,
+                BusinessUnit.UnitType.RESTAURANT,
+                BusinessUnit.UnitType.CAFE,
+                BusinessUnit.UnitType.DELIVERY,
+                BusinessUnit.UnitType.OTHER,
             },
             Organization.BusinessType.HYBRID: set(BusinessUnit.UnitType.values),
         }
         if unit_type not in allowed.get(organization.business_type, set()):
             raise serializers.ValidationError(
-                {"unit_type": "This business unit is not enabled for the organization's business type."}
+                {"unit_type": "Unit unavailable for this business type."}
             )
         return attrs
 
