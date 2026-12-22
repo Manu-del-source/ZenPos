@@ -198,7 +198,7 @@ class Runtime:
     def wait_for_parent(self):
         # Electron owns this pipe. Quit on command or EOF, including launcher crashes.
         try:
-            sys.stdin.buffer.read(1)
+            os.read(sys.stdin.fileno(), 1)
         finally:
             self.stop_event.set()
 

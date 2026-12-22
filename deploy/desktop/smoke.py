@@ -91,4 +91,5 @@ with tempfile.TemporaryDirectory(prefix="zenpos native smoke ") as tmp:
             assert json.load(r)["database"] == "ok"
     finally:
         stop(server, log)
+    assert server.returncode == 0, "Server did not shut down cleanly"
     print("Native package server startup, routes, backup, restore rehearsal, shutdown and restart passed.")
