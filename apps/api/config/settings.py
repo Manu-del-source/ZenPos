@@ -230,7 +230,12 @@ CSRF_COOKIE_SAMESITE = "Lax"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 
-if not DEBUG:
+# The USB pilot publishes only to loopback and has no TLS proxy.
+_loopback_http = _env_bool("ZENPOS_LOOPBACK_HTTP", False)
+if _loopback_http and not set(ALLOWED_HOSTS) <= {"127.0.0.1", "localhost"}:
+    raise ImproperlyConfigured("Loopback HTTP requires local allowed hosts only.")
+
+if not DEBUG and not _loopback_http:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True

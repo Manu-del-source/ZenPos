@@ -1,3 +1,4 @@
+import { canTryApi } from '../services/localTill';
 import React, { useEffect, useRef, useState } from 'react';
 import api, { apiError } from '../services/api';
 
@@ -41,7 +42,7 @@ export default function ManualMpesaPayment({ branch, saleId, total, disabled, on
   async function submit(event) {
     event.preventDefault();
     if (!valid || !saleId || disabled || inFlight.current || done) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (!canTryApi()) {
       setError('A live connection is required. Do not collect payment again.');
       return;
     }

@@ -1,5 +1,7 @@
 # ZenPOS Windows single-PC pilot installation runbook
 
+For a PC without internet use the [offline USB guide](offline/OFFLINE.md). The normal installer below requires downloads.
+
 This is the field runbook for installing ZenPOS for a supervised pilot on **one Windows supermarket till PC**. Follow it from top to bottom at the client site. The pilot keeps the application and PostgreSQL database on that PC and exposes ZenPOS only to that same computer at `http://localhost:8090`.
 
 This deployment does **not** replace the reviewed HTTPS/VPS deployment. When the client later needs the restaurant, a second till, or another workstation, migrate the pilot data to the server deployment rather than exposing this localhost installation to the LAN.
