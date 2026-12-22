@@ -7,6 +7,7 @@ out=${1:?Pass a new absolute output directory outside the checkout}
 mkdir -p "$out/App"
 win=deploy/windows
 cp "$win"/{.env.windows.example,install.ps1,start.ps1,stop.ps1,status.ps1,backup.ps1,nginx.windows.conf} "$out/App/"
+cp "$win"/offline/{verify-restore,schedule}.ps1 "$out/App/"
 cp "$win"/offline/{Install-ZenPOS.bat,setup.ps1,OFFLINE.md,prerequisites.sh} "$out/"
 # Only package tracked application code, never the operator's demo or env files.
 tmp=$(mktemp -d)

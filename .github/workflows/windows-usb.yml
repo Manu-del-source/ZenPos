@@ -26,15 +26,13 @@ jobs:
           }
           sha256sum -c SHA256SUMS
           if ($LASTEXITCODE) { throw 'Bad checksum' }
-          docker image load -i images.tar
-          if ($LASTEXITCODE) { throw 'Image load failed' }
-          Copy-Item App "$env:RUNNER_TEMP/installed" -Recurse
-          Set-Location "$env:RUNNER_TEMP/installed"
-          Rename-Item windows.env.example .env.windows.example
-          ./install.ps1
-          curl --retry 10 --retry-connrefused --fail http://localhost:8090/healthz/
-          if ($LASTEXITCODE) { throw 'API failed' }
+          $env:LOCALAPPDATA = $env:RUNNER_TEMP
+          ./setup.ps1
+          Set-Location "$env:RUNNER_TEMP/ZenPOS"
+          $login = Invoke-WebRequest http://localhost:8090/admin/login/
+          if ($login.Content -notmatch 'csrfmiddlewaretoken') { throw 'Admin route failed' }
           ./backup.ps1
+          ./verify-restore.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: ZenPOS-USB

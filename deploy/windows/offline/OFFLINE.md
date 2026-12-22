@@ -51,7 +51,7 @@ docker compose --env-file .env.windows -f docker-compose.windows.yml exec api py
 
 Open http://localhost:8090 and create the store, permanent owner password,
 branch, retail department, till and cashier. Add products and opening stock.
-For manual M-Pesa configure an active production merchant till with manual
+For manual M-Pesa sign in at http://localhost:8090/admin/ as the platform operator. Under Payments open Merchant till accounts and configure an active production merchant till with manual
 confirmation enabled for that branch. Verify the receipt and amount on the
 merchant device before recording a code. No automated STK or external services
 are available offline. If the local API stops, reconcile pending payments
@@ -68,7 +68,11 @@ with designated pilot data before live trading. Keep the existing POS available.
 
 Run Backup-ZenPOS.bat each day with the database running. Copy the validated
 dump from backups to a separate encrypted drive. Rehearse a restore to an
-isolated database before accepting the pilot. Backup is manual. Use
+isolated database before accepting the pilot. Use Verify-Restore-ZenPOS.bat to check the latest local backup in a disposable
+container. This checks the dump without replacing the live database. Run
+Schedule-ZenPOS.bat once to enable a daily 18:00 local backup while the till
+user is signed in and Docker is running. Check the scheduled task and new
+dump every day. Monitor free space because old dumps are retained. Use
 Status-ZenPOS.bat for diagnostics and Stop-ZenPOS.bat for a planned stop.
 Never remove the Docker volume, reset Docker, or overwrite .env.windows.
 This is a fresh install kit, not an upgrade. If startup fails after copying,
