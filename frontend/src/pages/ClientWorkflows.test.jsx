@@ -48,13 +48,13 @@ it.each([{}, { sale: 'other' }, { amount: '90.00' }, { manual_shortcode: '9999' 
     api.get.mockResolvedValue({ data: { results: [{ id: 'a', shortcode: '1234' }] } });
     api.post.mockResolvedValue({ data: {
       status: 'COMPLETED', manual_confirmation: true, sale: 's', manual_shortcode: '1234',
-      amount: '100.00', provider_reference: 'ABC1234567', ...override,
+      amount: '100.00', provider_reference: 'TEST1234AB', ...override,
     } });
     await act(async () => {
       view = create(<ManualMpesaPayment branch="b" saleId="s" total={100} onConfirmed={onConfirmed} />);
     });
     const input = (label, value) => act(() => view.root.findByProps({ 'aria-label': label }).props.onChange({ target: { value } }));
-    input('Merchant receipt code', 'abc1234567');
+    input('M-Pesa transaction code', 'TEST1234AB');
     input('Merchant amount received', '100');
     act(() => view.root.findByProps({ type: 'checkbox' }).props.onChange({ target: { checked: true } }));
     await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
