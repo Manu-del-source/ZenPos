@@ -37,6 +37,7 @@ const EMPTY_FORM = {
   branch_code: '',
   admin_username: '',
   admin_email: '',
+  admin_password: '',
 };
 
 const OnboardForm = ({ onClose, onCreated }) => {
@@ -53,7 +54,7 @@ const OnboardForm = ({ onClose, onCreated }) => {
     Object.keys(payload).forEach((key) => { if (!payload[key]) delete payload[key]; });
     try {
       const { data } = await api.post('/platform/organizations/', payload);
-      toast.success(`Organization "${data.name}" created. Owner setup link sent by email.`);
+      toast.success(`Organization "${data.name}" created. Owner can sign in immediately.`);
       onCreated();
     } catch (err) {
       const nextErrors = fieldErrors(err);
@@ -103,8 +104,11 @@ const OnboardForm = ({ onClose, onCreated }) => {
           <Field label="Administrator username" error={errors.admin_username}>
             <input className="input" value={form.admin_username} onChange={set('admin_username')} required />
           </Field>
-          <Field label="Administrator email" error={errors.admin_email} hint="A secure, single-use password setup link will be sent to this address.">
-            <input className="input" type="email" value={form.admin_email} onChange={set('admin_email')} required />
+          <Field label="Administrator email (optional)" error={errors.admin_email} hint="Contact information only. No invitation email is sent.">
+            <input className="input" type="email" value={form.admin_email} onChange={set('admin_email')} />
+          </Field>
+          <Field label="Permanent owner password" error={errors.admin_password} hint="Set it now and give it to the owner securely. Email is not required for login.">
+            <input className="input" type="password" autoComplete="new-password" value={form.admin_password} onChange={set('admin_password')} required minLength={8} />
           </Field>
         </div>
         <div className="flex gap-2 border-t border-slate-800 px-5 py-4">
