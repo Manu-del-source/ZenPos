@@ -154,11 +154,12 @@ class Runtime:
         return self.pg("pg_ctl", "-D", self.cluster, "status", check=False, capture=True).returncode == 0
 
     def port_available(self, port):
+        # A recently closed TCP connection may remain in TIME_WAIT.
+        # Detect a listening service; the real server's bind is authoritative.
         with socket.socket() as s:
-            try:
-                s.bind(("127.0.0.1", int(port)))
-            except OSError as err:
-                raise RuntimeError(f"Local port {port} is occupied. Close the other application or select a different port in .env.") from err
+            s.settimeout(0.5)
+            if s.connect_ex(("127.0.0.1", int(port))) == 0:
+                raise RuntimeError(f"Local port {port} is occupied. Close the other application or select a different port in .env.")
 
     def start_db(self):
         if not (self.cluster / "PG_VERSION").exists():
