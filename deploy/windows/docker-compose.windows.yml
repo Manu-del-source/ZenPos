@@ -18,8 +18,7 @@ services:
 
   migrate:
     build:
-      context: ../..
-      dockerfile: apps/api/Dockerfile
+      context: ../../apps/api
     restart: "no"
     env_file: .env.windows
     environment: &app_env
@@ -44,8 +43,7 @@ services:
 
   api:
     build:
-      context: ../..
-      dockerfile: apps/api/Dockerfile
+      context: ../../apps/api
     restart: unless-stopped
     env_file: .env.windows
     environment:
