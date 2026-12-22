@@ -104,9 +104,9 @@ class Runtime:
         self.config = ensure_config(data)
         self.cluster = data / "postgres"
         self.logs = data / "logs"
-        self.logs.mkdir(exist_ok=True, mode=0o700)
+        self.logs.mkdir(exist_ok=True, mode=0o777 if WINDOWS else 0o700)
         self.backups = data / "backups"
-        self.backups.mkdir(exist_ok=True, mode=0o700)
+        self.backups.mkdir(exist_ok=True, mode=0o777 if WINDOWS else 0o700)
         self.port = self.config["ZENPOS_HTTP_PORT"]
         self.dbport = self.config["ZENPOS_DB_PORT"]
         self.url = f"http://127.0.0.1:{self.port}"
@@ -179,8 +179,15 @@ class Runtime:
             raise RuntimeError("Unsupported PostgreSQL data version. An explicit migration is required.")
         if not self.pg_running():
             self.port_available(self.dbport)
-            self.pg("pg_ctl", "-D", self.cluster, "-l", self.logs / "postgres.log", "-w",
-                    "-t", "90", "-o", f"-h 127.0.0.1 -p {self.dbport} -c unix_socket_directories=", "start")
+            # On Windows pg_ctl launches via a restricted cmd.exe token.
+            # Let PostgreSQL own its log collector inside the private cluster
+            # instead of asking cmd.exe to reopen an elevated process's log.
+            output = [] if WINDOWS else ["-l", self.logs / "postgres.log"]
+            options = f"-h 127.0.0.1 -p {self.dbport} -c unix_socket_directories="
+            if WINDOWS:
+                options += " -c logging_collector=on -c log_directory=log"
+            self.pg("pg_ctl", "-D", self.cluster, *output, "-w",
+                    "-t", "90", "-o", options, "start")
         actual = self.pg("psql", "-X", "-d", "postgres", "-Atc", "SHOW data_directory", capture=True).stdout.strip()
         if Path(actual).resolve() != self.cluster.resolve():
             raise RuntimeError("Unexpected PostgreSQL cluster. Refusing to touch it.")

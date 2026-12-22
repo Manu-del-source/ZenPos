@@ -59,6 +59,10 @@ with tempfile.TemporaryDirectory(prefix="zenpos native smoke ") as tmp:
             server.wait(timeout=150)
         log.close()
         print((data / "smoke.log").read_text(errors="replace")[-18000:])
+        if server.returncode:
+            for path in [data / "logs/postgres.log", *sorted((data / "postgres/log").glob("*.log"))]:
+                if path.exists():
+                    print(path.read_text(errors="replace")[-3000:])
 
     server, log = start()
     try:
