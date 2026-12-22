@@ -1,14 +1,13 @@
 """Tenant onboarding: the only API path that creates an organization.
 
 A new tenant is created with its first branch, initial business units and owner
-in one transaction. The owner receives an administrator-set password or an
-optional single-use email invitation.
+in one transaction. The platform operator sets the owner's permanent password
+at creation time. Onboarding never depends on email delivery.
 """
 
 from django.db import IntegrityError, transaction
 from rest_framework.exceptions import ValidationError
 
-from modules.accounts.auth_lifecycle import send_password_setup_email
 from modules.accounts.models import Role, User, UserRole
 from modules.branches.models import Branch
 from modules.core.audit import record_audit
@@ -26,12 +25,12 @@ def onboard_organization(
     branch_code,
     admin_username,
     admin_email,
-    admin_password=None,
+    admin_password,
     business_type=Organization.BusinessType.RETAIL,
     actor=None,
     request=None,
 ) -> Organization:
-    """Create an organization, its first branch/units and owner atomically."""
+    """Create an organization, first branch and directly provisioned owner atomically."""
     if Organization.objects.filter(slug=slug).exists():
         raise ValidationError({"slug": "An organization with this slug already exists."})
     if User.objects.filter(username=admin_username).exists():
@@ -42,16 +41,11 @@ def onboard_organization(
     with transaction.atomic():
         try:
             organization = Organization.objects.create(
-                name=name,
-                slug=slug,
-                currency=currency,
-                timezone=timezone,
+                name=name, slug=slug, currency=currency, timezone=timezone,
                 business_type=business_type,
             )
         except IntegrityError:
-            raise ValidationError(
-                {"slug": "An organization with this slug already exists."}
-            ) from None
+            raise ValidationError({"slug": "An organization with this slug already exists."}) from None
 
         branch = Branch.objects.create(
             organization=organization, name=branch_name, code=branch_code
@@ -63,7 +57,9 @@ def onboard_organization(
             email=admin_email,
             organization=organization,
             is_staff=True,
-            email_verified=bool(admin_password),
+            # Directly provisioned local/business accounts do not require
+            # proof of control of an optional contact email before login.
+            email_verified=True,
         )
 
         admin_role = Role.objects.get(name="ADMIN", organization__isnull=True)
@@ -81,9 +77,8 @@ def onboard_organization(
                 "business_type": organization.business_type,
                 "first_branch": str(branch.pk),
                 "first_admin": admin_username,
+                "owner_provisioning": "direct",
             },
         )
-        if not admin_password:
-            transaction.on_commit(lambda: send_password_setup_email(user))
 
     return organization
