@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  CheckCircle2, ClipboardList, FileText, PackageCheck, Plus, RotateCcw, Search, Send, Trash2, X,
+  PackageCheck, Plus, Printer, Trash2, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
+import StockPrintPreview from '../components/StockPrintPreview';
+import StockProductPicker from '../components/StockProductPicker';
+import { codeFor, unitFor, purchaseOrderDocument } from '../lib/stockDocuments';
+import '../styles/stock-workbench.css';
 
 const STATUS_STYLES = {
   DRAFT: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
@@ -28,14 +32,13 @@ const STATUS_ACTIONS = {
 const money = (value) =>
   Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const emptyLine = { product: '', quantity: '', unit_cost: '' };
 
 const PurchaseOrders = () => {
   const navigate = useNavigate();
   const [orders, setOrders] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [branches, setBranches] = useState([]);
-  const [products, setProducts] = useState([]);
+  const [printDoc, setPrintDoc] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -72,11 +75,9 @@ const PurchaseOrders = () => {
     Promise.all([
       api.get('/suppliers/', { params: { page_size: 200 } }).catch(() => ({ data: { results: [] } })),
       api.get('/branches/', { params: { page_size: 100 } }).catch(() => ({ data: { results: [] } })),
-      api.get('/products/', { params: { page_size: 500 } }).catch(() => ({ data: { results: [] } })),
-    ]).then(([s, b, p]) => {
+    ]).then(([s, b]) => {
       setSuppliers(Array.isArray(s.data) ? s.data : s.data.results || []);
       setBranches(Array.isArray(b.data) ? b.data : b.data.results || []);
-      setProducts(Array.isArray(p.data) ? p.data : p.data.results || []);
     });
   }, []);
 
@@ -86,7 +87,7 @@ const PurchaseOrders = () => {
       supplier: '',
       expected_date: '',
       notes: '',
-      lines: [{ ...emptyLine }],
+      lines: [],
     });
     setShowModal(true);
   };
@@ -100,28 +101,35 @@ const PurchaseOrders = () => {
     });
   };
 
-  const addLine = () => setDraft((c) => ({ ...c, lines: [...c.lines, { ...emptyLine }] }));
+  const addProduct = product => setDraft(current => {
+    if (!current || current.lines.some(line => line.product === product.id)) return current;
+    return { ...current, lines: [...current.lines, {
+      product: product.id, name: product.name, sku: product.sku,
+      barcodes: product.barcodes, unit_abbreviation: product.unit_abbreviation,
+      quantity: '1', unit_cost: product.cost_price ?? '', default_cost: product.cost_price ?? 0,
+    }] };
+  });
   const removeLine = (index) =>
     setDraft((c) => ({
       ...c,
-      lines: c.lines.length > 1 ? c.lines.filter((_, i) => i !== index) : c.lines,
+      lines: c.lines.filter((_, i) => i !== index),
     }));
 
   const draftTotal = useMemo(
     () =>
       (draft?.lines || []).reduce((sum, line) => {
         const qty = Number(line.quantity);
-        const cost = Number(line.unit_cost || products.find((p) => p.id === line.product)?.cost_price);
+        const cost = Number(line.unit_cost === '' ? line.default_cost : line.unit_cost);
         return sum + (Number.isFinite(qty) && Number.isFinite(cost) ? qty * cost : 0);
       }, 0),
-    [draft, products],
+    [draft],
   );
 
   const handleSaveDraft = async () => {
     if (!draft.branch) return toast.error('Choose a branch to deliver to.');
     if (!draft.supplier) return toast.error('Choose a supplier.');
+    if (draft.lines.some(line => !line.product || !Number.isFinite(Number(line.quantity)) || Number(line.quantity) <= 0 || (line.unit_cost !== '' && (!Number.isFinite(Number(line.unit_cost)) || Number(line.unit_cost) < 0)))) return toast.error('Check every quantity and unit cost before saving.');
     const lines = draft.lines
-      .filter((line) => line.product && Number(line.quantity) > 0)
       .map((line) => ({
         product: line.product,
         quantity: String(line.quantity),
@@ -131,7 +139,7 @@ const PurchaseOrders = () => {
 
     setSaving(true);
     try {
-      await api.post('/purchase-orders/', { ...draft, lines });
+      await api.post('/purchase-orders/', { ...draft, expected_date: draft.expected_date || null, lines });
       toast.success('Purchase order created as draft');
       setShowModal(false);
       await fetchOrders();
@@ -185,267 +193,102 @@ const PurchaseOrders = () => {
   const canApprove = userCan('purchases.approve');
 
   const actionButton = (order, action) => {
-    const styles = {
-      submit: { icon: Send, label: 'Submit', cls: 'hover:text-blue-400' },
-      approve: { icon: CheckCircle2, label: 'Approve', cls: 'hover:text-green-400' },
-      reject: { icon: RotateCcw, label: 'Reject', cls: 'hover:text-amber-400' },
-      cancel: { icon: X, label: 'Cancel', cls: 'hover:text-red-400' },
-    };
-    const { icon: Icon, label, cls } = styles[action];
-    if (action === 'approve' && !canApprove) return null;
-    if (action !== 'approve' && !canCreate) return null;
-    return (
-      <button
-        key={action}
-        onClick={() => (action === 'reject' ? reject(order) : act(order, action))}
-        disabled={busyId === order.id}
-        className={`px-3 py-2 bg-slate-800 rounded-lg text-slate-400 text-xs font-bold disabled:opacity-50 ${cls}`}
-      >
-        {label}
-      </button>
-    );
+    if (['approve', 'reject'].includes(action) ? !canApprove : !canCreate) return null;
+    return <button key={action} type="button" className="stock-button" disabled={busyId === order.id}
+      onClick={() => action === 'reject' ? reject(order) : act(order, action)}>
+      {action[0].toUpperCase() + action.slice(1)}
+    </button>;
+
   };
 
   return (
-    <div className="mx-auto min-h-screen max-w-7xl p-4 sm:p-6 lg:p-8">
-      <div className="flex justify-between items-center mb-8 gap-4 flex-wrap">
-        <div>
-          <h1 className="text-3xl font-black tracking-tight text-[#171715]">Purchase Orders</h1>
-          <p className="text-slate-500 text-sm">What the business has asked its suppliers for.</p>
+    <div className="stock-workbench">
+      <header className="stock-heading">
+        <div><h1>Purchase orders</h1><p>Order products from suppliers and track deliveries.</p></div>
+        <div className="stock-actions">
+          <button type="button" className="stock-button" onClick={() => navigate('/goods-receiving')}>Goods receiving</button>
+          {canCreate && !showModal && <button type="button" className="stock-primary" onClick={openNewDraft}><Plus size={16} /> New order</button>}
         </div>
-        {canCreate && (
-          <button onClick={openNewDraft} className="btn-primary flex items-center">
-            <Plus size={18} className="mr-2" /> New order
-          </button>
-        )}
-      </div>
-
-      <div className="mb-6 flex gap-3 flex-wrap">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={20} />
-          <input
-            className="w-full bg-slate-900 border border-slate-800 p-4 pl-12 rounded-2xl text-white outline-none focus:border-blue-500 transition-all"
-            placeholder="Search by number or supplier..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
-        </div>
-        <select
-          className="bg-slate-900 border border-slate-800 p-4 rounded-2xl text-white outline-none focus:border-blue-500"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-        >
-          <option value="">All statuses</option>
-          {Object.keys(STATUS_STYLES).map((s) => (
-            <option key={s} value={s}>{s.replace('_', ' ')}</option>
-          ))}
-        </select>
-      </div>
-
-      {loadError && !loading && (
-        <div className="panel mb-6 p-6 text-center">
-          <p className="text-red-400 font-semibold">Could not load purchase orders</p>
-          <p className="text-slate-500 text-sm mt-1">{loadError}</p>
-          <button className="btn-secondary mt-4" onClick={fetchOrders}>Try again</button>
-        </div>
-      )}
-
-      <div className="bg-slate-900 rounded-3xl border border-slate-800 overflow-hidden shadow-2xl">
-        <table className="w-full text-left">
-          <thead className="bg-[#F1EDE4]">
-            <tr className="text-slate-400 text-[10px] font-black uppercase tracking-[0.2em]">
-              <th className="p-5">Order</th>
-              <th className="p-5">Supplier</th>
-              <th className="p-5">Branch</th>
-              <th className="p-5 text-right">Total</th>
-              <th className="p-5 text-center">Status</th>
-              <th className="p-5 text-center">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800">
-            {orders.map((order) => (
-              <tr key={order.id} className="hover:bg-slate-800/30 transition group">
-                <td className="p-5">
-                  <div className="font-bold text-white flex items-center gap-2">
-                    <FileText size={15} className="text-slate-600" />
-                    {order.number}
-                  </div>
-                  <div className="text-xs text-slate-500 mt-1">
-                    {order.lines?.length || 0} item{(order.lines?.length || 0) === 1 ? '' : 's'}
-                  </div>
-                </td>
-                <td className="p-5 text-slate-300">{order.supplier_name || '—'}</td>
-                <td className="p-5 text-slate-300">{order.branch_name || '—'}</td>
-                <td className="p-5 text-right font-bold text-white">{money(order.total_cost)}</td>
-                <td className="p-5 text-center">
-                  <span className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border ${STATUS_STYLES[order.status] || ''}`}>
-                    {(order.status || '').replace('_', ' ')}
-                  </span>
-                </td>
-                <td className="p-5 text-center whitespace-nowrap">
-                  {(STATUS_ACTIONS[order.status] || []).map((a) => actionButton(order, a))}
-                  {['APPROVED', 'PARTIALLY_RECEIVED'].includes(order.status) && (canCreate || canApprove) && (
-                    <button
-                      onClick={() => navigate(`/goods-receiving?po=${order.id}`)}
-                      className="ml-2 px-3 py-2 bg-slate-800 rounded-lg text-blue-400 text-xs font-bold hover:text-blue-300 inline-flex items-center gap-1"
-                    >
-                      <PackageCheck size={14} /> Receive
-                    </button>
-                  )}
-                  {order.status === 'DRAFT' && canCreate && (
-                    <button
-                      onClick={() => remove(order)}
-                      className="ml-2 p-2 bg-slate-800 rounded-lg text-slate-400 hover:text-red-500"
-                      aria-label={`Delete draft ${order.number}`}
-                      title="Delete draft"
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-
-        {loading && (
-          <div className="p-16 text-center text-slate-500 font-bold uppercase tracking-widest text-sm">
-            Loading purchase orders…
-          </div>
-        )}
-
-        {!loading && !loadError && orders.length === 0 && (
-          <div className="p-20 text-center flex flex-col items-center">
-            <ClipboardList size={64} className="text-slate-800 mb-4" />
-            <p className="text-slate-500 font-bold uppercase tracking-widest text-sm">
-              {searchTerm || statusFilter ? 'No orders match those filters' : 'No purchase orders yet'}
-            </p>
-          </div>
-        )}
-      </div>
+      </header>
 
       {showModal && draft && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 w-full max-w-2xl shadow-2xl max-h-[90vh] overflow-y-auto">
-            <h3 className="text-2xl font-black mb-6 text-white tracking-tight">New purchase order</h3>
-            <form
-              onSubmit={(e) => { e.preventDefault(); handleSaveDraft(); }}
-              className="space-y-4"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Branch *</label>
-                  <select
-                    required
-                    className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl text-white outline-none focus:border-blue-500"
-                    value={draft.branch}
-                    onChange={(e) => setDraft({ ...draft, branch: e.target.value })}
-                  >
-                    <option value="">Choose…</option>
-                    {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Supplier *</label>
-                  <select
-                    required
-                    className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl text-white outline-none focus:border-blue-500"
-                    value={draft.supplier}
-                    onChange={(e) => setDraft({ ...draft, supplier: e.target.value })}
-                  >
-                    <option value="">Choose…</option>
-                    {suppliers.filter((s) => s.status === 'ACTIVE').map((s) => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Expected date</label>
-                  <input
-                    type="date"
-                    className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl text-white outline-none focus:border-blue-500"
-                    value={draft.expected_date}
-                    onChange={(e) => setDraft({ ...draft, expected_date: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Notes</label>
-                  <input
-                    className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl text-white outline-none focus:border-blue-500"
-                    value={draft.notes}
-                    onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
-                  />
-                </div>
+        <section className="stock-card" aria-label="New purchase order">
+          <header className="stock-section-head"><div><h2>Order products</h2><p>Select a supplier and scan products to build a draft.</p></div>
+            <button type="button" className="stock-button" disabled={saving} onClick={() => setShowModal(false)}><X size={14} /> Close</button>
+          </header>
+          <form onSubmit={event => { event.preventDefault(); handleSaveDraft(); }}>
+            <div className="stock-form-body">
+              <div className="stock-grid">
+                <label><span className="stock-label">Branch *</span><select className="stock-input" required value={draft.branch} disabled={saving}
+                  onChange={event => {
+                    if (draft.lines.length && !window.confirm('Change branch and clear the current product lines?')) return;
+                    setDraft(current => ({ ...current, branch: event.target.value, supplier: '', lines: [] }));
+                  }}>
+                  <option value="">Choose branch</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                </select></label>
+                <label><span className="stock-label">Supplier *</span><select className="stock-input" required value={draft.supplier} disabled={saving}
+                  onChange={event => setDraft(current => ({ ...current, supplier: event.target.value }))}>
+                  <option value="">Choose supplier</option>{suppliers.filter(supplier => supplier.status === 'ACTIVE' &&
+                    (!branches.find(branch => branch.id === draft.branch)?.organization || !supplier.organization ||
+                      String(supplier.organization) === String(branches.find(branch => branch.id === draft.branch)?.organization)))
+                    .map(supplier => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
+                </select></label>
+                <label><span className="stock-label">Expected date</span><input type="date" className="stock-input" value={draft.expected_date}
+                  disabled={saving} onChange={event => setDraft(current => ({ ...current, expected_date: event.target.value }))} /></label>
+                <label><span className="stock-label">Notes</span><input className="stock-input" value={draft.notes} disabled={saving}
+                  onChange={event => setDraft(current => ({ ...current, notes: event.target.value }))} /></label>
               </div>
-
-              <div className="border-t border-slate-800 pt-4">
-                <div className="flex items-center justify-between mb-3">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Items</label>
-                  <button type="button" onClick={addLine} className="text-xs font-bold text-blue-400 hover:text-blue-300 flex items-center">
-                    <Plus size={14} className="mr-1" /> Add item
-                  </button>
-                </div>
-                {draft.lines.map((line, index) => (
-                  <div key={index} className="grid grid-cols-[1fr_90px_110px_40px] gap-2 mb-2">
-                    <select
-                      required
-                      className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white outline-none focus:border-blue-500 text-sm"
-                      value={line.product}
-                      onChange={(e) => updateLine(index, 'product', e.target.value)}
-                    >
-                      <option value="">Product…</option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                      ))}
-                    </select>
-                    <input
-                      required
-                      min="0.001"
-                      step="any"
-                      type="number"
-                      placeholder="Qty"
-                      className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white outline-none focus:border-blue-500 text-sm"
-                      value={line.quantity}
-                      onChange={(e) => updateLine(index, 'quantity', e.target.value)}
-                    />
-                    <input
-                      min="0"
-                      step="0.01"
-                      type="number"
-                      placeholder="Unit cost"
-                      className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-white outline-none focus:border-blue-500 text-sm"
-                      value={line.unit_cost}
-                      onChange={(e) => updateLine(index, 'unit_cost', e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeLine(index)}
-                      className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-500 hover:text-red-400"
-                      aria-label="Remove line"
-                    >
-                      <X size={15} className="mx-auto" />
-                    </button>
-                  </div>
-                ))}
-                <div className="text-right text-sm font-bold text-white pt-2">
-                  Estimated total: <span className="text-blue-400">{money(draftTotal)}</span>
-                </div>
-              </div>
-
-              <div className="flex space-x-3 pt-2">
-                <button type="button" onClick={() => setShowModal(false)} className="flex-1 bg-slate-800 text-slate-400 py-4 rounded-2xl font-bold uppercase">
-                  Discard
-                </button>
-                <button type="submit" disabled={saving} className="flex-1 bg-blue-600 text-white py-4 rounded-2xl font-black uppercase disabled:opacity-50">
-                  {saving ? 'Saving…' : 'Save draft'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+              <StockProductPicker branch={branches.find(branch => branch.id === draft.branch)} disabled={saving} onPick={addProduct} />
+            </div>
+            <div className="stock-table-scroll"><table className="stock-table">
+              <thead><tr><th>Barcode / SKU</th><th>Product</th><th>Unit</th><th className="stock-num">Order qty</th><th className="stock-num">Unit cost (KES)</th><th className="stock-num">Total (KES)</th><th>Remove</th></tr></thead>
+              <tbody>{draft.lines.map((line, index) => <tr key={line.product}>
+                <td className="stock-code">{codeFor(line)}</td><td><strong>{line.name}</strong></td><td>{unitFor(line)}</td>
+                <td className="stock-num"><input aria-label={`Quantity for ${line.name}`} type="number" min="0.001" step="0.001" required className="stock-input stock-qty" disabled={saving}
+                  value={line.quantity} onChange={event => updateLine(index, 'quantity', event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} /></td>
+                <td className="stock-num"><input aria-label={`Unit cost for ${line.name}`} type="number" min="0" step="0.01" className="stock-input stock-qty" disabled={saving}
+                  value={line.unit_cost} onChange={event => updateLine(index, 'unit_cost', event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} /></td>
+                <td className="stock-num"><strong>{money(Number(line.quantity || 0) * Number(line.unit_cost === '' ? line.default_cost : line.unit_cost))}</strong></td>
+                <td><button type="button" className="stock-button" disabled={saving} aria-label={`Remove ${line.name}`} onClick={() => removeLine(index)}><X size={14} /></button></td>
+              </tr>)}
+              {!draft.lines.length && <tr><td className="stock-empty" colSpan={7}>Scan or search for a product to add it to the order.</td></tr>}</tbody>
+            </table></div>
+            <footer className="stock-bottom"><div className="stock-total">{draft.lines.length} items · KES {money(draftTotal)}</div>
+              <div className="stock-actions"><button type="button" className="stock-button" disabled={saving} onClick={() => setShowModal(false)}>Discard</button>
+                <button type="submit" className="stock-primary" disabled={saving || !draft.lines.length}>{saving ? 'Saving…' : 'Save draft'}</button></div>
+            </footer>
+          </form>
+        </section>
       )}
+
+      <section className="stock-card">
+        <header className="stock-section-head"><div><h2>Order history</h2><p>Saved orders and their current status.</p></div>
+          <div className="stock-toolbar"><input aria-label="Search orders" className="stock-input" placeholder="Order number or supplier" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
+            <select aria-label="Order status" className="stock-input" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+              <option value="">All statuses</option>{Object.keys(STATUS_STYLES).map(status => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}
+            </select>
+          </div>
+        </header>
+        {loadError && <div className="stock-form-body" role="alert"><p className="stock-error">{loadError}</p><button className="stock-button" onClick={fetchOrders}>Retry</button></div>}
+        <div className="stock-table-scroll"><table className="stock-table">
+          <thead><tr><th>Order no.</th><th>Supplier</th><th>Branch</th><th>Expected</th><th className="stock-num">Items</th><th className="stock-num">Total (KES)</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>{orders.map(order => <tr key={order.id}>
+            <td><strong>{order.number}</strong></td><td>{order.supplier_name}</td><td>{order.branch_name}</td><td>{order.expected_date || '—'}</td>
+            <td className="stock-num">{order.lines?.length || 0}</td><td className="stock-num">{money(order.total_cost)}</td>
+            <td><span className="stock-state" data-status={order.status}>{order.status?.replaceAll('_', ' ')}</span></td>
+            <td><div className="stock-actions">
+              <button type="button" className="stock-button" onClick={() => setPrintDoc(purchaseOrderDocument(order))}><Printer size={13} /> Print</button>
+              {(STATUS_ACTIONS[order.status] || []).map(action => actionButton(order, action))}
+              {['APPROVED','PARTIALLY_RECEIVED'].includes(order.status) && canCreate && <button type="button" className="stock-primary"
+                onClick={() => navigate(`/goods-receiving?po=${order.id}`)}><PackageCheck size={14} /> Receive</button>}
+              {order.status === 'DRAFT' && canCreate && <button type="button" className="stock-button" aria-label={`Delete draft ${order.number}`} onClick={() => remove(order)}><Trash2 size={13} /></button>}
+            </div></td>
+          </tr>)}
+          {!orders.length && <tr><td className="stock-empty" colSpan={8}>{loading ? 'Loading purchase orders…' : 'No purchase orders found.'}</td></tr>}</tbody>
+        </table></div>
+      </section>
+      {printDoc && <StockPrintPreview document={printDoc} onClose={() => setPrintDoc(null)} />}
     </div>
   );
 };
-
 export default PurchaseOrders;
