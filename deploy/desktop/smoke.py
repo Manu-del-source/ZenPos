@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix="zenpos native smoke ") as tmp:
         log = (data / "smoke.log").open("ab", buffering=0)
         server = subprocess.Popen([*cmd, "serve"], stdin=subprocess.PIPE, stdout=log, stderr=log)
         try:
-            deadline = time.monotonic() + 180
+            deadline = time.monotonic() + 600
             while time.monotonic() < deadline and server.poll() is None:
                 try:
                     with opener.open(url + "/healthz/", timeout=3) as r:

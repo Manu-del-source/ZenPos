@@ -141,14 +141,18 @@ class Runtime:
         if not WINDOWS:
             env["LD_LIBRARY_PATH"] = str(PG / "lib")
         return subprocess.run([str(PG / "bin" / (command + (".exe" if WINDOWS else ""))), *map(str, args)],
-                              env=env, cwd=ROOT, check=check, capture_output=capture,
+                              env=env, cwd=ROOT, stdin=subprocess.DEVNULL, check=check, capture_output=capture,
                               text=True, encoding="utf-8", errors="replace")
 
     def worker_args(self, *args):
         return [sys.executable, "-I", "-u", str(ROOT / "worker.py"), *args]
 
     def worker(self, *args, owner=False):
-        subprocess.run(self.worker_args(*args), env=self.env(owner=owner), cwd=API, check=True)
+        interactive = args == ("manage", "bootstrap_superuser")
+        print(f"{dt.datetime.now().isoformat()} Starting {' '.join(args[:2])}", flush=True)
+        subprocess.run(self.worker_args(*args), env=self.env(owner=owner), cwd=API,
+                       stdin=None if interactive else subprocess.DEVNULL, check=True)
+        print(f"{dt.datetime.now().isoformat()} Finished {' '.join(args[:2])}", flush=True)
 
     def pg_running(self):
         return self.pg("pg_ctl", "-D", self.cluster, "status", check=False, capture=True).returncode == 0
@@ -234,8 +238,11 @@ class Runtime:
             try:
                 self.prepare()
                 if self.stop_event.is_set():
+                    print("Launcher closed during database preparation.", flush=True)
                     return
-                self.server = subprocess.Popen(self.worker_args("serve"), env=self.env(), cwd=API)
+                print(f"{dt.datetime.now().isoformat()} Starting local HTTP server", flush=True)
+                self.server = subprocess.Popen(self.worker_args("serve"), env=self.env(), cwd=API,
+                                               stdin=subprocess.DEVNULL)
                 deadline = time.monotonic() + 90
                 while not self.stop_event.is_set():
                     if self.server.poll() is not None or time.monotonic() > deadline:

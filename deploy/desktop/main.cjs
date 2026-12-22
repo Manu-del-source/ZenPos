@@ -79,7 +79,7 @@ function createWindow() {
   win.webContents.on('will-redirect', (event, url) => { if (!allowed(url)) event.preventDefault(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-attach-webview', e => e.preventDefault());
-  win.loadURL(windowHtml('Starting the local database and checking the application. First launch may take a minute.'));
+  win.loadURL(windowHtml('Starting the local database and checking the application. First launch may take several minutes.'));
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'ZenPOS', submenu: [
       { label: 'Workspace', click: () => { if (localOrigin) win.loadURL(localOrigin); } },

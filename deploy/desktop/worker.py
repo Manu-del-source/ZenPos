@@ -14,6 +14,9 @@ if action == "manage":
 elif action == "provision":
     runpy.run_path(str(root / "api" / "provision_runtime.py"), run_name="__main__")
 elif action == "serve":
+    import faulthandler
+    print("Loading Django WSGI application", flush=True)
+    faulthandler.dump_traceback_later(45, repeat=False)
     from config.wsgi import application
     from waitress import serve
     from whitenoise import WhiteNoise
@@ -36,6 +39,7 @@ elif action == "serve":
             return [index] if environ["REQUEST_METHOD"] == "GET" else []
         return application(environ, start_response)
 
+    faulthandler.cancel_dump_traceback_later()
     serve(WhiteNoise(fallback, root=str(dist), index_file=False), host="127.0.0.1",
           port=int(os.environ["ZENPOS_HTTP_PORT"]), threads=4)
 else:
