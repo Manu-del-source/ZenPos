@@ -7,7 +7,8 @@ from rest_framework.exceptions import MethodNotAllowed, PermissionDenied, Valida
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
-from modules.accounts.stations import station
+from modules.accounts.models import Employee
+from modules.accounts.stations import allows_till, station
 from modules.core.audit import record_audit, snapshot
 from modules.core.mixins import BranchScopedMixin
 
@@ -160,7 +161,11 @@ class TillViewSet(BranchScopedMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         rows = super().get_queryset()
         employee = station(self.request.user)
-        return rows.filter(pk=employee.assigned_till_id) if employee else rows
+        if employee:
+            rows = rows.filter(branch_id=employee.branch_id)
+            if employee.assigned_till_id:
+                rows = rows.filter(pk=employee.assigned_till_id)
+        return rows
 
     branch_field = "branch"
 
@@ -233,7 +238,11 @@ class CashSessionViewSet(
     def get_queryset(self):
         rows = super().get_queryset()
         employee = station(self.request.user)
-        return rows.filter(till_id=employee.assigned_till_id) if employee else rows
+        if employee:
+            rows = rows.filter(branch_id=employee.branch_id, opened_by=self.request.user)
+            if employee.assigned_till_id:
+                rows = rows.filter(till_id=employee.assigned_till_id)
+        return rows
 
     branch_field = "branch"
 
@@ -251,14 +260,23 @@ class CashSessionViewSet(
     }
 
     @action(detail=False, methods=["post"], url_path="open")
+    @transaction.atomic
     def open(self, request):
         """Open a session at the named till with the declared float."""
         serializer = OpenCashSessionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         till = serializer.validated_data["till"]
+        # Lock the employee before the till so one cashier cannot open two
+        # different drawers concurrently or change assignment mid-open.
+        Employee.objects.select_for_update().filter(user_id=request.user.pk).first()
         employee = station(request.user)
-        if employee and employee.assigned_till_id != till.pk:
-            raise PermissionDenied("Open your assigned till only.")
+        if employee:
+            if not allows_till(employee, till):
+                raise PermissionDenied("Choose an allowed till at your assigned branch.")
+            if CashSession.objects.filter(
+                opened_by=request.user, status=CashSession.Status.OPEN
+            ).exists():
+                raise ValidationError("Close your current shift before opening another till.")
         # The till comes from the payload, not an org-scoped queryset, so the
         # tenant check is explicit: a user with no branch postings is
         # organization-wide *within their own organization* — never across it.
