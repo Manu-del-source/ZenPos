@@ -459,7 +459,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             branch = till.branch
             cash_session = self._open_session_for_till(till)
             if station(cashier) and (not cash_session or cash_session.opened_by_id != cashier.pk):
-                raise serializers.ValidationError({"till": "Open your own shift at this till first."})
+                raise serializers.ValidationError({"till": "Open your own shift first."})
 
         business_unit = validated_data.pop("business_unit", None)
         if business_unit is None and branch is not None:
