@@ -5,6 +5,8 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const windows = process.platform === 'win32';
+// Optional workaround for outdated graphics drivers; keep Chromium sandbox enabled.
+if (windows && process.argv.includes('--software-rendering')) app.disableHardwareAcceleration();
 const data = windows
   ? path.join(process.env.LOCALAPPDATA, 'ZenPOS-Desktop')
   : path.join(process.env.XDG_DATA_HOME || path.join(app.getPath('home'), '.local', 'share'), 'zenpos-desktop');
@@ -32,7 +34,7 @@ function startServer() {
   const logs = path.join(data, 'logs');
   fs.mkdirSync(logs, { recursive: true, mode: 0o700 });
   const log = fs.createWriteStream(path.join(logs, 'desktop.log'), { flags: 'a', mode: 0o600 });
-  child = spawn(python, ['-I', '-u', runner, '--data', data, 'serve'], {
+  child = spawn(python, ['-I', '-B', '-u', runner, '--data', data, 'serve'], {
     cwd: resources, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let buffer = '';
@@ -54,14 +56,14 @@ function startServer() {
   child.on('error', error => {
     log.end(String(error));
     released = true;
-    if (!quitting) win.loadURL(windowHtml('The bundled runtime could not start. Open Diagnostics for the log.'));
+    if (!quitting) win.loadURL(windowHtml('The bundled runtime could not start. Open Diagnostics for the log. On Windows, run the verified installer again to repair program files.'));
     else app.quit();
   });
   child.on('close', () => {
     log.end();
     released = true;
     if (quitting) app.quit();
-    else if (win && !win.isDestroyed()) win.loadURL(windowHtml('The local server stopped. Open Diagnostics for the log, then restart ZenPOS.'));
+    else if (win && !win.isDestroyed()) win.loadURL(windowHtml('The local server stopped. Open Diagnostics for the log. If Windows reports damaged or missing program files, close ZenPOS and run the verified installer again.'));
   });
 }
 function allowed(url) {
@@ -123,3 +125,4 @@ else {
     }
   });
 }
+

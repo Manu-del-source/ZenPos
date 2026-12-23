@@ -100,6 +100,13 @@ def service_lock(data):
 
 class Runtime:
     def __init__(self, data):
+        # Windows PostgreSQL 16 can fail at initdb/restore on non-ASCII paths
+        # (even with UTF-8 database encoding). Fail before creating config or
+        # touching a cluster, including when launched without the installer.
+        if WINDOWS and (not str(PG.resolve()).isascii() or not str(data.resolve()).isascii()):
+            raise RuntimeError("PostgreSQL requires ASCII-only installation and business data paths. "
+                               "Use an ASCII-only Windows till profile and installation folder; "
+                               "do not move or rename existing business data.")
         self.data = data
         self.config = ensure_config(data)
         self.cluster = data / "postgres"
@@ -145,7 +152,7 @@ class Runtime:
                               text=True, encoding="utf-8", errors="replace")
 
     def worker_args(self, *args):
-        return [sys.executable, "-I", "-u", str(ROOT / "worker.py"), *args]
+        return [sys.executable, "-I", "-B", "-u", str(ROOT / "worker.py"), *args]
 
     def worker(self, *args, owner=False):
         interactive = args == ("manage", "bootstrap_superuser")
@@ -283,6 +290,8 @@ class Runtime:
     def verify_restore(self, dump):
         # Rehearse in a new randomly named database, no writes to zenpos.
         dump = Path(dump).resolve(strict=True)
+        if WINDOWS and not str(dump).isascii():
+            raise RuntimeError("Choose a restore-test backup with an ASCII-only local path.")
         name = "zenpos_verify_" + secrets.token_hex(8)
         self.pg("createdb", name)
         try:
@@ -325,3 +334,4 @@ if __name__ == "__main__":
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"ZenPOS: {exc}", file=sys.stderr, flush=True)
         sys.exit(1)
+

@@ -8,14 +8,115 @@ dependencies on GitHub Actions; the installed application starts locally.
 
 ## Windows
 
-Download the Windows artifact, extract it, and run ZenPOS-Setup.exe as the
-designated Windows till user. This unsigned pilot installer may show a
-SmartScreen warning. Verify its published SHA256 and provenance and review
-with the machine administrator. Do not disable security software.
-Open ZenPOS Desktop from Start or the desktop. The installer uses
-%LOCALAPPDATA%\Programs\ZenPOS Desktop. Open the ZenPOS Operator Start menu
-shortcut while the app is running, then choose Create initial platform
-administrator. The password is entered interactively and stored hashed.
+### Compatibility and USB installation
+
+The x64 installer targets Windows 10 version 1809/build 17763 and newer
+(including LTSC 2019/2021 and Windows 10 22H2) and Windows 11 x64. This is
+the minimum **target**, not a claim of physical-machine certification. Use
+an updated OS, preferably Windows 11 or Windows 10 22H2 with ESU / supported
+LTSC. Windows 10 Home/Pro ordinary servicing ended on 14 October 2025.
+Windows 7, 8, 8.1 and 32-bit Windows are not supported; ARM64 is not a tested
+target. PostgreSQL 16 on Windows has a [known UTF-8 bootstrap issue with non-ASCII paths](https://www.postgresql.org/message-id/642665.1738684548%40sss.pgh.pa.us).
+Use an ASCII-only Windows profile and installation/data folder path (spaces
+are fine). Check `$env:LOCALAPPDATA` in PowerShell. If the profile path
+contains accented/non-Latin characters, create a dedicated standard Windows
+till account with an ASCII-only name before onboarding a new business.
+Do not rename or move an existing user profile or database; arrange a tested
+backup/restore migration with the operator instead. Unicode business names,
+product names and sale data are still supported by the UTF-8 database. Do not downgrade Electron or PostgreSQL to obsolete releases.
+
+Before travelling to the client, ask them to run `winver` and check Settings >
+System > About > System type: **64-bit operating system, x64-based processor**.
+For a single-till pilot we recommend at least 4 GB RAM (8 GB preferred),
+5 GB free on the local disk for installation/repair, and additional space
+for business data and rotating backups. These are practical recommendations,
+not measured performance guarantees for all devices.
+
+Download only `ZenPOS-Desktop-Windows-x64` from a successful Desktop packages
+workflow, not the candidate artifact. Extract its ZIP and copy
+`ZenPOS-Setup.exe` and `SHA256SUMS` to the USB. On the offline PC copy both
+files to a local folder, then in PowerShell in that folder verify:
+
+```powershell
+$expected = ((Get-Content .\SHA256SUMS -Raw).Trim() -split '\s+')[0]
+$actual = (Get-FileHash .\ZenPOS-Setup.exe -Algorithm SHA256).Hash
+if ($actual -ne $expected) { throw 'Installer checksum mismatch: do not run' }
+'Installer checksum verified'
+```
+
+Run `ZenPOS-Setup.exe` as the designated standard Windows till user (not
+another administrator account). No internet, WSL, Docker, Git, Python,
+Node, PostgreSQL installation or separate Visual C++ download is needed.
+The installer uses `%LOCALAPPDATA%\Programs\ZenPOS Desktop`, bundles
+app-local redistributable Visual C++ CRT DLLs and checks the native
+Python, Django, PostgreSQL and Electron executables before completing.
+A clean staged installation is verified by SHA-256 against the bundle's
+manifest. An unsigned pilot installer may trigger SmartScreen: verify
+provenance and checksum with the machine administrator. Do not disable
+security software or circumvent organizational application-control policy.
+
+Open ZenPOS Desktop from Start or the desktop. First launch initializes the
+private database and may take several minutes on an HDD. Open the ZenPOS
+Operator Start menu shortcut while the app is running, then choose Create
+initial platform administrator. The password is entered interactively and
+stored hashed. No invitation or internet connection is required.
+
+### Repair or install a newer build offline
+
+1. If the app opens, create a backup from the operator console first. Close
+   all shifts, close ZenPOS and its operator console, and wait for shutdown.
+   If a previous crash left services running, reboot before retrying.
+2. Keep `%LOCALAPPDATA%\ZenPOS-Desktop` intact. Do not remove `.env`,
+   `postgres`, or `backups`, and do not uninstall to repair.
+3. Verify the new installer SHA-256 as above and run it as the same Windows
+   user. It extracts into a separate sibling directory, verifies checksums,
+   tests native DLL loading and refuses to overwrite an active installation.
+   It switches program folders only after those checks succeed, retaining
+   previous program files in a sibling temporary-name `.previous` directory.
+   On a failed directory switch it attempts to restore the previous folder.
+4. Start ZenPOS, test the existing login, inventory and sale workflow.
+   A new build takes a database dump before applying migrations. Do not
+   restore only old program files after a schema-changing upgrade; use the
+   corresponding database backup and contact support if rollback is needed.
+
+For the reported `source code string cannot contain null bytes` error,
+repair with the new verified installer rather than editing Python files.
+If verification still fails, inspect installer details and
+`%TEMP%\ZenPOS-Setup-check.log` (if generated), or Diagnostics > Open logs.
+Operator option 7 verifies installed program files without touching data.
+A recurring checksum mismatch suggests an installation, storage or security
+software issue that needs investigation; do not bypass the check.
+If the UI itself has graphics-driver problems, close the app and try the
+software-rendering option from PowerShell (sandbox remains enabled):
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\ZenPOS Desktop\ZenPOS.exe" --software-rendering
+```
+
+### Windows acceptance evidence and limits
+
+The identical installer must pass on Windows Server 2025 and Server 2022
+hosted runners. The tests explicitly reject unsupported non-ASCII program
+paths before installation, then install to an ASCII path with spaces, remove
+build tools from PATH, run the actual installer, verify hashes, start the
+local server, authenticate, back up, rehearse restoration, inject a damaged
+Python dependency and repair the program while preserving the disposable
+DB, config and backups. These hosted systems are not Windows 10/11 client
+hardware, and they are not network-isolated. Before the client pilot, run a
+fresh physical Windows 10/11 x64 install with Wi-Fi/Ethernet disconnected,
+check launch and sign-in, a barcode sale, cash/manual M-Pesa, physical
+receipt print, shift close, backup, shutdown, restart and repair. Keep a
+working copy of the installer on the USB. If any step fails, record the
+Windows build, system type, setup log, and desktop log before deploying.
+
+Upstream compatibility and deployment references:
+- [Electron Windows 7/8/8.1 deprecation](https://www.electronjs.org/blog/windows-7-to-8-1-deprecation-notice)
+- [Python 3.13 for Windows](https://docs.python.org/3.13/using/windows.html)
+- [EDB PostgreSQL Windows prerequisites](https://www.enterprisedb.com/docs/dev-guides/deploy/windows)
+- [Microsoft app-local C++ runtime deployment](https://learn.microsoft.com/en-us/cpp/windows/choosing-a-deployment-method)
+- [Windows 10 servicing information](https://learn.microsoft.com/en-us/windows/release-health/release-information/)
+- [NSIS compression](https://nsis.sourceforge.io/Reference/SetCompressor)
+- [uv dependency copy mode](https://docs.astral.sh/uv/reference/settings/#link-mode)
 
 ## Linux (Fedora and compatible modern desktop distributions)
 
@@ -105,8 +206,7 @@ A real recovery to a fresh machine must be rehearsed before live use.
 There is no destructive one-click live database replacement.
 On an update, keep the original data directory, back up and test on a
 separate PC before replacing program files. The app automatically saves
-a dump before migrations when its build version changes. The installer
-is fresh-install-only; automated updates and rollback are out of scope.
+a dump before migrations when its build version changes. The Windows installer supports staged repair and program replacement; automatic online updates and database rollback are out of scope.
 
 ## Pilot acceptance
 
@@ -126,8 +226,7 @@ vendor binary archives are obtained from official sources and their
 checksums are checked. Smoke tests start the packaged services on each
 OS, exercise local routes, login, backup and test restore, stop and
 restart. Artifacts contain program files only, not smoke-test data.
-They are unsigned pilot builds. Physical scanner and printer validation,
-installer clicks, and complete offline sale acceptance remain manual.
+They are unsigned pilot builds. Windows release artifacts are published only after the same installer passes both Windows hosted-runner acceptance jobs. Physical scanner and printer validation and complete disconnected client-PC acceptance remain manual.
 
 ### Original pilot cashier update
 
@@ -157,3 +256,4 @@ PostgreSQL is stopped, and retains the previous program directory. It does
 not replace the database, generated .env, logs or backup directory.
 Restart ZenPOS, sign in again, and test the shift and sale flow. For newer
 or incompatible builds use a full installer and preserve the data directory.
+
