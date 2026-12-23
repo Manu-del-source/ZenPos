@@ -8,7 +8,8 @@ $installer = Join-Path $Package 'ZenPOS-Setup.exe'
 $expected = ((Get-Content (Join-Path $Package 'SHA256SUMS') -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expected) { throw 'Installer SHA256 mismatch' }
 $root = Join-Path $env:RUNNER_TEMP ("ZenPOS acceptance " + [guid]::NewGuid().ToString('N').Substring(0,8))
-$installed = Join-Path $root ('Program Caf' + [char]0x00e9)
+$installed = Join-Path $root 'Program Files ZenPOS'
+$unicodeInstalled = Join-Path $root ('Program Caf' + [char]0x00e9)
 $profile = Join-Path $root 'LocalAppData'
 $data = Join-Path $profile 'ZenPOS-Desktop'
 $smoke = Join-Path $PSScriptRoot 'smoke.py'
@@ -35,6 +36,19 @@ try {
         & "$installed\resources\runtime\python.exe" -I -B -u $smoke $installed $data
         if ($LASTEXITCODE -ne 0) { throw 'Installed service smoke failed' }
     }
+    # PostgreSQL 16 on Windows cannot reliably bootstrap from Unicode paths.
+    # Exercise the actual installer rejection, then the full supported path.
+    $log = Join-Path $env:TEMP 'ZenPOS-Setup-check.log'
+    Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+    $rejected = Start-Process -FilePath $installer -ArgumentList "/S /D=$unicodeInstalled" -Wait -PassThru
+    if ($rejected.ExitCode -eq 0) { throw 'Installer accepted unsupported Unicode path' }
+    if (!(Test-Path -LiteralPath $log) -or (Get-Content -LiteralPath $log -Raw) -notmatch 'ASCII-only installation folder') {
+        throw 'Installer did not report the expected Unicode path rejection'
+    }
+    if ((Test-Path -LiteralPath $unicodeInstalled) -or (Test-Path -LiteralPath $data)) {
+        throw 'Rejected install created application or business data'
+    }
+    Write-Host 'Unsupported Unicode path rejected before installation'
     Install-ZenPOS
     Verify-ZenPOS
     Test-ZenPOS

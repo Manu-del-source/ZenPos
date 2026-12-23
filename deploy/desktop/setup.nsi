@@ -89,7 +89,7 @@ Section
     MessageBox MB_OK|MB_ICONSTOP "ZenPOS could not extract all program files. Check available disk space and the installer checksum. Business data has not been removed." /SD IDOK
     Goto failed
   verification_failed:
-    MessageBox MB_OK|MB_ICONSTOP "ZenPOS could not verify program files, Windows compatibility or native dependencies, or ZenPOS is still running. See installer details or %TEMP%\ZenPOS-Setup-check.log. Your previous installation and business data have not been replaced." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "ZenPOS could not verify program files, Windows compatibility or native dependencies, or ZenPOS is still running. PostgreSQL requires ASCII-only program and Windows profile paths (spaces allowed). See installer details or %TEMP%\ZenPOS-Setup-check.log. Your previous installation and business data have not been replaced." /SD IDOK
     Goto failed
   replacement_failed:
     MessageBox MB_OK|MB_ICONSTOP "Could not replace the program folder. Close ZenPOS, check disk space and retry. Business data is untouched." /SD IDOK

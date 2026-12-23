@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from verify_bundle import MANIFEST, seal, verify
+from verify_bundle import MANIFEST, seal, validate_windows_paths, verify
 
 FILES = ["ZenPOS.exe", "resources/runtime/python.exe", "resources/server/runtime.py",
          "resources/server/vendor/dotenv/__init__.py", "resources/pgsql/bin/postgres.exe"]
@@ -46,6 +46,17 @@ class BundleIntegrityTests(unittest.TestCase):
         (self.root / MANIFEST).write_text(json.dumps({}))
         with self.assertRaisesRegex(RuntimeError, "incomplete"):
             verify(self.root)
+
+    def test_windows_ascii_paths_allow_spaces(self):
+        validate_windows_paths(self.root / "Stage", self.root / "Program Files", self.root / "Local AppData")
+
+    def test_windows_reject_unicode_program_path(self):
+        with self.assertRaisesRegex(RuntimeError, "ASCII-only installation folder"):
+            validate_windows_paths(self.root / "Stage", self.root / "Caf\u00e9", self.root / "Local AppData")
+
+    def test_windows_reject_unicode_data_path(self):
+        with self.assertRaisesRegex(RuntimeError, "ASCII-only business data folder"):
+            validate_windows_paths(self.root / "Stage", self.root / "Program Files", self.root / "Caf\u00e9")
 
     def test_reject_path_escape(self):
         seal(self.root)

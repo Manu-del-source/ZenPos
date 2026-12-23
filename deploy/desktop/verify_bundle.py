@@ -11,6 +11,7 @@ import hashlib
 import importlib
 import json
 import os
+import secrets
 from pathlib import Path
 import subprocess
 import sys
@@ -58,10 +59,27 @@ def verify(root):
     print(f"Verified all {len(records)} bundled files", flush=True)
 
 
+def validate_windows_paths(root, target, data):
+    # PostgreSQL's Windows binaries can interpret non-ASCII executable,
+    # share, data and password-file paths using the legacy ANSI code page
+    # even when the initialized database is UTF-8. Reject this before setup
+    # replaces program files or creates business data. Spaces are supported.
+    for label, path in (("staging folder", root), ("installation folder", target),
+                        ("business data folder", data)):
+        if not str(path.resolve()).isascii():
+            raise RuntimeError(
+                f"PostgreSQL requires an ASCII-only {label}: {path}. "
+                "Use a Windows till account with an ASCII-only profile path "
+                "and an ASCII-only installation folder (spaces are allowed). "
+                "Do not rename or move an existing business data directory."
+            )
+
+
 def check_target(target, root):
     """Refuse arbitrary directories, data paths and repair while ZenPOS is active."""
     target = target.resolve()
     data = (Path(os.environ["LOCALAPPDATA"]) / "ZenPOS-Desktop").resolve()
+    validate_windows_paths(root, target, data)
     if target.is_relative_to(data) or data.is_relative_to(target):
         raise RuntimeError("Installation path overlaps the protected business data folder")
     if target.exists() and (not target.is_dir() or (any(target.iterdir()) and not (
@@ -106,6 +124,29 @@ def preflight(root):
     for command in ("postgres", "initdb", "pg_ctl", "pg_dump", "pg_restore", "psql"):
         subprocess.run([str(root / "resources/pgsql/bin" / (command + ".exe")), "--version"],
                        check=True, timeout=30, stdin=subprocess.DEVNULL)
+    # A version command alone does not exercise the PostgreSQL bootstrap or
+    # the share-directory encoding. Initialize an isolated throwaway cluster
+    # in the verified stage, never the real DB, and never start a listener.
+    print("Checking disposable PostgreSQL initialization...", flush=True)
+    with tempfile.TemporaryDirectory(prefix="zenpos-preflight-", dir=root) as scratch:
+        scratch = Path(scratch)
+        # initdb drops elevated Administrator membership on Windows. Grant
+        # the actual current account explicitly, just as the live runtime does.
+        system32 = Path(os.environ["SystemRoot"]) / "System32"
+        row = subprocess.check_output([str(system32 / "whoami.exe"), "/user", "/fo", "csv", "/nh"],
+                                      text=True, errors="replace", timeout=30)
+        sid = next(csv.reader(row.strip().splitlines()))[1]
+        if not sid.startswith("S-1-"):
+            raise RuntimeError("Could not determine the current Windows account SID.")
+        subprocess.run([str(system32 / "icacls.exe"), str(scratch), "/inheritance:r", "/grant:r",
+                        f"*{sid}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"], check=True, timeout=30)
+        pwfile = scratch / "password"
+        pwfile.write_text(secrets.token_hex(32) + "\n", encoding="ascii")
+        subprocess.run([str(root / "resources/pgsql/bin/initdb.exe"), "-D", str(scratch / "postgres"),
+                        "-U", "zenpos", "--auth=scram-sha-256", "--encoding=UTF8", "--locale=C",
+                        "--no-sync", f"--pwfile={pwfile}"], check=True, timeout=160,
+                       cwd=root, stdin=subprocess.DEVNULL)
+    print("Disposable PostgreSQL initialization passed", flush=True)
     # Load the actual Electron native executable without opening a GUI or DB.
     subprocess.run([str(root / "ZenPOS.exe"), "--version"], check=True, timeout=30,
                    env={**os.environ, "ELECTRON_RUN_AS_NODE": "1"}, stdin=subprocess.DEVNULL)
@@ -125,6 +166,8 @@ def main():
     else:
         if args.target is None:
             parser.error("--target is required")
+        data = Path(os.environ["LOCALAPPDATA"]) / "ZenPOS-Desktop"
+        validate_windows_paths(root, args.target, data)
         if args.action == "install-check":
             verify(root)
             preflight(root)

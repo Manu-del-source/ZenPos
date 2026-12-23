@@ -16,7 +16,14 @@ the minimum **target**, not a claim of physical-machine certification. Use
 an updated OS, preferably Windows 11 or Windows 10 22H2 with ESU / supported
 LTSC. Windows 10 Home/Pro ordinary servicing ended on 14 October 2025.
 Windows 7, 8, 8.1 and 32-bit Windows are not supported; ARM64 is not a tested
-target. Do not downgrade Electron or PostgreSQL to obsolete releases.
+target. PostgreSQL 16 on Windows has a [known UTF-8 bootstrap issue with non-ASCII paths](https://www.postgresql.org/message-id/642665.1738684548%40sss.pgh.pa.us).
+Use an ASCII-only Windows profile and installation/data folder path (spaces
+are fine). Check `$env:LOCALAPPDATA` in PowerShell. If the profile path
+contains accented/non-Latin characters, create a dedicated standard Windows
+till account with an ASCII-only name before onboarding a new business.
+Do not rename or move an existing user profile or database; arrange a tested
+backup/restore migration with the operator instead. Unicode business names,
+product names and sale data are still supported by the UTF-8 database. Do not downgrade Electron or PostgreSQL to obsolete releases.
 
 Before travelling to the client, ask them to run `winver` and check Settings >
 System > About > System type: **64-bit operating system, x64-based processor**.
@@ -89,7 +96,8 @@ software-rendering option from PowerShell (sandbox remains enabled):
 ### Windows acceptance evidence and limits
 
 The identical installer must pass on Windows Server 2025 and Server 2022
-hosted runners. The tests use a spaced/Unicode installation path, remove
+hosted runners. The tests explicitly reject unsupported non-ASCII program
+paths before installation, then install to an ASCII path with spaces, remove
 build tools from PATH, run the actual installer, verify hashes, start the
 local server, authenticate, back up, rehearse restoration, inject a damaged
 Python dependency and repair the program while preserving the disposable
