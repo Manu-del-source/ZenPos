@@ -133,7 +133,8 @@ installer clicks, and complete offline sale acceptance remain manual.
 
 The `ZenPOS-Desktop-Cashier-Update` artifact for the floating-cashier change
 is an application-only update, not a standalone installer. It is compatible
-only with the original pilot build a443ccbd15479c2cf7071bfd6c8bda70b6b29713.
+only with the original pilot build (source a443ccbd15479c2cf7071bfd6c8bda70b6b29713,
+packaged PR merge checkout 93596733dff40ab7562bdbcaaf9e9a6ee736ffca).
 The build verifies that the runtime and dependencies have not changed.
 Back up the database from ZenPOS Operator while the app is still running,
 close all active shifts, quit the application completely, and extract the
