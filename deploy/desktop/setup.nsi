@@ -11,7 +11,15 @@ Section
     Abort
   fresh:
   SetOutPath "$INSTDIR"
+  SetOverwrite on
+  ClearErrors
   File /r "bundle\*"
+  IfErrors extraction_failed extracted
+  extraction_failed:
+    SetErrorLevel 1
+    MessageBox MB_OK "ZenPOS installation failed while extracting program files. Business data has not been removed." /SD IDOK
+    Abort
+  extracted:
   CreateDirectory "$SMPROGRAMS\ZenPOS"
   CreateShortcut "$SMPROGRAMS\ZenPOS\ZenPOS Desktop.lnk" "$INSTDIR\ZenPOS.exe"
   CreateShortcut "$SMPROGRAMS\ZenPOS\ZenPOS Operator.lnk" "$INSTDIR\Operator-ZenPOS.bat"
