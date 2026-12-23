@@ -84,6 +84,26 @@ jobs:
           & $nsis setup.nsi
           if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
           (Get-FileHash ZenPOS-Setup.exe -Algorithm SHA256).Hash + "  ZenPOS-Setup.exe" | Set-Content -Encoding ascii SHA256SUMS
+      - name: Test actual Windows installer and extracted file integrity
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP native
+          $bundle = Join-Path $out bundle
+          $installed = Join-Path $env:RUNNER_TEMP 'ZenPOS Installed Test'
+          $process = Start-Process -FilePath (Join-Path $out ZenPOS-Setup.exe) -ArgumentList "/S /D=$installed" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
+          foreach ($file in Get-ChildItem $bundle -Recurse -File -Force) {
+            $relative = [IO.Path]::GetRelativePath($bundle, $file.FullName)
+            $target = Join-Path $installed $relative
+            if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw "Missing installed file: $relative" }
+            if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+              throw "Corrupted installed file: $relative"
+            }
+          }
+          $runtime = Join-Path $installed resources/runtime/python.exe
+          & $runtime -I -u deploy/desktop/smoke.py $installed
+          if ($LASTEXITCODE -ne 0) { throw "Installed service smoke test failed" }
       - name: Create Linux archive
         if: runner.os == 'Linux'
         shell: bash
