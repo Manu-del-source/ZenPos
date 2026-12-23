@@ -5,7 +5,7 @@ from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 from modules.accounts.permissions import user_has_permission_at_branch
-from modules.accounts.stations import check_sale, restaurant, station
+from modules.accounts.stations import allows_till, check_sale, restaurant, station
 from modules.branches.models import Branch, CashMovement, CashSession, Till
 from modules.branches.services import record_cash_movement
 from modules.catalog.models import Product
@@ -307,11 +307,11 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
         branch = attrs.get("branch")
         employee = station(self.request_user)
         if employee and (
-            till != employee.assigned_till or branch != employee.branch
+            not allows_till(employee, till) or branch != employee.branch
             or attrs.get("business_unit") != employee.assigned_unit
             or restaurant(employee) != bool(self.context.get("restaurant_order"))
         ):
-            raise serializers.ValidationError("Use your assigned workspace, department and till.")
+            raise serializers.ValidationError("Use your assigned department and an allowed till.")
         if till is not None and branch is not None and till.branch_id != branch.pk:
             raise serializers.ValidationError(
                 {"till": "That till is at a different branch than the one you selected."}
@@ -459,7 +459,7 @@ class SaleSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             branch = till.branch
             cash_session = self._open_session_for_till(till)
             if station(cashier) and (not cash_session or cash_session.opened_by_id != cashier.pk):
-                raise serializers.ValidationError({"till": "Open your own assigned shift first."})
+                raise serializers.ValidationError({"till": "Open your own shift at this till first."})
 
         business_unit = validated_data.pop("business_unit", None)
         if business_unit is None and branch is not None:
