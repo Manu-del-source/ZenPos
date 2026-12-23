@@ -66,3 +66,15 @@ it('respects organisation, business type and staff permissions', () => {
   expect(stationHome({ ...user, permissions: ['restaurant.kitchen.view'] })).toBe('/kitchen');
   expect(stationHome({ ...user, permissions: ['sales.create'] })).toBeNull();
 });
+
+it('lets a floating cashier choose any active branch till but only check out their own shift', () => {
+  const floating = { ...user, cashier_station: { branch: 'b', unit: 'cafe', till: null, restaurant: true } };
+  const rows = [
+    tills[0], { ...tills[1], open_session: { opened_by: 'other' } },
+    { ...tills[0], id: 'elsewhere', branch: 'other' },
+    { ...tills[0], id: 'inactive', is_active: false },
+  ];
+  expect(stationHome(floating)).toBe('/restaurant-orders');
+  expect(stationTills(rows, floating).map(row => row.id)).toEqual(['retail', 'dining']);
+  expect(checkoutTills(rows, floating, 'b').map(row => row.id)).toEqual(['retail']);
+});
