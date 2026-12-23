@@ -99,7 +99,7 @@ export function WorkspacePicker({ workspace, locked = false }) {
           </select>
         </label>
       </div>
-      {workspace.station && <p className="mt-3 text-sm font-bold">Restaurant till · {workspace.station.tillName}</p>}
+      {workspace.station && <p className="mt-3 text-sm font-bold">Restaurant till · {workspace.station.tillName || 'Choose in My Shift'}</p>}
       {error && <p role="alert" className="mt-3 text-sm text-red-500">{error}</p>}
       {!loading && !error && !unit && <p className="mt-3 text-sm text-slate-500">No active restaurant or café department at this branch.</p>}
       {locked && <p className="mt-3 text-xs text-slate-500">Finish or clear the current order before changing departments.</p>}
