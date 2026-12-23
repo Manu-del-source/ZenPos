@@ -8,7 +8,10 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
-BASE = "a443ccbd15479c2cf7071bfd6c8bda70b6b29713"
+BASES = {
+    "a443ccbd15479c2cf7071bfd6c8bda70b6b29713",
+    "93596733dff40ab7562bdbcaaf9e9a6ee736ffca",  # original PR merge checkout
+}
 
 
 def main():
@@ -22,7 +25,7 @@ def main():
     resources = args.install_dir.resolve() / "resources"
     server = resources / "server"
     version = (server / "version.txt").read_text().strip()
-    if version != BASE:
+    if version not in BASES:
         raise SystemExit("This update is only compatible with the original desktop pilot build.")
     package = Path(__file__).with_name("server-update.zip")
     expected = Path(__file__).with_name("SHA256SUMS").read_text().split()[0]
@@ -35,7 +38,7 @@ def main():
     )
     if "PostgreSQL running: False" not in state.stdout:
         raise SystemExit("Back up and close ZenPOS Desktop before applying the update.")
-    old = resources / ("server-before-" + BASE[:12])
+    old = resources / ("server-before-" + version[:12])
     if old.exists():
         raise SystemExit(f"Previous program backup exists: {old}. Contact the operator before retrying.")
     with tempfile.TemporaryDirectory(prefix="zenpos-update-", dir=resources) as temp:
