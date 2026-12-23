@@ -25,7 +25,8 @@ def test_cashier_assignment(admin_client, branch, kind, product, other_branch):
         "assigned_unit": unit.pk,
     }
     url = "/api/v2/employees/"
-    assert admin_client.post(url, {**payload, "assigned_unit": None}, format="json").status_code == 400
+    required = admin_client.post(url, {**payload, "assigned_unit": None}, format="json")
+    assert required.status_code == 400
     wrong = Till.objects.create(branch=other_branch, organization=org, name="Other branch")
     payload["assigned_till"] = wrong.pk
     assert admin_client.post(url, payload, format="json").status_code == 400
@@ -76,7 +77,9 @@ def test_cashier_assignment(admin_client, branch, kind, product, other_branch):
 
 
 @pytest.mark.parametrize("kind", ["RETAIL", "RESTAURANT"])
-def test_floating_cashier_selects_till_when_opening_shift(admin_client, branch, kind, other_branch, product):
+def test_floating_cashier_selects_till_when_opening_shift(
+    admin_client, branch, kind, other_branch, product
+):
     org = branch.organization
     org.business_type = "HYBRID"
     org.save(update_fields=["business_type"])
@@ -85,8 +88,12 @@ def test_floating_cashier_selects_till_when_opening_shift(admin_client, branch, 
     )
     till_a = Till.objects.create(branch=branch, organization=org, name="Till A")
     till_b = Till.objects.create(branch=branch, organization=org, name="Till B")
-    wrong = Till.objects.create(branch=other_branch, organization=other_branch.organization, name="Wrong")
-    inactive = Till.objects.create(branch=branch, organization=org, name="Inactive", is_active=False)
+    wrong = Till.objects.create(
+        branch=other_branch, organization=other_branch.organization, name="Wrong"
+    )
+    inactive = Till.objects.create(
+        branch=branch, organization=org, name="Inactive", is_active=False
+    )
     payload = {
         "first_name": "Flo", "last_name": "Cashier", "username": "floating.cashier",
         "password": "Garden!56-Counter", "branch": branch.pk, "create_login": True,
@@ -124,7 +131,8 @@ def test_floating_cashier_selects_till_when_opening_shift(admin_client, branch, 
             "items": [{"product": product.pk, "quantity": "1"}],
             "payment_method": "CASH", "cash_received": "100.00",
         }
-        assert client.post("/api/v2/sales/", {**sale, "till": till_b.pk}, format="json").status_code == 400
+        denied = client.post("/api/v2/sales/", {**sale, "till": till_b.pk}, format="json")
+        assert denied.status_code == 400
         posted = client.post("/api/v2/sales/", sale, format="json")
         assert posted.status_code == 201, posted.data
     closed = client.post(
@@ -140,6 +148,8 @@ def test_floating_cashier_selects_till_when_opening_shift(admin_client, branch, 
         {"counted_cash": "0.00"}, format="json",
     ).status_code == 200
     employee_url = f"/api/v2/employees/{employee.pk}/"
-    assert admin_client.patch(employee_url, {"assigned_till": till_a.pk}, format="json").status_code == 200
-    assert admin_client.patch(employee_url, {"assigned_till": None}, format="json").status_code == 200
+    fixed = admin_client.patch(employee_url, {"assigned_till": till_a.pk}, format="json")
+    assert fixed.status_code == 200, fixed.data
+    flexible = admin_client.patch(employee_url, {"assigned_till": None}, format="json")
+    assert flexible.status_code == 200, flexible.data
     assert open_at(till_b).status_code == 201
