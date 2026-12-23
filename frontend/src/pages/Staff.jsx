@@ -92,7 +92,7 @@ export default function Staff({ user }) {
       }
       return rows.filter((row) => row.is_active && row.branch === branchId);
     }
-    Promise.all([options('/business-units/'), options('/tills/')])
+    Promise.all([options('/business-units/'), options('/tills/').catch(() => [])])
       .then(([units, tills]) => { if (active) setChoices({ units, tills }); })
       .catch(() => { if (active) setChoices({ error: true }); });
     return () => { active = false; };
@@ -107,16 +107,18 @@ export default function Staff({ user }) {
     }
     if (login && form.password !== form.confirmPassword) return toast.error('Passwords do not match.');
     if (login && form.status !== 'ACTIVE') return toast.error('Only active employees can receive a login.');
-    if (cashier && ((login && user.business_type === 'HYBRID') || form.assigned_unit || form.assigned_till)
-        && (!form.assigned_unit || !form.assigned_till)) {
-      return toast.error('Select both the department and till.');
+    if (cashier && ((login && user.business_type === 'HYBRID') || form.assigned_till || editing?.assigned_unit)
+        && !form.assigned_unit) {
+      return toast.error('Select a department.');
     }
     setSaving(true);
     const payload = {
       first_name: form.first_name.trim(), last_name: form.last_name.trim(),
       phone: form.phone, email: form.email, notes: form.notes, status: form.status,
       branch: form.branch || null, role: form.role || null, start_date: form.start_date || null,
-      ...(cashier && form.assigned_unit && { assigned_unit: form.assigned_unit, assigned_till: form.assigned_till }),
+      ...(cashier && {
+        assigned_unit: form.assigned_unit || null, assigned_till: form.assigned_till || null,
+      }),
       ...(login && { create_login: true, username: form.username.trim(), password: form.password }),
     };
     try {
@@ -191,7 +193,7 @@ export default function Staff({ user }) {
                 <td className="p-4 text-slate-300">{row.branch_name || '—'}</td>
                 <td className="p-4 text-slate-300">{row.role_name || '—'}
                   {row.role_name === 'CASHIER' && <div className="mt-1 text-xs font-semibold">
-                    {row.assigned_unit ? [row.assigned_unit_name, row.assigned_till_name].join(' · ') : 'Unassigned'}
+                    {row.assigned_unit ? [row.assigned_unit_name, row.assigned_till_name || 'Any available till'].join(' · ') : 'Any available till'}
                   </div>}</td>
                 <td className="p-4 text-center">
                   <span className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border ${STATUS_STYLES[row.status] || ''}`}>{row.status}</span>
@@ -261,17 +263,17 @@ export default function Staff({ user }) {
                     {choices?.units?.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
                   </select>
                 </label>
-                <label>Assigned till
-                  <select className="input mt-1" value={form.assigned_till || ''} disabled={!choices?.tills}
+                <label>Assigned till (optional)
+                  <select className="input mt-1" value={form.assigned_till || ''} disabled={!form.assigned_unit || !choices?.tills}
                     onChange={(e) => setForm({ ...form, assigned_till: e.target.value })}>
-                    <option value="">Select till…</option>
+                    <option value="">Any available till</option>
                     {choices?.tills?.map((till) => <option key={till.id} value={till.id}>{till.name}</option>)}
                   </select>
                 </label>
                 {branchId && <p className="sm:col-span-2 text-sm text-stone-700">
                   {!choices ? 'Loading departments and tills…' : choices.error ? 'Unable to load assignments. Reopen the form to retry.'
-                    : !choices.units.length || !choices.tills.length ? 'This branch needs an active department and till.'
-                      : 'Close the current shift before changing assignments. Sign in again after a change.'}
+                    : !choices.units.length ? 'This branch needs an active department.'
+                      : 'Cashiers choose an available till in My Shift. Close any open shift before changing assignments.'}
                 </p>}
               </>}
               <label>Employment status
