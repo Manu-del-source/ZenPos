@@ -44,8 +44,13 @@ distribution or older laptop.
 ## Initial business setup
 
 Sign in using the new platform operator, create the business and permanent
-owner password, first branch and department. Create a till, cashier and
-catalogue, add stock and open a shift. No email invitation is needed.
+owner password, first branch and department. Managers can register physical tills
+from My Shift using Register a till. Create a cashier and choose their department
+for hybrid businesses. Leave Assigned till as Any available till to allow the
+cashier to select an active till in their branch at shift opening. A cashier with a
+department assignment must close their current shift before moving to another till.
+Existing fixed till assignments can be cleared by a manager after closing shifts.
+Create the catalogue, add stock and open a shift. No email invitation is needed.
 For manual M-Pesa open the same local address with /admin/ appended
 in a browser and authenticate as the platform admin. Enable manual
 confirmation for the correct production Merchant Till Account. The cashier
@@ -123,3 +128,31 @@ OS, exercise local routes, login, backup and test restore, stop and
 restart. Artifacts contain program files only, not smoke-test data.
 They are unsigned pilot builds. Physical scanner and printer validation,
 installer clicks, and complete offline sale acceptance remain manual.
+
+### Original pilot cashier update
+
+The `ZenPOS-Desktop-Cashier-Update` artifact for the floating-cashier change
+is an application-only update, not a standalone installer. It is compatible
+only with the original pilot build a443ccbd15479c2cf7071bfd6c8bda70b6b29713.
+The build verifies that the runtime and dependencies have not changed.
+Back up the database from ZenPOS Operator while the app is still running,
+close all active shifts, quit the application completely, and extract the
+update artifact into a new directory. Run from that directory:
+
+Linux:
+
+```bash
+~/.local/opt/zenpos-desktop/resources/runtime/bin/python3 -I apply_cashier_update.py
+```
+
+Windows PowerShell:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\ZenPOS Desktop\resources\runtime\python.exe" -I .\apply_cashier_update.py
+```
+
+The updater checks the installed version and archive checksum, checks that
+PostgreSQL is stopped, and retains the previous program directory. It does
+not replace the database, generated .env, logs or backup directory.
+Restart ZenPOS, sign in again, and test the shift and sale flow. For newer
+or incompatible builds use a full installer and preserve the data directory.
