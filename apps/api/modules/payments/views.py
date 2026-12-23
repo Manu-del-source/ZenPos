@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
 from modules.accounts.permissions import user_has_permission, user_has_permission_at_branch
-from modules.accounts.stations import check_sale, station
+from modules.accounts.stations import check_sale, sale_scope, station
 from modules.branches.models import Branch
 from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
@@ -91,10 +91,7 @@ class PaymentViewSet(
         queryset = super().get_queryset()
         employee = station(self.request.user)
         if employee:
-            queryset = queryset.filter(
-                sale__business_unit_id=employee.assigned_unit_id,
-                sale__till_id=employee.assigned_till_id,
-            )
+            queryset = queryset.filter(**sale_scope(employee, "sale__"))
         params = self.request.query_params
 
         sale = params.get("sale")
