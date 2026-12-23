@@ -12,8 +12,10 @@ const money = (value) => Number(value || 0).toLocaleString('en-KE', {
 
 export default function Shift({ user = {} }) {
   const station = readStation(user);
-  const stationId = station?.till;
-  const stationBranch = station?.branch;
+  const stationId = user.cashier_station?.till ?? station?.till;
+  const stationBranch = user.cashier_station?.branch ?? station?.branch;
+  const assignedCashier = Boolean(user.cashier_station);
+  const canManageTills = !assignedCashier && (user.is_superuser || user.permissions?.includes('tills.manage'));
   const [tills, setTills] = useState([]);
   const [selectedTillId, setSelectedTillId] = useState(() => localStorage.getItem('pos.till') || '');
   const [openingCash, setOpeningCash] = useState('0.00');
@@ -25,6 +27,11 @@ export default function Shift({ user = {} }) {
   const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  const [registerBranches, setRegisterBranches] = useState([]);
+  const [registerBranch, setRegisterBranch] = useState('');
+  const [registerName, setRegisterName] = useState('');
+  const [registerLoading, setRegisterLoading] = useState(false);
 
   const selectedTill = useMemo(
     () => tills.find((till) => String(till.id) === String(selectedTillId)) || null,
@@ -48,7 +55,10 @@ export default function Shift({ user = {} }) {
       const available = stationTills(data?.results || (Array.isArray(data) ? data : []), user);
       setTills(available);
       const preferred = preferredId || localStorage.getItem('pos.till') || '';
-      if (preferred && available.some((till) => String(till.id) === String(preferred))) {
+      const own = assignedCashier && available.find(till => till.open_session?.opened_by === user.username);
+      if (own) {
+        setSelectedTillId(String(own.id));
+      } else if (preferred && available.some((till) => String(till.id) === String(preferred))) {
         setSelectedTillId(String(preferred));
       } else if (available.length === 1) {
         setSelectedTillId(String(available[0].id));
@@ -61,7 +71,7 @@ export default function Shift({ user = {} }) {
     } finally {
       setLoading(false);
     }
-  }, [stationId, stationBranch, user.id]);
+  }, [stationId, stationBranch, user.id, user.username, assignedCashier]);
 
   useEffect(() => { loadTills(); }, [loadTills]);
 
@@ -142,6 +152,41 @@ export default function Shift({ user = {} }) {
     }
   };
 
+  const showRegister = async () => {
+    setRegistering(true);
+    setRegisterLoading(true);
+    try {
+      const { data } = await api.get('/branches/', { params: { page_size: 100 } });
+      const rows = (Array.isArray(data) ? data : data.results || []).filter(branch => branch.is_active);
+      setRegisterBranches(rows);
+      setRegisterBranch(rows.length === 1 ? rows[0].id : '');
+    } catch (error) {
+      toast.error(apiError(error, 'Could not load branches.'));
+      setRegistering(false);
+    } finally {
+      setRegisterLoading(false);
+    }
+  };
+
+  const registerTill = async event => {
+    event.preventDefault();
+    if (!canManageTills || !registerBranch || !registerName.trim() || registerLoading) return;
+    setRegisterLoading(true);
+    try {
+      const { data } = await api.post('/tills/', {
+        branch: registerBranch, name: registerName.trim(), is_active: true,
+      });
+      setRegistering(false);
+      setRegisterName('');
+      toast.success('Till registered.');
+      await loadTills(data.id);
+    } catch (error) {
+      toast.error(apiError(error, 'Could not register till.'));
+    } finally {
+      setRegisterLoading(false);
+    }
+  };
+
   const exportShift = async () => {
     if (!lastClosed || downloading) return;
     setDownloading(true);
@@ -159,7 +204,7 @@ export default function Shift({ user = {} }) {
         <div>
           <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-[#FF5938]">Cash control</p>
           <h1 className="text-3xl font-black tracking-tight text-[#171715]">My Shift</h1>
-          {station && <p className="mt-2 font-bold">Restaurant · {station.tillName}</p>}
+          {station && <p className="mt-2 font-bold">Restaurant · {station.tillName || 'Any available till'}</p>}
           <p className="mt-2 max-w-2xl text-sm text-slate-600">Open your till with a counted float, work sales through POS, then close with the physical cash count. ZenPOS calculates the expected amount and variance.</p>
         </div>
         <button type="button" onClick={() => loadTills(selectedTillId)} disabled={loading || submitting} className="btn-secondary flex items-center gap-2">
@@ -172,9 +217,31 @@ export default function Shift({ user = {} }) {
           <div className="grid h-11 w-11 place-items-center rounded-xl bg-slate-100 text-[#FF5938]"><Store size={21} /></div>
           <div>
             <h2 className="font-bold text-[#171715]">Register</h2>
-            <p className="text-sm text-slate-600">Choose a till you are assigned to.</p>
+            <p className="text-sm text-slate-600">Choose an available till at your branch.</p>
           </div>
         </div>
+        {canManageTills && !registering &&
+          <button type="button" className="btn-secondary" onClick={showRegister}>Register a till</button>}
+        {canManageTills && registering && (
+          <form onSubmit={registerTill} className="space-y-3 rounded-xl border border-slate-200 p-4">
+            <h3 className="font-bold">Register a new till</h3>
+            <label className="block">Branch
+              <select className="input mt-1" value={registerBranch} required disabled={registerLoading}
+                onChange={event => setRegisterBranch(event.target.value)}>
+                <option value="">Select branch…</option>
+                {registerBranches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+              </select>
+            </label>
+            <label className="block">Till name
+              <input className="input mt-1" value={registerName} required maxLength={100}
+                disabled={registerLoading} placeholder="Till 01" onChange={event => setRegisterName(event.target.value)} />
+            </label>
+            <div className="flex gap-2">
+              <button type="submit" className="btn-primary" disabled={registerLoading || !registerBranch || !registerName.trim()}>Save till</button>
+              <button type="button" className="btn-secondary" disabled={registerLoading} onClick={() => setRegistering(false)}>Cancel</button>
+            </div>
+          </form>
+        )}
         {loading && <p className="text-sm text-slate-600">Loading your tills…</p>}
         {!loading && loadError && (
           <div role="alert" className="rounded-xl border border-red-800 p-4 text-sm text-red-800">
@@ -190,7 +257,7 @@ export default function Shift({ user = {} }) {
         {tills.length > 0 && (
           <label className="block max-w-xl">
             <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Till</span>
-            <select className="input" disabled={loading || submitting} value={selectedTillId} onChange={(event) => chooseTill(event.target.value)}>
+            <select className="input" disabled={loading || submitting || Boolean(assignedCashier && ownOpenSession)} value={selectedTillId} onChange={(event) => chooseTill(event.target.value)}>
               <option value="">Select a till…</option>
               {tills.map((till) => (
                 <option key={till.id} value={till.id}>

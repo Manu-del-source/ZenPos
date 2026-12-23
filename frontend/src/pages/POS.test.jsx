@@ -49,7 +49,7 @@ describe('supermarket register', () => {
     const handler = window.addEventListener.mock.calls.filter(([name]) => name === 'keydown').at(-1)[1];
     act(() => handler({ key, preventDefault() {} }));
   };
-  async function assignedRegister(openedBy = 'cashier') {
+  async function assignedRegister(openedBy = 'cashier', floating = false) {
     act(() => view.unmount());
     vi.stubGlobal('HTMLElement', class {});
     const baskets = new Map();
@@ -63,7 +63,7 @@ describe('supermarket register', () => {
     const routes = {
       '/auth/me/': {
         username: 'cashier', id: 'u1', organization: 'o1', permissions: ['cash.open', 'sales.view'],
-        cashier_station: { branch: 'b1', unit: 'retail', unitName: 'Supermarket', till: 't1', tillName: 'Till 01' },
+        cashier_station: { branch: 'b1', unit: 'retail', unitName: 'Supermarket', till: floating ? null : 't1', tillName: floating ? null : 'Till 01' },
       },
       '/branches/': [{ id: 'b1', name: 'Main branch' }],
       '/tills/t1/': { id: 't1', branch: 'b1', is_active: true, open_session: { id: 's1', opened_by: openedBy } },
@@ -93,6 +93,19 @@ describe('supermarket register', () => {
     expect(api.post).toHaveBeenCalledWith('/sales/', expect.objectContaining({
       branch: 'b1', business_unit: 'retail', till: 't1', payment_method: 'CASH', cash_received: '500.00',
       items: [{ product: 'p1', quantity: 2 }],
+    }));
+  });
+
+  it('allows a floating cashier to use their current open till', async () => {
+    await assignedRegister('cashier', true);
+    await scan('001');
+    expect(button('Checkout').props.disabled).toBe(false);
+    press('F8');
+    act(() => view.root.findByProps({ id: 'cash-received' }).props.onChange({ target: { value: '500' } }));
+    api.post.mockResolvedValueOnce({ data: { id: 'cash1', sale_number: '001', total_amount: '100.00' } });
+    await act(async () => button('Complete cash sale').props.onClick());
+    expect(api.post).toHaveBeenCalledWith('/sales/', expect.objectContaining({
+      branch: 'b1', business_unit: 'retail', till: 't1',
     }));
   });
 

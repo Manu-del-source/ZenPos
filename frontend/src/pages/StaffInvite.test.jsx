@@ -52,7 +52,7 @@ async function addEmployee(business_type = 'RETAIL') {
   change('Employee role', 'cashier-role', 'select');
 }
 
-it('requires and submits the hybrid cashier station', async () => {
+it('requires the hybrid department but not a till', async () => {
   await addEmployee('HYBRID');
   change('Username', 'amina01');
   change('Permanent password', 'Garden!48-House');
@@ -60,10 +60,9 @@ it('requires and submits the hybrid cashier station', async () => {
   await submit();
   expect(api.post).not.toHaveBeenCalled();
   change('Assigned department', 'dining', 'select');
-  change('Assigned till', 't1', 'select');
   await submit();
   expect(api.post).toHaveBeenCalledWith('/employees/', expect.objectContaining({
-    assigned_unit: 'dining', assigned_till: 't1',
+    assigned_unit: 'dining', assigned_till: null,
   }));
 });
 

@@ -14,7 +14,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
 
-from modules.accounts.stations import check_sale, restaurant, station
+from modules.accounts.stations import allows_till, check_sale, restaurant, sale_scope, station
 from modules.branches.models import Branch, CashSession
 from modules.catalog.models import Product
 from modules.core.audit import record_audit
@@ -105,10 +105,7 @@ class SaleViewSet(
             queryset = queryset.prefetch_related("items__product")
         employee = station(self.request.user)
         if employee:
-            queryset = queryset.filter(
-                business_unit_id=employee.assigned_unit_id,
-                till_id=employee.assigned_till_id,
-            )
+            queryset = queryset.filter(**sale_scope(employee))
         params = self.request.query_params
 
         status_param = params.get("status")
@@ -356,10 +353,7 @@ class SaleReturnViewSet(
         queryset = super().get_queryset()
         employee = station(self.request.user)
         if employee:
-            queryset = queryset.filter(
-                sale__business_unit_id=employee.assigned_unit_id,
-                sale__till_id=employee.assigned_till_id,
-            )
+            queryset = queryset.filter(**sale_scope(employee, "sale__"))
         params = self.request.query_params
         status_param = params.get("status")
         if status_param:
@@ -1206,8 +1200,8 @@ class RestaurantOrderViewSet(
         data = checkout.validated_data
         till = data["till"]
         employee = station(request.user)
-        if employee and employee.assigned_till_id != till.pk:
-            raise ValidationError({"till": "Use your assigned till."})
+        if employee and not allows_till(employee, till):
+            raise ValidationError({"till": "Choose an allowed till at your assigned branch."})
         # Lock the current shift through sale creation; a simultaneous close
         # must not leave recorded cash outside a shift.
         session = (

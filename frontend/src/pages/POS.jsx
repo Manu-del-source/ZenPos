@@ -202,9 +202,9 @@ export default function POS({ registerBar } = {}) {
     name: station?.tillName || (verifiedTill?.id === till ? verifiedTill.name : ''),
     open: Boolean(till && session && verifiedTill?.id === till && verifiedTill.branch === branchId &&
       verifiedTill.is_active && verifiedTill.open_session?.id === session &&
-      verifiedTill.open_session?.opened_by === me?.username && (!station || station.till === till)),
+      verifiedTill.open_session?.opened_by === me?.username && (!station?.till || station.till === till)),
   };
-  const needsShift = station && (station.till !== till || !session || (verifiedTill?.id === till && !shift.open));
+  const needsShift = station && !shift.open;
   const focusScan = () => searchRef.current?.focus();
   const cartList = useRef(null);
   const scanLock = useRef(false);
@@ -510,7 +510,7 @@ export default function POS({ registerBar } = {}) {
       return;
     }
     if (needsShift || (station && (branchId !== station.branch || businessUnitId !== station.unit))) {
-      toast.error('Open My Shift at your assigned till before checkout.');
+      toast.error('Open your shift at an available till before checkout.');
       return;
     }
     if (!branchId || businessUnitsError) {
@@ -1456,7 +1456,7 @@ export default function POS({ registerBar } = {}) {
         <p className="reg-warning">No active departments returned for this branch.</p>
       )}
       {!station && businessUnits.length > 1 && !businessUnitId && <p className="reg-warning">Choose a department before checkout.</p>}
-      {needsShift && <p className="reg-warning">Open My Shift at your assigned till before checkout.</p>}
+      {needsShift && <p className="reg-warning">Open your shift at an available till before checkout.</p>}
 
       <div className="reg-work">
         <section className="reg-cart" aria-label="Current cart">

@@ -41,7 +41,7 @@ export function stationHome(user) {
 export function stationTills(rows, user) {
   const station = user?.cashier_station || readStation(user);
   return rows.filter(row => row.is_active && (!station ||
-    (station.till === row.id && station.branch === row.branch)));
+    (station.branch === row.branch && (!station.till || station.till === row.id))));
 }
 
 export function checkoutTills(rows, user, branch) {
