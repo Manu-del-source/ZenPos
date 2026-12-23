@@ -100,3 +100,49 @@ jobs:
             ${{ runner.temp }}/native/SHA256SUMS
           if-no-files-found: error
           retention-days: 21
+
+  cashier-update:
+    # This intentionally targets the original pilot build, not arbitrary versions.
+    if: github.event_name == 'pull_request' && github.head_ref == 'fix/cashier-flexible-tills'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Ensure runtime and dependencies are compatible with the installed pilot
+        run: |
+          git diff --exit-code a443ccbd15479c2cf7071bfd6c8bda70b6b29713 HEAD -- apps/api/requirements deploy/desktop/runtime.py deploy/desktop/worker.py deploy/desktop/build.py deploy/desktop/main.cjs deploy/desktop/package.json
+      - name: Build local frontend
+        working-directory: frontend
+        env:
+          VITE_LOCAL_TILL: 'true'
+          VITE_API_BASE_URL: /api/v2
+          VITE_GOOGLE_CLIENT_ID: ''
+          VITE_PRIVACY_OPERATOR_NAME: ZenPOS Desktop
+          VITE_PRIVACY_CONTACT_EMAIL: pilot@localhost.invalid
+        run: npm ci && npm run build
+      - name: Prepare small standalone application update
+        run: |
+          mkdir -p "$RUNNER_TEMP/update/stage" "$RUNNER_TEMP/update/output"
+          git archive HEAD apps/api | tar -x -C "$RUNNER_TEMP/update/stage"
+          mv "$RUNNER_TEMP/update/stage/apps/api" "$RUNNER_TEMP/update/stage/api"
+          rmdir "$RUNNER_TEMP/update/stage/apps"
+          cp -a frontend/dist "$RUNNER_TEMP/update/stage/frontend"
+          git rev-parse HEAD > "$RUNNER_TEMP/update/stage/version.txt"
+          cp deploy/desktop/apply_cashier_update.py "$RUNNER_TEMP/update/output/"
+          cd "$RUNNER_TEMP/update/stage"
+          zip -qr ../output/server-update.zip api frontend version.txt
+          cd ../output
+          sha256sum server-update.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZenPOS-Desktop-Cashier-Update
+          path: ${{ runner.temp }}/update/output
+          if-no-files-found: error
+          retention-days: 21
