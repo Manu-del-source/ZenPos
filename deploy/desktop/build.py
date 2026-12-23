@@ -93,8 +93,8 @@ def main():
     shutil.copytree(python.parent if WINDOWS else python.parent.parent, resources / "runtime", symlinks=False)
     runtime = resources / "runtime" / ("python.exe" if WINDOWS else "bin/python3")
     run("uv", "pip", "install", "--python", runtime, "--target", server / "vendor",
-        "--requirement", server / "api/requirements/base.txt", "waitress>=3.0.2,<4", "tzdata")
-    run(runtime, "-I", "-c", "import ssl, sqlite3, sys; print(sys.version)")
+        *(["--link-mode", "copy"] if WINDOWS else []), "--requirement", server / "api/requirements/base.txt", "waitress>=3.0.2,<4", "tzdata")
+    run(runtime, "-I", "-B", "-c", "import ssl, sqlite3, sys; print(sys.version)")
 
     npm = "npm.cmd" if WINDOWS else "npm"
     run(npm, "ci", cwd=ROOT / "frontend")
@@ -119,11 +119,25 @@ def main():
         for child in source.iterdir():
             if child.is_file():
                 shutil.copy2(child, pg / child.name)
-        # EDB PostgreSQL needs its bundled C++ dependencies; Python ships the
-        # Microsoft runtime DLLs. Keep the vendor notices with the package.
-        for dll in (resources / "runtime").glob("vcruntime*.dll"):
-            if not (pg / "bin" / dll.name).exists():
-                shutil.copy2(dll, pg / "bin" / dll.name)
+        # App-local Microsoft redistributable CRT: a clean offline till must
+        # not rely on Visual Studio or a system-wide VC++ redist installation.
+        # Only use the redistributable directory, never System32 DLL copies.
+        vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
+        installations = subprocess.check_output([str(vswhere), "-all", "-products", "*",
+                                                 "-property", "installationPath"], text=True).splitlines()
+        candidates = [folder for installation in installations
+                      for folder in (Path(installation) / "VC/Redist/MSVC").glob("*/x64/Microsoft.VC*.CRT")
+                      if (folder / "msvcp140.dll").is_file() and (folder / "vcruntime140.dll").is_file()]
+        if not candidates:
+            raise RuntimeError("Missing x64 Visual C++ redistributable files on Windows build host")
+        crt = max(candidates, key=lambda p: tuple(int(n) for n in p.parents[1].name.split(".")))
+        print(f"Bundling app-local CRT from {crt}", flush=True)
+        for dll in crt.glob("*.dll"):
+            for dest in (bundle, resources / "runtime", pg / "bin"):
+                # Preserve a runtime DLL already supplied by the upstream binary.
+                if not (dest / dll.name).exists():
+                    shutil.copy2(dll, dest / dll.name)
+        shutil.copy2(HERE / "verify_bundle.py", bundle)
         shutil.copy2(HERE / "Operator-ZenPOS.bat", bundle)
     else:
         filename = f"postgresql-{POSTGRES}.tar.bz2"
@@ -151,3 +165,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

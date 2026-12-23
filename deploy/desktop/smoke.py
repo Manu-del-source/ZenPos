@@ -1,8 +1,10 @@
 """Start the actual packaged native services, login, backup, restart, restore-check."""
+import contextlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -22,16 +24,20 @@ def get_free_port():
         return s.getsockname()[1]
 
 
-with tempfile.TemporaryDirectory(prefix="zenpos native smoke ") as tmp:
-    data = Path(tmp) / "data"
-    cmd = [str(python), "-I", "-u", str(manager), "--data", str(data)]
+# The installer repair test reuses one disposable DB across two installed
+# builds. An ordinary smoke test keeps its original temporary-directory behavior.
+with (contextlib.nullcontext(sys.argv[2]) if len(sys.argv) > 2 else
+      tempfile.TemporaryDirectory(prefix="zenpos native smoke ")) as tmp:
+    data = Path(tmp) if len(sys.argv) > 2 else Path(tmp) / "data"
+    existing = (data / "postgres/PG_VERSION").exists()
+    cmd = [str(python), "-I", "-B", "-u", str(manager), "--data", str(data)]
     subprocess.run([*cmd, "status"], check=True)
     cfg = data / ".env"
     http_port, db_port = get_free_port(), get_free_port()
     while db_port == http_port:
         db_port = get_free_port()
-    cfg.write_text(cfg.read_text().replace("ZENPOS_HTTP_PORT=18090", f"ZENPOS_HTTP_PORT={http_port}")
-                   .replace("ZENPOS_DB_PORT=15432", f"ZENPOS_DB_PORT={db_port}"))
+    config = re.sub(r"(?m)^ZENPOS_HTTP_PORT=.*$", f"ZENPOS_HTTP_PORT={http_port}", cfg.read_text())
+    cfg.write_text(re.sub(r"(?m)^ZENPOS_DB_PORT=.*$", f"ZENPOS_DB_PORT={db_port}", config))
     url = f"http://127.0.0.1:{http_port}"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -76,10 +82,11 @@ with tempfile.TemporaryDirectory(prefix="zenpos native smoke ") as tmp:
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         instance = module.Runtime(data)
-        instance.worker("manage", "shell", "-c",
-                        "from django.contrib.auth import get_user_model; "
-                        "get_user_model().objects.create_superuser(username='smoke-owner', "
-                        "password='Test-only-Strong-2027!', email='')")
+        if not existing:
+            instance.worker("manage", "shell", "-c",
+                            "from django.contrib.auth import get_user_model; "
+                            "get_user_model().objects.create_superuser(username='smoke-owner', "
+                            "password='Test-only-Strong-2027!', email='')")
         req = urllib.request.Request(url + "/api/v2/auth/login/", data=json.dumps({
             "username": "smoke-owner", "password": "Test-only-Strong-2027!",
         }).encode(), headers={"Content-Type": "application/json"})
@@ -97,3 +104,4 @@ with tempfile.TemporaryDirectory(prefix="zenpos native smoke ") as tmp:
         stop(server, log)
     assert server.returncode == 0, "Server did not shut down cleanly"
     print("Native package server startup, routes, backup, restore rehearsal, shutdown and restart passed.")
+

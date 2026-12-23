@@ -145,7 +145,7 @@ class Runtime:
                               text=True, encoding="utf-8", errors="replace")
 
     def worker_args(self, *args):
-        return [sys.executable, "-I", "-u", str(ROOT / "worker.py"), *args]
+        return [sys.executable, "-I", "-B", "-u", str(ROOT / "worker.py"), *args]
 
     def worker(self, *args, owner=False):
         interactive = args == ("manage", "bootstrap_superuser")
@@ -325,3 +325,4 @@ if __name__ == "__main__":
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"ZenPOS: {exc}", file=sys.stderr, flush=True)
         sys.exit(1)
+

@@ -14,6 +14,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Test bundle integrity verifier
+        run: python deploy/desktop/test_verify_bundle.py
       - name: Export portable source
         run: |
           git archive HEAD apps/api frontend deploy/desktop -o "$RUNNER_TEMP/desktop-source.zip"
@@ -70,13 +72,16 @@ jobs:
         run: |
           $bundle = Join-Path $env:RUNNER_TEMP native/bundle
           $runtime = if ($IsWindows) { Join-Path $bundle resources/runtime/python.exe } else { Join-Path $bundle resources/runtime/bin/python3 }
-          & $runtime -I -u deploy/desktop/smoke.py $bundle
+          & $runtime -I -B -u deploy/desktop/smoke.py $bundle
           if ($LASTEXITCODE -ne 0) { throw "Packaged service smoke test failed" }
       - name: Create Windows executable installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP native
+          # Seal the exact program payload before building the installer.
+          python deploy/desktop/verify_bundle.py seal (Join-Path $out bundle)
+          if ($LASTEXITCODE -ne 0) { throw "Bundle integrity sealing failed" }
           Copy-Item deploy/desktop/setup.nsi $out
           Set-Location $out
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
@@ -88,22 +93,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $out = Join-Path $env:RUNNER_TEMP native
-          $bundle = Join-Path $out bundle
-          $installed = Join-Path $env:RUNNER_TEMP 'ZenPOS Installed Test'
-          $process = Start-Process -FilePath (Join-Path $out ZenPOS-Setup.exe) -ArgumentList "/S /D=$installed" -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
-          foreach ($file in Get-ChildItem $bundle -Recurse -File -Force) {
-            $relative = [IO.Path]::GetRelativePath($bundle, $file.FullName)
-            $target = Join-Path $installed $relative
-            if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw "Missing installed file: $relative" }
-            if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
-              throw "Corrupted installed file: $relative"
-            }
-          }
-          $runtime = Join-Path $installed resources/runtime/python.exe
-          & $runtime -I -u deploy/desktop/smoke.py $installed
-          if ($LASTEXITCODE -ne 0) { throw "Installed service smoke test failed" }
+          & deploy/desktop/test_windows_install.ps1 -Package (Join-Path $env:RUNNER_TEMP native)
       - name: Create Linux archive
         if: runner.os == 'Linux'
         shell: bash
@@ -113,11 +103,43 @@ jobs:
           sha256sum ZenPOS-Linux-x64.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: ZenPOS-Desktop-${{ matrix.name }}-x64
+          name: ${{ runner.os == 'Windows' && 'ZenPOS-Desktop-Windows-candidate' || 'ZenPOS-Desktop-Linux-x64' }}
           path: |
             ${{ runner.temp }}/native/ZenPOS-Setup.exe
             ${{ runner.temp }}/native/ZenPOS-Linux-x64.tar.gz
             ${{ runner.temp }}/native/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 21
+
+  windows-compatibility:
+    # Test the identical executable on a second Windows generation before
+    # publishing the Windows artifact. Hosted runners are Server, not Win10.
+    needs: native
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build-source
+          path: ${{ runner.temp }}/desktop-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Extract acceptance tests
+        shell: pwsh
+        run: python -m zipfile -e (Join-Path $env:RUNNER_TEMP desktop-source/desktop-source.zip) .
+      - uses: actions/download-artifact@v4
+        with:
+          name: ZenPOS-Desktop-Windows-candidate
+          path: ${{ runner.temp }}/candidate
+      - name: Test identical installer on Windows Server 2022
+        shell: pwsh
+        run: |
+          & deploy/desktop/test_windows_install.ps1 -Package (Join-Path $env:RUNNER_TEMP candidate)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZenPOS-Desktop-Windows-x64
+          path: ${{ runner.temp }}/candidate/*
           if-no-files-found: error
           retention-days: 21
 
@@ -166,3 +188,4 @@ jobs:
           path: ${{ runner.temp }}/update/output
           if-no-files-found: error
           retention-days: 21
+
