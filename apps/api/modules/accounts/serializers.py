@@ -138,8 +138,8 @@ class UserSerializer(serializers.ModelSerializer):
             "branch": str(employee.branch_id),
             "unit": str(employee.assigned_unit_id),
             "unitName": employee.assigned_unit.name,
-            "till": str(employee.assigned_till_id),
-            "tillName": employee.assigned_till.name,
+            "till": str(employee.assigned_till_id) if employee.assigned_till_id else None,
+            "tillName": employee.assigned_till.name if employee.assigned_till_id else None,
             "restaurant": restaurant(employee),
         }
 
@@ -469,22 +469,24 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
         till = attrs.get("assigned_till", getattr(previous, "assigned_till", None))
         branch = attrs.get("branch", getattr(previous, "branch", None))
         assigned = previous and previous.assigned_unit_id
-        if assigned and (not unit or not till):
-            raise serializers.ValidationError("Reassign both department and till together.")
+        if assigned and not unit:
+            raise serializers.ValidationError("Choose a department for this cashier.")
         if unit or till:
-            if not unit or not till or not branch or not role or role.name != "CASHIER":
-                raise serializers.ValidationError("Choose a cashier, branch, department and till.")
+            if not unit or not branch or not role or role.name != "CASHIER":
+                raise serializers.ValidationError("Choose a cashier, branch and department.")
             if previous and previous.user_id and (
                 previous.branch_id != branch.pk or previous.role_id != role.pk
             ):
                 raise serializers.ValidationError("Linked branch and role cannot change here.")
             changed = not assigned or (
-                previous.assigned_unit_id != unit.pk or previous.assigned_till_id != till.pk
+                previous.assigned_unit_id != unit.pk
+                or previous.assigned_till_id != (till.pk if till else None)
             )
             if changed:
                 if not branch.is_active or any(
                     not item.is_active or item.branch_id != branch.pk
-                    or item.organization_id != branch.organization_id for item in (unit, till)
+                    or item.organization_id != branch.organization_id
+                    for item in (unit, till) if item is not None
                 ):
                     raise serializers.ValidationError("Use active choices at this branch.")
                 if previous and previous.user_id:
@@ -496,7 +498,7 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
             attrs.get("create_login") and role and role.name == "CASHIER"
             and branch and branch.organization.business_type == "HYBRID"
         ):
-            raise serializers.ValidationError("Choose a department and till for this cashier.")
+            raise serializers.ValidationError("Choose a department for this cashier.")
 
         direct = "username" in attrs or "password" in attrs
         if direct and not attrs.get("create_login"):
@@ -574,6 +576,16 @@ class EmployeeSerializer(OrganizationScopedSerializerMixin, serializers.ModelSer
 
     @transaction.atomic
     def update(self, instance, validated_data):
+        # Serialize station changes with the opening of a cashier's shift.
+        instance = Employee.objects.select_for_update().get(pk=instance.pk)
+        self.instance = instance
+        if instance.user_id and any(
+            key in validated_data and getattr(instance, key) != validated_data[key]
+            for key in ("assigned_unit", "assigned_till")
+        ) and CashSession.objects.filter(
+            opened_by_id=instance.user_id, status=CashSession.Status.OPEN
+        ).exists():
+            raise serializers.ValidationError("Close the shift before reassignment.")
         self._reserve_station(validated_data)
         return super().update(instance, validated_data)
 
