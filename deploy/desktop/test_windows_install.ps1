@@ -28,6 +28,60 @@ try {
             throw "Installer failed: $($p.ExitCode)"
         }
     }
+    function Repair-WithTransientStageLock {
+        # A directory handle without FILE_SHARE_DELETE prevents a rename.
+        # Hold the staged folder until setup reports a real Win32 move error,
+        # then release it and require the same installation attempt to succeed.
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class ZenPOSDirectoryLock {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern SafeFileHandle CreateFile(string path, uint access,
+        uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+}
+'@
+        $log = Join-Path $env:TEMP 'ZenPOS-Setup-swap.log'
+        Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+        $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$installed" -PassThru
+        $handle = $null
+        $observed = $false
+        try {
+            $deadline = [DateTime]::UtcNow.AddMinutes(5)
+            while (!$process.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+                $lines = Get-Content -LiteralPath $log -ErrorAction SilentlyContinue
+                $line = $lines | Where-Object { $_ -like 'Stage=*' } | Select-Object -First 1
+                if ($line) {
+                    $stage = $line.Substring(6)
+                    # FILE_READ_ATTRIBUTES; FILE_SHARE_READ|WRITE (not DELETE);
+                    # OPEN_EXISTING; FILE_FLAG_BACKUP_SEMANTICS (directory).
+                    $candidate = [ZenPOSDirectoryLock]::CreateFile($stage, 128, 3, [IntPtr]::Zero, 3, 0x02000000, [IntPtr]::Zero)
+                    if (!$candidate.IsInvalid) { $handle = $candidate; break }
+                    $candidate.Dispose()
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            if (!$handle) { throw 'Could not acquire transient stage directory lock' }
+            $deadline = [DateTime]::UtcNow.AddMinutes(5)
+            while (!$process.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+                $raw = Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue
+                if ($raw -match 'Promote staged program failed: Win32 error (5|32|33|1224) ') {
+                    $observed = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 100
+            }
+        } finally {
+            if ($handle) { $handle.Dispose() }
+            # Let setup finish/rollback normally after releasing the lock.
+            if (!$process.WaitForExit(120000)) { throw 'Installer did not finish after lock release' }
+        }
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
+        if (!$observed) { throw 'Installer was not observed retrying the locked stage promotion' }
+        if ($process.ExitCode -ne 0) { throw "Repair failed after transient lock release: $($process.ExitCode)" }
+        Write-Host 'Repair recovered from a real Windows directory sharing violation.'
+    }
     function Verify-ZenPOS {
         & "$installed\resources\runtime\python.exe" -I -B "$installed\verify_bundle.py" verify $installed
         if ($LASTEXITCODE -ne 0) { throw 'Installed file integrity check failed' }
@@ -59,7 +113,7 @@ try {
     [IO.File]::WriteAllBytes($damaged, [byte[]](0, 0, 0, 0))
     & "$installed\resources\runtime\python.exe" -I -B "$installed\verify_bundle.py" verify $installed
     if ($LASTEXITCODE -eq 0) { throw 'Integrity check accepted intentionally corrupted Python file' }
-    Install-ZenPOS
+    Repair-WithTransientStageLock
     Verify-ZenPOS
     if ((Get-FileHash -LiteralPath (Join-Path $data '.env')).Hash -ne $configHash) { throw 'Repair altered business configuration' }
     foreach ($dump in $dumps) {
