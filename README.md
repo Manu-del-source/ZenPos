@@ -13,7 +13,8 @@ system as a multi-tenant service.
   boundary is a scoping mixin with cross-tenant tests; money is Decimal
   end to end.
 - **Frontend:** React 18 / Vite / Tailwind — `frontend`. Permission-aware
-  navigation, offline sale queue with idempotent replay.
+  navigation, offline sale queue with idempotent replay, and a paired-phone
+  barcode scanner page at `/scanner`.
 - **Deployment:** Client-owned VPS with Docker Compose, Nginx and PostgreSQL. See the self-hosted installation below. Render/Vercel remain an alternative deployment path.
 
 ## Repository layout
@@ -390,6 +391,18 @@ routing and authenticated login, and restores a synthetic dump into an empty
 PostgreSQL volume. It does not replace physical printer/scanner tests, provider
 credentials, production backup monitoring, or client acceptance.
 
+## Mobile barcode scanner
+
+A phone paired from the POS screen (`Phone scanner` beside the barcode box)
+acts as a wireless barcode reader: its camera scans EAN-13, EAN-8, UPC-A,
+UPC-E, Code 128, Code 39 and ITF barcodes and each scan is added by the
+existing POS lookup and cart logic, with an acknowledgement back to the
+phone. Pairing is a single-use, five-minute QR code bound to the cashier's
+open shift at one till; the phone gets a dedicated scanner-session token
+that can reach no other API surface, and closing the shift or signing out
+revokes it. Setup, HTTPS/Tailscale requirements and troubleshooting:
+[`docs/MOBILE-SCANNER.md`](docs/MOBILE-SCANNER.md).
+
 ## Quick start (local development)
 
 ### API
@@ -431,6 +444,7 @@ cd frontend && npm test && npm run build
 | [`docs/SELF-HOSTED-DEPLOYMENT.md`](docs/SELF-HOSTED-DEPLOYMENT.md) | Client-owned VPS installation, security, backups and recovery |
 | [`docs/PRODUCTION-READINESS.md`](docs/PRODUCTION-READINESS.md) | Release gates and client acceptance |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | How it ships: topology, every environment variable, release and rollback procedure |
+| [`docs/MOBILE-SCANNER.md`](docs/MOBILE-SCANNER.md) | Phone barcode scanner: pairing, HTTPS/Tailscale setup, security model, troubleshooting |
 | [`docs/API.md`](docs/API.md) | Conventions (auth, pagination, idempotency, money) and the route map |
 | [`docs/security.md`](docs/security.md) | Every control with its named location, plus the accepted limitations |
 | [`docs/database/schema.md`](docs/database/schema.md) | Tables, invariants, tenant/branch scoping |

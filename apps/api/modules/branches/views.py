@@ -322,6 +322,13 @@ class CashSessionViewSet(
             notes=serializer.validated_data.get("notes", ""),
             request=request,
         )
+        # Phones paired to this shift stop with it. Scanner requests also
+        # re-check the OPEN shift on every call, so this explicit revoke is
+        # the record of *why* they stopped, not the only barrier. Local
+        # import: scanner sits above branches in the module order.
+        from modules.scanner.services import revoke_for_cash_session
+
+        revoke_for_cash_session(session, reason="shift_closed", request=request)
         return Response({
             **CashSessionSerializer(session).data,
             "card_total": str(serializer.validated_data["card_total"]),
