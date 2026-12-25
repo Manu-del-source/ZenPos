@@ -14,6 +14,7 @@ api_v2_patterns = [
     path("", include("modules.branches.urls")),
     path("", include("modules.expenses.urls")),
     path("", include("modules.catalog.urls")),
+    path("", include("modules.scanner.urls")),
     path("", include("modules.customers.urls")),
     path("", include("modules.inventory.urls")),
     path("", include("modules.purchasing.urls")),

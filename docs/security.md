@@ -109,6 +109,35 @@ pip install -r requirements/dev.txt
 pip-audit --progress-spinner off -r requirements/base.txt
 ```
 
+## Mobile barcode scanner
+
+- **Pairing is not a login.** The QR code carries a single-use pairing
+  token (5-minute expiry, `secrets.token_urlsafe`, atomic claim under a row
+  lock, `scanner_pairing/scanner_claim` throttles). Only SHA-256 hashes of
+  pairing and scanner tokens are stored (`modules/scanner/services.py`);
+  audit rows record ids and outcomes, never token material.
+- **The phone session is a separate, weaker credential.**
+  `ScannerTokenAuthentication` authenticates the bound cashier *as* the
+  `ScannerSession`, and the project-wide `HasPermission` refuses scanner
+  authentication for every ordinary view, so a scanner token cannot reach
+  catalogue, customer, payment, reporting or admin endpoints. Scanner views
+  opt in explicitly with `IsScannerSession`.
+- **Binding is re-checked on every request:** organization, branch, till,
+  cashier and the OPEN cash session, plus active cashier/tenant/till/branch.
+  Events are unique on `(scanner_session, client_event_id)`, expire after
+  30 seconds, and are acknowledged exactly once by the owning terminal.
+  Cross-tenant, cross-cashier and cross-till delivery, token replay/grinding,
+  stale-event injection and ordinary-endpoint access are covered by tests in
+  `modules/scanner/tests/`.
+- **Revocation follows the shift:** cashier disconnect, phone disconnect,
+  shift close (`branches` close view) and cashier logout
+  (`accounts` logout view) all revoke the session; a new pairing for the
+  same binding replaces the previous phone.
+- The scanner token lives in the phone browser's `sessionStorage` (not
+  `localStorage`, and never alongside cashier credentials). Theft of an
+  unlocked paired phone within an open shift is the residual risk, bounded
+  by the shift binding and one-tap disconnect on both ends.
+
 ## Accepted limitations
 
 Named, with mitigations, rather than hidden:

@@ -1007,3 +1007,50 @@ their frozen content and their history, and it refuses to pretend the shop
 can choose what a tax document says. The open question — whether a manual
 issue path is a business requirement at all — is recorded here so phase 12
 answers it as a decision, not a discovery.
+
+## ADR-0025 — A phone scanner is a bound session, not a login; polling, not WebSockets
+
+**Status:** Accepted
+
+**Context.** A cashier asked for a phone camera to act as a wireless
+barcode reader for an existing till. The deployed API is a single-process
+Gunicorn WSGI service with a process-local throttle cache and no
+Channels/WebSocket layer; replacing that shape for one feature would change
+the deployment topology every installation depends on. The phone also must
+never hold a cashier credential: a paired phone is a weaker device than the
+signed-in cashier, and anything it can do must be exactly "send a barcode
+to this till's current sale".
+
+**Decision.**
+
+- **Transport is authenticated HTTPS polling.** The phone submits one event
+  with a client-generated UUID (idempotent per session) and polls that
+  event; the terminal polls its pending queue every two seconds, resolves
+  each barcode through the existing `products/search/` lookup and cart
+  code, and acknowledges once (`ADDED` / `NOT_FOUND` / `REJECTED`). Events
+  expire after 30 seconds and are never queued on the phone for replay, so
+  a scan can never land in a later transaction. This runs unchanged under
+  Docker, standalone, VPS and Tailscale deployments.
+- **Pairing mints a dedicated scanner session.** A cashier with
+  `sales.create` mints a single-use, five-minute pairing token bound to
+  organization + branch + till + cashier + the OPEN cash session. The phone
+  exchanges it once for a scanner token authenticated via
+  `X-ZenPOS-Scanner-Token`. Only SHA-256 hashes are stored. The
+  project-wide `HasPermission` refuses scanner authentication on ordinary
+  views, so the token reaches no catalogue, customer, payment or admin
+  endpoint; scanner views opt in with `IsScannerSession` and re-check the
+  whole binding (including the still-open shift) on every request.
+- **Revocation follows the shift.** Disconnect from either side, shift
+  close and cashier logout revoke the session; a fresh pairing for the same
+  binding replaces the previous phone. The POS rejects remote scans while
+  payment is open or a sale is saved (`checkout_locked`) instead of holding
+  them over.
+
+**Consequences.** Scan-to-cart latency is bounded by the two-second
+terminal poll — acceptable for a human-held scanner and honest about it.
+The ZXing decoder is bundled by npm into the lazy `/scanner` chunk only
+(no CDN), and camera access still requires a secure context, which the
+deployment docs cover via public HTTPS or Tailscale HTTPS. If a future
+deployment adopts ASGI/WebSockets for other reasons, this transport can be
+swapped behind the same event/ack model without changing the security
+binding.

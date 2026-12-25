@@ -132,6 +132,15 @@ class HasPermission(BasePermission):
     message = "You do not have permission to perform this action."
 
     def has_permission(self, request, view):
+        # A mobile scanner session authenticates *as* its cashier (so scanner
+        # views can scope by cashier), but it is not the cashier: it must
+        # never reach an ordinary view — catalogue, customers, payments,
+        # reports or admin. Scanner views opt in with IsScannerSession and
+        # do not use this class. Checked by duck type so accounts does not
+        # import the scanner module it sits below.
+        if getattr(getattr(request, "auth", None), "is_scanner_session", False):
+            return False
+
         user = request.user
         if not getattr(user, "is_authenticated", False):
             return False

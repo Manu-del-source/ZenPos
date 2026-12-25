@@ -1,4 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
+
+// The phone scanner page (and its ZXing camera code) loads only on a phone
+// that opens /scanner — never on the cashier terminal's POS bundle path.
+const MobileScanner = lazy(() => import('./pages/MobileScanner'));
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, ShoppingCart, Package, ReceiptText, Users, Settings,
@@ -127,6 +131,18 @@ const PermissionRoute = ({ children, user, permission, excludeRoles = [], restau
 const AppLayout = ({ token, user, handleLogout }) => {
   const { pathname } = useLocation();
   const [registerBar, setRegisterBar] = useState(null);
+  // The phone scanner owns /scanner outright: it must work with no cashier
+  // login on the phone, and must not be redirected into the workspace when
+  // the phone browser happens to hold an old cashier session.
+  if (pathname.toLowerCase().replace(/\/+$/, '') === '/scanner') {
+    return (
+      <main className="zen-public-shell">
+        <Suspense fallback={<div className="page-shell"><p role="status">Opening the phone scanner…</p></div>}>
+          <MobileScanner />
+        </Suspense>
+      </main>
+    );
+  }
   const isPublicAuthRoute = isPublicRoute(pathname);
   const showAppNav = Boolean(token) && !isPublicAuthRoute;
   if (showAppNav && !homePath(user)) {
