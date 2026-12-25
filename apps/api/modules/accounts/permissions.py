@@ -99,6 +99,62 @@ def user_has_permission_at_branch(user, code, branch_id):
     ).exists()
 
 
+def accessible_branch_ids(user):
+    """Branches the user may work in, or ``None`` when they are unrestricted.
+
+    ``None`` means head office: a user with no ``UserBranchAccess`` rows is not
+    posted anywhere in particular and therefore works wherever their roles
+    apply. An empty list is different — it means the account is posted nowhere
+    and must not be treated as unrestricted.
+
+    This is the *where* half of authorization, shared by every branch-scoped
+    workflow so the rule is written once.
+    """
+    if not getattr(user, "is_authenticated", False):
+        return []
+    if getattr(user, "is_superuser", False):
+        return None
+    ids = list(user.branch_access.values_list("branch_id", flat=True))
+    return ids or None
+
+
+def user_may_operate_at_branch(user, branch_id) -> bool:
+    """Whether the user is posted to ``branch_id`` (or unrestricted)."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    ids = accessible_branch_ids(user)
+    return ids is None or branch_id in ids
+
+
+def branch_access_error(branch) -> str:
+    """An actionable message for a branch the user is not posted to."""
+    name = getattr(branch, "name", "that branch")
+    return (
+        f"You are not posted to {name}. Ask an administrator to add that branch "
+        "to your branch access, or work in a branch you are assigned to."
+    )
+
+
+def branch_permission_error(code: str, branch) -> str:
+    """An actionable message for a permission missing at one branch."""
+    name = getattr(branch, "name", "that branch")
+    return (
+        f"Permission {code} is not granted at {name}. Ask an administrator to grant "
+        f"it to your role at that branch; stock for {name} cannot be changed without it."
+    )
+
+
+def organization_wide_permission_error(
+    code: str, subject: str = "organization-wide changes"
+) -> str:
+    """An actionable message for a permission missing at head-office scope."""
+    return (
+        f"{subject.capitalize()} require {code} granted organization-wide "
+        "(a role with no branch restriction). Choose a specific branch you are "
+        "posted to, or ask an administrator for the organization-wide grant."
+    )
+
+
 def tenant_is_active(user) -> bool:
     """Whether the user's organization is still accepting business.
 

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import api, { apiError } from '../services/api';
 import toast from 'react-hot-toast';
 import CatalogueTools from './CatalogueTools';
-import { Package, Plus, Pencil, Trash2, Search } from 'lucide-react';
+import { MapPin, Package, Plus, Pencil, Trash2, ScanLine, Search } from 'lucide-react';
 
 const emptyForm = { name: '', sku: '', barcode: '', price: '', cost_price: '', stock_level: '', unit: '', low_stock_threshold: 10, track_inventory: true, is_active: true, sale_by_weight: false, weighted_barcode_code: '' };
 
@@ -28,6 +28,17 @@ function Inventory({ user = {} }) {
   </>;
 }
 
+/** A stable idempotency reference for one opening-stock attempt.
+ *
+ * Retrying a submission reuses the reference the modal was opened with, so a
+ * lost response cannot leave the same balance recorded twice on the server.
+ */
+const newReference = () => (
+  globalThis.crypto?.randomUUID?.()
+    ? `opening-${globalThis.crypto.randomUUID()}`
+    : `opening-${Date.now()}-${Math.random().toString(16).slice(2)}`
+);
+
 const Catalogue = ({ user = {} }) => {
   const permissions = Array.isArray(user.permissions) ? user.permissions : [];
   const isPlatformAdmin = Boolean(user.is_superuser);
@@ -51,7 +62,63 @@ const Catalogue = ({ user = {} }) => {
   const [unitSaving, setUnitSaving] = useState(false);
   const [stockEdited, setStockEdited] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // Branch context: opening stock always belongs to a branch. A one-branch
+  // employee never has to choose; a multi-branch one is asked, once, here.
+  const allowedBranchIds = Array.isArray(user.branch_ids) ? user.branch_ids : [];
+  const branchKey = allowedBranchIds.join(',');
+  const [branches, setBranches] = useState([]);
+  const [stockBranch, setStockBranch] = useState('');
+  const [branchError, setBranchError] = useState('');
+  const openingReference = useRef(newReference());
+
+  // Scan-to-inventory: resolve a barcode, then either register the product
+  // with its opening stock or record an authorised stock addition.
+  const [scanCode, setScanCode] = useState('');
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanResult, setScanResult] = useState(null);
+  const [addQuantity, setAddQuantity] = useState('');
+  const [addReason, setAddReason] = useState('');
+  const [addBusy, setAddBusy] = useState(false);
+
   const selectedUnitAllowsFraction = Boolean(units.find((row) => row.id === formData.unit)?.allows_fraction);
+  const stockBranchName = branches.find((row) => row.id === stockBranch)?.name || '';
+
+  useEffect(() => {
+    let cancelled = false;
+    setBranchError('');
+    async function loadBranches() {
+      try {
+        const rows = [];
+        let nextPage = 1;
+        let more = true;
+        while (more && !cancelled) {
+          const { data } = await api.get('/branches/', { params: { page: nextPage, page_size: 100 } });
+          rows.push(...(Array.isArray(data) ? data : (data.results || [])));
+          more = Boolean(data?.next);
+          nextPage += 1;
+        }
+        const options = rows.filter((row) => (
+          (row.is_active !== false) && (!allowedBranchIds.length || allowedBranchIds.includes(row.id))
+        ));
+        if (cancelled) return;
+        setBranches(options);
+        // Exactly one assigned branch is selected automatically. More than one
+        // is a deliberate choice, so no branch is silently assumed.
+        setStockBranch((current) => (
+          options.some((row) => row.id === current) ? current : (options.length === 1 ? options[0].id : '')
+        ));
+        if (!options.length) {
+          setBranchError('You are not assigned to a branch, so stock cannot be recorded here yet. Ask an administrator to post you to a branch.');
+        }
+      } catch (err) {
+        if (!cancelled) setBranchError(apiError(err, 'Could not load your assigned branches.'));
+      }
+    }
+    loadBranches();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branchKey]);
 
   useEffect(() => {
     if (!showModal) return undefined;
@@ -113,9 +180,10 @@ const Catalogue = ({ user = {} }) => {
 
   useEffect(() => { fetchProducts(); return () => { productRequest.current += 1; }; }, [searchTerm, page]);
 
-  const handleOpenModal = (product = null) => {
+  const handleOpenModal = (product = null, prefill = {}) => {
     setEditingProduct(product);
     setNewUnit(null); setStockEdited(false);
+    openingReference.current = newReference();
     setFormData(product ? {
       barcode: product.barcodes?.find((code) => code.is_primary)?.barcode || '',
       name: product.name || '', sku: product.sku || '', price: product.price || '',
@@ -125,7 +193,7 @@ const Catalogue = ({ user = {} }) => {
       track_inventory: product.track_inventory ?? true, is_active: product.is_active ?? true,
       sale_by_weight: product.sale_by_weight ?? false,
       weighted_barcode_code: product.weighted_barcode_code || '',
-    } : { ...emptyForm });
+    } : { ...emptyForm, ...prefill });
     setShowModal(true);
   };
 
@@ -151,19 +219,23 @@ const Catalogue = ({ user = {} }) => {
       if (editingProduct) {
         ({ data: product } = await api.patch('/products/' + editingProduct.id + '/', payload));
       } else {
+        const openingStock = canAdjustInventory && stockEdited ? Number(formData.stock_level) : 0;
+        if (openingStock > 0) {
+          if (!stockBranch) {
+            return toast.error('Choose the branch that receives this opening stock.');
+          }
+          // Product and opening balance are written by the server in one
+          // transaction, keyed by opening_stock_reference so a retry cannot
+          // add the same stock twice.
+          payload.opening_stock = openingStock;
+          payload.opening_stock_branch = stockBranch;
+          payload.opening_stock_reason = 'Opening stock';
+          payload.opening_stock_reference = openingReference.current;
+        }
         ({ data: product } = await api.post('/products/', payload));
       }
 
-      const desiredStock = Number(formData.stock_level);
-      const currentStock = Number(product.stock_level || 0);
-      if (canAdjustInventory && stockEdited && desiredStock !== currentStock) {
-        await api.post('/adjustments/', {
-          product: product.id, quantity: desiredStock - currentStock,
-          type: 'ADJUST', notes: editingProduct ? 'Inventory opening balance update' : 'Opening stock',
-        });
-      }
-
-      toast.success(editingProduct ? 'Product updated' : 'Product created');
+      toast.success(editingProduct ? 'Product updated' : (payload.opening_stock ? 'Product and opening stock recorded' : 'Product created'));
       setShowModal(false);
       if (page !== 1 && !editingProduct) setPage(1); else await fetchProducts();
     } catch (err) {
@@ -182,6 +254,53 @@ const Catalogue = ({ user = {} }) => {
     } catch (err) { toast.error(err.response?.data?.detail || 'Delete failed'); }
   };
 
+  const handleScan = async (event) => {
+    event?.preventDefault?.();
+    const code = scanCode.trim();
+    if (!code || scanBusy) return;
+    setScanBusy(true); setScanResult(null); setAddQuantity(''); setAddReason('');
+    try {
+      const { data } = await api.get('/products/search/', {
+        params: { barcode: code, ...(stockBranch ? { branch: stockBranch } : {}) },
+      });
+      setScanResult({ product: data, barcode: code });
+    } catch (err) {
+      if (err.response?.status === 404) setScanResult({ missing: code });
+      else toast.error(apiError(err, 'Could not look up that barcode.'));
+    } finally { setScanBusy(false); }
+  };
+
+  const registerScannedProduct = () => {
+    const code = scanResult?.missing || scanCode.trim();
+    setScanResult(null);
+    handleOpenModal(null, { barcode: code });
+  };
+
+  const recordScannedStock = async () => {
+    if (!scanResult?.product || addBusy) return;
+    if (!stockBranch) return toast.error('Choose the branch whose stock is changing.');
+    const quantity = Number(addQuantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      return toast.error('Enter the quantity received.');
+    }
+    setAddBusy(true);
+    try {
+      await api.post('/adjustments/', {
+        product: scanResult.product.id,
+        branch: stockBranch,
+        quantity,
+        type: 'RESTOCK',
+        notes: addReason.trim() || 'Scan-to-inventory stock addition',
+        idempotency_key: newReference(),
+      });
+      toast.success(`${quantity} added to ${scanResult.product.name} at ${stockBranchName || 'the selected branch'}.`);
+      setScanResult(null); setScanCode(''); setAddQuantity(''); setAddReason('');
+      await fetchProducts();
+    } catch (err) {
+      toast.error(apiError(err, 'Could not record that stock.'));
+    } finally { setAddBusy(false); }
+  };
+
   return (
     <div className="zen-inventory-page mx-auto min-h-screen max-w-7xl p-4 text-[#171715] sm:p-6 lg:p-8">
       <div className="flex justify-between items-center mb-8">
@@ -191,6 +310,73 @@ const Catalogue = ({ user = {} }) => {
           <Plus size={18} className="mr-2" /> Add product
         </button>}
       </div>
+
+      <section aria-label="Scan to inventory" className="mb-6 rounded-2xl border border-[#E4DED3] bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider"><ScanLine size={16} /> Scan to inventory</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Scan a barcode to register the product with opening stock, or to record stock received at a branch.
+              Stock added after registration is recorded with Goods Receiving or an authorised stock adjustment.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+            <MapPin size={14} />
+            {stockBranchName ? `Recording at ${stockBranchName}` : 'Choose a branch below'}
+          </div>
+        </div>
+        {branches.length > 1 && <label className="mt-3 block text-xs font-bold text-slate-600">
+          Stock branch
+          <select aria-label="Stock branch" className="input mt-1 w-full" value={stockBranch}
+            onChange={(e) => { setStockBranch(e.target.value); setScanResult(null); }}>
+            <option value="">Choose the branch</option>
+            {branches.map((row) => <option key={row.id} value={row.id}>{row.name} ({row.code})</option>)}
+          </select>
+        </label>}
+        {/* Not a <form>: the product modal owns the page's form, and a nested
+            form would make Enter ambiguous. Enter in the scan box is handled here. */}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <input aria-label="Scan barcode" className="input min-w-[220px] flex-1" value={scanCode}
+            placeholder="Scan or type a barcode"
+            onChange={(e) => { setScanCode(e.target.value); setScanResult(null); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') handleScan(e); }} />
+          <button type="button" className="btn-primary" disabled={scanBusy || !scanCode.trim()} onClick={handleScan}>
+            {scanBusy ? 'Looking up…' : 'Scan'}
+          </button>
+        </div>
+        {scanResult?.missing && <div role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
+          <p className="font-bold">Not in the catalogue: {scanResult.missing}</p>
+          <p className="mt-1 text-slate-600">Register it once, with its opening stock at a branch.</p>
+          {canCreateProducts && <button type="button" className="btn-secondary mt-2" onClick={registerScannedProduct}>
+            Register with opening stock
+          </button>}
+        </div>}
+        {scanResult?.product && <div role="status" className="mt-3 rounded-xl border border-[#E4DED3] p-3 text-sm">
+          <p className="font-bold">{scanResult.product.name}</p>
+          <p className="mt-1 text-slate-600">
+            {scanResult.product.stock_level} {scanResult.product.unit_abbreviation || 'units'} on hand
+            {stockBranchName ? ` · ${stockBranchName}` : ''}
+          </p>
+          {canAdjustInventory ? <div className="mt-2 flex flex-wrap items-end gap-2">
+            <label className="text-xs font-bold text-slate-600">Quantity received
+              <input aria-label="Quantity received" type="number" min="0" step="0.001" className="input mt-1 w-32"
+                value={addQuantity} disabled={addBusy} onChange={(e) => setAddQuantity(e.target.value)} />
+            </label>
+            <label className="flex-1 text-xs font-bold text-slate-600">Reason
+              <input aria-label="Stock addition reason" className="input mt-1 w-full" value={addReason}
+                disabled={addBusy} placeholder="Delivery note, scan-to-inventory…"
+                onChange={(e) => setAddReason(e.target.value)} />
+            </label>
+            <button type="button" className="btn-primary" disabled={addBusy} onClick={recordScannedStock}>
+              {addBusy ? 'Recording…' : 'Record stock'}
+            </button>
+          </div> : <p className="mt-2 text-xs text-slate-500">
+            Recording stock here needs the inventory adjust permission at your branch.
+          </p>}
+        </div>}
+        {branchError && <p role="alert" className="mt-3 text-sm text-red-700">{branchError}</p>}
+      </section>
+
       <CatalogueTools user={user} canCreate={canCreateProducts} canUpdate={canUpdateProducts}
         onImported={() => { if (page !== 1) setPage(1); else fetchProducts(); }} />
       <div className="mb-6 relative"><Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={20} />
@@ -227,7 +413,8 @@ const Catalogue = ({ user = {} }) => {
           {[
             ['name','Part Name','text'], ['sku','SKU','text'], ['barcode','Primary barcode','text'], ['price','Selling Price','number'],
             ...(canUpdateProducts || canCreateProducts ? [['cost_price','Cost Price','number']] : []),
-            ...(canAdjustInventory ? [['stock_level','Opening Stock','number'], ['low_stock_threshold','Low Stock Alert','number']] : []),
+            ...(canAdjustInventory && !editingProduct ? [['stock_level','Opening Stock','number']] : []),
+            ['low_stock_threshold','Low Stock Alert','number'],
           ].map(([key,label,type]) => <div key={key}><label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">{label}</label>
             <input aria-label={label} required={['name','price','cost_price'].includes(key)} type={type} min={type === 'number' ? '0' : undefined}
               step={['price','cost_price'].includes(key) ? '0.01' : undefined} disabled={saving || unitSaving}
@@ -236,6 +423,28 @@ const Catalogue = ({ user = {} }) => {
                 if (key === 'stock_level') setStockEdited(true);
                 setFormData((prev) => ({ ...prev, [key]: e.target.value }));
               }} /></div>)}
+
+          {canAdjustInventory && !editingProduct && <div className="space-y-2 rounded-xl border border-[#E4DED3] bg-white p-4">
+            <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">Opening stock branch</label>
+            {branches.length > 1 ? <select aria-label="Opening stock branch" className="w-full rounded-xl border border-[#E4DED3] bg-white p-3 text-[#171715]"
+              value={stockBranch} onChange={(e) => setStockBranch(e.target.value)}>
+              <option value="">Choose the branch receiving this stock</option>
+              {branches.map((row) => <option key={row.id} value={row.id}>{row.name} ({row.code})</option>)}
+            </select> : branches.length === 1 ? <select aria-label="Opening stock branch" className="w-full rounded-xl border border-[#E4DED3] bg-white p-3 text-[#171715]"
+              value={stockBranch} disabled>
+              <option value={branches[0].id}>{branches[0].name} ({branches[0].code})</option>
+            </select> : <p className="text-sm text-red-700">You are not assigned to a branch, so opening stock cannot be recorded.</p>}
+            <p className="text-xs text-slate-500">
+              Opening stock is recorded once per product at one branch, with your name and the reason in the stock ledger.
+              Add later stock with Goods Receiving or an authorised stock adjustment.
+            </p>
+          </div>}
+
+          {editingProduct && <p className="rounded-xl border border-[#E4DED3] bg-white p-4 text-xs text-slate-600">
+            Stock is not edited here. Add deliveries with Goods Receiving, and correct counts with Stock Counts —
+            both record who changed what, where and why.
+          </p>}
+
           <div className="space-y-2">
             <label className="block text-xs font-bold text-slate-500">Stock unit
               <select aria-label="Stock unit" className="mt-2 w-full rounded-xl border border-[#E4DED3] bg-white p-3 text-[#171715]"
@@ -295,4 +504,3 @@ const Catalogue = ({ user = {} }) => {
   );
 };
 export default Inventory;
-
