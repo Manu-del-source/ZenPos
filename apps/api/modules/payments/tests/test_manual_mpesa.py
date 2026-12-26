@@ -1,4 +1,7 @@
+import csv
 from decimal import Decimal
+from io import StringIO
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.utils import timezone
@@ -166,3 +169,146 @@ def test_manual_confirmation_of_split_remainder(cashier, merchant, sale_factory,
     assert result.status_code == 201, result.data
     assert Decimal(result.data["amount"]) == remainder
     assert CashMovement.objects.filter(session=session).count() == count
+
+
+@pytest.mark.django_db
+def test_reference_free_manual_payment_without_account_is_idempotent_and_audited(
+    cashier, sale_factory, session, branch, till, stub_provider,
+):
+    sale = sale_factory()
+    client = client_for(cashier)
+    request = {"sale": sale["id"], "amount": sale["total_amount"]}
+    first = client.post(f"{URL}manual-confirm/", request, format="json")
+    assert first.status_code == 201, first.data
+    assert first.data["method"] == "MPESA"
+    assert first.data["source"] == "MANUAL"
+    assert first.data["manual_confirmation"] is True
+    assert first.data["provider_reference"] == ""
+    assert first.data["transaction_reference"] == ""
+    assert first.data["manual_shortcode"] is None
+    assert str(first.data["branch"]) == str(branch.pk)
+    assert str(first.data["till"]) == str(till.pk)
+    assert str(first.data["shift"]) == str(session.pk)
+    assert str(first.data["received_by"]) == str(cashier.pk)
+    assert first.data["created_at"]
+    payment = Payment.objects.get(pk=first.data["id"])
+    assert payment.manual_mpesa_account_id is None
+    assert not payment.attempts.exists()
+    stub_provider.initiate.assert_not_called()
+    retry = client.post(f"{URL}manual-confirm/", request, format="json")
+    assert retry.status_code == 200, retry.data
+    assert retry.data["id"] == first.data["id"]
+    assert Payment.objects.filter(sale_id=sale["id"]).count() == 1
+    audit = AuditLog.objects.get(action="payment.manual_mpesa_confirmed", entity_id=payment.pk)
+    assert audit.after == {
+        "sale": str(sale["id"]), "receipt": "", "amount": str(payment.amount), "method": "MPESA",
+        "merchant_account": None, "source": "merchant_staff_attestation",
+        "payment_source": "MANUAL", "cashier": str(cashier.pk), "branch": str(branch.pk),
+        "till": str(till.pk),
+        "shift": str(session.pk),
+    }
+
+
+@pytest.mark.django_db
+def test_optional_reference_can_be_attached_once_and_blank_references_do_not_collide(
+    cashier, sale_factory,
+):
+    client = client_for(cashier)
+    first_sale = sale_factory()
+    second_sale = sale_factory()
+    request = {"sale": first_sale["id"], "amount": first_sale["total_amount"]}
+    first = client.post(f"{URL}manual-confirm/", request, format="json")
+    second = client.post(f"{URL}manual-confirm/", {
+        "sale": second_sale["id"], "amount": second_sale["total_amount"], "reference": "",
+    }, format="json")
+    assert first.status_code == second.status_code == 201
+    assert first.data["id"] != second.data["id"]
+    attached = client.post(f"{URL}manual-confirm/", {
+        **request, "transaction_reference": "qk71hln2x9",
+    }, format="json")
+    assert attached.status_code == 200, attached.data
+    assert attached.data["id"] == first.data["id"]
+    assert attached.data["provider_reference"] == "QK71HLN2X9"
+    assert client.post(f"{URL}manual-confirm/", {
+        **request, "receipt": "QK71HLN2Y8",
+    }, format="json").status_code == 400
+    assert client.post(f"{URL}manual-confirm/", {
+        "sale": second_sale["id"], "amount": second_sale["total_amount"], "receipt": "QK71HLN2X9",
+    }, format="json").status_code == 400
+
+
+@pytest.mark.django_db
+def test_amounts_are_checked_against_balance_and_partial_manual_split_can_finish_in_cash(
+    cashier, sale_factory, session,
+):
+    client = client_for(cashier)
+    plain = sale_factory()
+    for amount in ("0.01", str(Decimal(plain["total_amount"]) + Decimal("0.01"))):
+        response = client.post(f"{URL}manual-confirm/", {
+            "sale": plain["id"], "amount": amount,
+        }, format="json")
+        assert response.status_code == 400, response.data
+    assert not Payment.objects.filter(sale_id=plain["id"]).exists()
+
+    split = sale_factory("SPLIT")
+    manual = client.post(f"{URL}manual-confirm/", {
+        "sale": split["id"], "amount": "25.50",
+    }, format="json")
+    assert manual.status_code == 201, manual.data
+    assert manual.data["amount"] == "25.50"
+    remainder = Decimal(split["total_amount"]) - Decimal("25.50")
+    assert client.post(f"{URL}manual-confirm/", {
+        "sale": split["id"], "amount": str(remainder),
+    }, format="json").status_code == 400
+    cash = client.post(
+        URL, {"sale": split["id"], "method": "CASH", "amount": str(remainder)}, format="json",
+    )
+    assert cash.status_code == 201, cash.data
+    assert Payment.objects.filter(sale_id=split["id"], method="MPESA").count() == 1
+    assert CashMovement.objects.filter(
+        session=session, source=CashMovement.Source.SALE,
+    ).count() == 1
+
+
+@pytest.mark.django_db
+def test_reference_free_review_and_end_of_shift_reconciliation_exclude_drawer_cash(
+    cashier, manager, sale_factory, session, branch, organization,
+):
+    sale = sale_factory()
+    client = client_for(cashier)
+    confirmed = client.post(f"{URL}manual-confirm/", {
+        "sale": sale["id"], "amount": sale["total_amount"],
+    }, format="json")
+    assert confirmed.status_code == 201, confirmed.data
+    reviewer = client_for(manager)
+    queue = reviewer.get(f"{URL}manual-review/")
+    assert [row["id"] for row in queue.data["results"]] == [confirmed.data["id"]]
+    assert reviewer.post(f"{URL}{confirmed.data['id']}/manual-reconcile/", {
+        "amount": sale["total_amount"], "confirmed": True,
+    }, format="json").status_code == 200
+    assert reviewer.get(f"{URL}manual-review/").data["results"] == []
+    assert not CashMovement.objects.filter(session=session).exists()
+    till = client.get(f"/api/v2/tills/{session.till_id}/")
+    assert till.data["open_session"]["mpesa_total"] == sale["total_amount"]
+    reconciliation = reviewer.get(f"/api/v2/cash-sessions/{session.pk}/reconciliation/")
+    assert reconciliation.data["mpesa_total"] == sale["total_amount"]
+    assert reconciliation.data["expected_cash"] == "200.00"
+    closed = client.post(f"/api/v2/cash-sessions/{session.pk}/close/", {
+        "counted_cash": "200.00",
+    }, format="json")
+    assert closed.status_code == 200, closed.data
+    assert closed.data["mpesa_total"] == sale["total_amount"]
+    assert closed.data["expected_cash"] == "200.00"
+    assert closed.data["cash_variance"] == "0.00"
+    day = timezone.now().astimezone(ZoneInfo(organization.timezone)).date().isoformat()
+    report = reviewer.get("/api/v2/cash-sessions/daily-closeout/", {
+        "branch": str(branch.pk), "date": day,
+    })
+    assert report.status_code == 200, report.data
+    assert report.data["totals"]["mpesa_total"] == sale["total_amount"]
+    assert report.data["results"][0]["mpesa_total"] == sale["total_amount"]
+    csv_response = client.get(f"/api/v2/cash-sessions/{session.pk}/own-closeout/")
+    assert csv_response.status_code == 200
+    rows = list(csv.DictReader(StringIO(b"".join(csv_response.streaming_content).decode())))
+    assert rows[0]["mpesa_total"] == sale["total_amount"]
+    assert rows[0]["expected_cash"] == "200.00"

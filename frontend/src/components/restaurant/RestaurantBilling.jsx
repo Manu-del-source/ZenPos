@@ -61,6 +61,7 @@ function SplitTender({ branch, saleId, total, label, disabled, refresh }) {
   const remainingCents = Math.max(0, cents(total) - paidCents);
   const pending = legs.find((leg) => leg.status === 'PENDING');
   const wholeShilling = remainingCents % 100 === 0;
+  const mpesaRecorded = legs.some((leg) => leg.method === 'MPESA' && leg.status === 'COMPLETED');
   const done = remainingCents === 0;
 
   async function postLeg(payload, success, failure) {
@@ -170,9 +171,9 @@ function SplitTender({ branch, saleId, total, label, disabled, refresh }) {
               {busy === 'CASH' ? 'Recording…' : `Record cash leg (${amount.trim() ? money(amount) : money(remainingCents / 100)})`}
             </button>
           </form>
-          <form className="space-y-1" onSubmit={sendMpesaLeg}>
+          {!mpesaRecorded && <form className="space-y-1" onSubmit={sendMpesaLeg}>
             {!wholeShilling && (
-              <p className="text-xs text-amber-600">M-Pesa charges whole shillings: take the cents as cash first.</p>
+              <p className="text-xs text-amber-600">STK charges whole shillings: take the cents as cash first, or use manual M-Pesa.</p>
             )}
             <label className="block text-xs font-bold">Customer phone (not saved)
               <input aria-label={`${label} M-Pesa phone`} className="input mt-1 w-full" type="tel" autoComplete="off"
@@ -184,9 +185,10 @@ function SplitTender({ branch, saleId, total, label, disabled, refresh }) {
               !wholeShilling || !/^0[17]\d{8}$/.test(phone)}>
               {busy === 'MPESA' ? 'Submitting…' : `Send M-Pesa prompt for ${money(remainingCents / 100)}`}
             </button>
-          </form>
-          {!loading && !error && remainingCents > 0 &&
-            <ManualMpesaPayment key={saleId} branch={branch} saleId={saleId} total={remainingCents / 100}
+          </form>}
+          {mpesaRecorded && <p className="text-xs text-emerald-700">M-Pesa recorded. Settle any remaining balance in cash.</p>}
+          {!loading && !error && remainingCents > 0 && !mpesaRecorded &&
+            <ManualMpesaPayment key={saleId} branch={branch} saleId={saleId} total={remainingCents / 100} split
               disabled={disabled || Boolean(busy)} onBusy={(value) => setBusy(value ? 'MANUAL' : '')}
               onConfirmed={async () => { await reload(); refresh(); }} />}
         </>
@@ -220,9 +222,10 @@ function BillCheckout({ order, bill, user, tills, till, setTill, refresh, disabl
         toast.error('Open your assigned till and reload the order before payment.');
         return;
       }
-      const payload = { till, payment_method: method };
+      const payload = { till, payment_method: method === 'MANUAL_MPESA' ? 'MPESA' : method };
       if (order.revision !== undefined) payload.revision = order.revision;
       if (method === 'CASH') payload.cash_received = cash;
+      if (method === 'MANUAL_MPESA') payload.manual_confirmation = true;
       const { data, status } = await api.post(
         `/restaurant-orders/${order.id}/bills/${bill.id}/checkout/`, payload,
       );
@@ -305,7 +308,8 @@ function BillCheckout({ order, bill, user, tills, till, setTill, refresh, disabl
             <select aria-label={`Bill ${bill.position} payment method`} className="input mt-1 w-full" value={method}
               disabled={busy || disabled} onChange={(event) => { setMethod(event.target.value); setCash(''); }}>
               <option value="CASH">Cash</option>
-              <option value="MPESA">M-Pesa</option>
+              <option value="MPESA">M-Pesa (STK prompt)</option>
+              <option value="MANUAL_MPESA">Manual M-Pesa (already received)</option>
               <option value="SPLIT">Split (cash + M-Pesa)</option>
             </select>
           </label>
@@ -317,16 +321,17 @@ function BillCheckout({ order, bill, user, tills, till, setTill, refresh, disabl
             </label>
           )}
           {method === 'MPESA' && !Number.isInteger(total) && (
-            <p className="text-xs text-red-500">M-Pesa requires a whole-shilling total. Use cash or split tender.</p>
+            <p className="text-xs text-red-500">STK requires a whole-shilling total. Choose manual M-Pesa for this amount.</p>
           )}
           <button type="submit" className="btn-primary w-full" disabled={busy || disabled || !till ||
             (method === 'CASH' && (!cash || Number(cash) < total)) ||
             (method === 'MPESA' && !Number.isInteger(total))}>
-            {busy ? 'Recording…' : method === 'SPLIT' ? 'Create bill for split tender' : 'Record payment'}
+            {busy ? 'Recording…' : method === 'SPLIT' ? 'Create bill for split tender' : method === 'MANUAL_MPESA' ? 'Prepare manual M-Pesa' : 'Record payment'}
           </button>
         </form>
       )}
-      {due && billing.status !== 'UNBILLED' && billing.sale_id && billing.payment_method === 'MPESA' && (
+      {due && billing.status !== 'UNBILLED' && billing.sale_id && billing.payment_method === 'MPESA' &&
+        Number.isInteger(total) && method !== 'MANUAL_MPESA' && (
         <form className="space-y-2" onSubmit={sendMpesa}>
           <label className="block text-xs font-bold">Customer phone (not saved)
             <input aria-label={`Bill ${bill.position} M-Pesa phone`} className="input mt-1 w-full" type="tel"
@@ -551,9 +556,10 @@ export default function RestaurantBilling({ order, user, refresh, disabled, star
         toast.error('Open your assigned till and reload the order before payment.');
         return;
       }
-      const payload = { till, payment_method: method };
+      const payload = { till, payment_method: method === 'MANUAL_MPESA' ? 'MPESA' : method };
       if (order.revision !== undefined) payload.revision = order.revision;
       if (method === 'CASH') payload.cash_received = cash;
+      if (method === 'MANUAL_MPESA') payload.manual_confirmation = true;
       const { data, status } = await api.post(`/restaurant-orders/${order.id}/checkout/`, payload);
       setOpen(false);
       setCash('');
@@ -654,7 +660,8 @@ export default function RestaurantBilling({ order, user, refresh, disabled, star
           <label className="block text-xs font-bold">Payment method
             <select aria-label="Billing payment method" className="input mt-1 w-full" value={method} disabled={busy}
               onChange={(event) => { setMethod(event.target.value); setCash(''); }}>
-              <option value="CASH">Cash</option><option value="MPESA">M-Pesa</option>
+              <option value="CASH">Cash</option><option value="MPESA">M-Pesa (STK prompt)</option>
+              <option value="MANUAL_MPESA">Manual M-Pesa (already received)</option>
               <option value="SPLIT">Split (cash + M-Pesa)</option>
             </select>
           </label>
@@ -667,13 +674,13 @@ export default function RestaurantBilling({ order, user, refresh, disabled, star
             <div className="restaurant-change flex justify-between text-sm"><span>Change</span><strong>{money(Math.max(0, Number(cash) - total))}</strong></div>
           </>}
           {method === 'MPESA' && !Number.isInteger(total) &&
-            <p className="text-sm text-red-500">M-Pesa billing requires a whole-shilling total. Use cash or split tender.</p>}
+            <p className="text-sm text-red-500">STK requires a whole-shilling total. Choose manual M-Pesa for this amount.</p>}
           <button type="submit" className="btn-primary w-full" disabled={busy || disabled || !till ||
             (method === 'CASH' && (!cash || Number(cash) < total)) || (method === 'MPESA' && !Number.isInteger(total))}>
-            {busy ? 'Recording…' : method === 'CASH' ? 'Record cash payment' : method === 'MPESA' ? 'Create M-Pesa bill' : 'Create bill for split tender'}
+            {busy ? 'Recording…' : method === 'CASH' ? 'Record cash payment' : method === 'MANUAL_MPESA' ? 'Prepare manual M-Pesa' : method === 'MPESA' ? 'Create M-Pesa bill' : 'Create bill for split tender'}
           </button>
         </form>}
-      {canCheckout && paymentDue && billing.sale_id &&
+      {canCheckout && paymentDue && billing.sale_id && Number.isInteger(total) && method !== 'MANUAL_MPESA' &&
         <form className="space-y-2" onSubmit={sendPush}>
           {billing.status === 'FAILED' && <p className="text-sm text-amber-600">If the customer reports a debit, reconcile it before retrying.</p>}
           <label className="block text-xs font-bold">Customer phone (not saved)

@@ -56,10 +56,19 @@ with `settings.manage`). Organizations choose `RETAIL`, `RESTAURANT` or
 `price-history/`
 
 **Inventory** (`inventory`)
-`adjustments/`, `inventory-movements/` (append-only ledger; accepts `?business_unit=`),
-`stock-counts/` (POST `{branch, counts: [{product, counted_quantity}],
-notes}` posts the correcting movements; create/list/retrieve only),
-`transfers/` (branch-tobranch movement, two-sided)
+`adjustments/` (POST `{product, branch, quantity, type, notes}` is a
+branch-scoped adjustment authorized at that branch; omit `branch` only with
+`scope: "organization"`, which needs an unrestricted `inventory.adjust`
+grant), `opening-stock/` (POST `{product, branch, quantity, reason,
+reference}` opens a product's first balance at one branch; replaying
+`reference` returns the same movement), `inventory-movements/` (append-only
+ledger; accepts `?business_unit=`), `stock-counts/` (POST `{branch,
+counts: [{product, counted_quantity}], notes}` posts the correcting
+movements; create/list/retrieve only), `transfers/` (branch-to-branch
+movement, two-sided). `products/` also accepts `opening_stock`,
+`opening_stock_branch`, `opening_stock_reason` and `opening_stock_reference`
+on create, so registration and opening stock commit together. See
+[SCAN-TO-INVENTORY.md](SCAN-TO-INVENTORY.md).
 
 **Purchasing** (`purchasing`)
 `suppliers/`, `purchase-orders/` (approve/receive workflow),
@@ -100,6 +109,21 @@ branch + first admin in one audited transaction),
 `platform/organizations/{id}/suspend/` and `…/activate/`. The lifecycle
 switch is enforced at login, token refresh and every API call
 (ADR-0022).
+
+**Mobile barcode scanner** (`scanner`)
+`scanner/pairings/` (cashier JWT + `sales.create`: mint a single-use,
+five-minute pairing token for the caller's open shift at one till),
+`scanner/pairings/claim/` (phone: exchange the pairing token once for a
+dedicated scanner-session token), `scanner/session/` (+ `heartbeat/`,
+`disconnect/`), `scanner/events/` (phone submits one barcode with a
+client-generated `client_event_id`; idempotent per session),
+`scanner/events/{id}/` (phone polls the terminal's acknowledgement),
+`scanner/events/pending/?till=&cash_session=` and
+`scanner/events/{id}/ack/` (terminal, JWT: pending scans for its binding
+and the one-time `ADDED`/`NOT_FOUND`/`REJECTED` acknowledgement),
+`scanner/sessions/` (+ revoke, terminal). Scanner-token authentication is
+refused by the ordinary permission class, so a phone token reaches no
+endpoint outside this group. See `docs/MOBILE-SCANNER.md`.
 
 ## Provider callbacks (outside `/api/v2/`)
 

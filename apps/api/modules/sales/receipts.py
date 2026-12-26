@@ -79,7 +79,7 @@ def build_receipt_context(sale) -> dict:
         "payments": [
             {
                 "method": payment.method,
-                "manual_confirmation": payment.manual_mpesa_account_id is not None,
+                "manual_confirmation": payment.is_manual_confirmation,
                 "status": payment.status,
                 "amount": payment.amount,
                 "provider_reference": payment.provider_reference,

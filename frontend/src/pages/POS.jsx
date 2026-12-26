@@ -13,7 +13,9 @@ import { heldKey } from '../lib/heldSales';
 import './Register.css';
 import ReceiptPrinter from '../components/ReceiptPrinter';
 import SaleReceipt from '../components/SaleReceipt';
-import ManualMpesaPayment, { useManualMpesaAccounts } from '../components/ManualMpesaPayment';
+import ManualMpesaPayment from '../components/ManualMpesaPayment';
+import PhoneScannerModal from '../components/PhoneScannerModal';
+import { ackScanEvent, fetchPendingScans, listScannerSessions, rowsOf } from '../services/scannerApi';
 import { readDraft, writeDraft } from '../lib/checkoutDraft';
 import { usePOSStore } from '../store/posStore';
 
@@ -171,13 +173,7 @@ export default function POS({ registerBar } = {}) {
   const [method, setMethod] = useState('');
   const [savedSaleTotal, setSavedSaleTotal] = useState(null);
   const [savedSaleBranch, setSavedSaleBranch] = useState(null);
-  const { accounts: manualAccounts, error: manualError, retry: retryAccounts } = useManualMpesaAccounts(savedSaleBranch || branchId);
-  const accountWarning = manualError && (
-    <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-      {manualError} <button className="underline" type="button" onClick={retryAccounts}>Retry merchant accounts</button>
-    </p>
-  );
-  const manualAvailable = manualAccounts.length > 0;
+  const manualAvailable = Boolean(savedSaleBranch || branchId);
   const [phone, setPhone] = useState('');
   const [cashReceived, setCashReceived] = useState('');
   const [busy, setBusy] = useState(false);
@@ -190,6 +186,8 @@ export default function POS({ registerBar } = {}) {
   const [paper, setPaper] = useState('80mm');
   const [printerDiscoveryBusy, setPrinterDiscoveryBusy] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showPhoneScanner, setShowPhoneScanner] = useState(false);
+  const [phoneSession, setPhoneSession] = useState(null);
 
   const searchRef = useRef(null);
   const [lastScan, setLastScan] = useState(null);
@@ -211,8 +209,21 @@ export default function POS({ registerBar } = {}) {
   const scanQueue = useRef([]);
   const clientRef = useRef(null);
   const saleRef = useRef(null);
+  const preparingManual = useRef(false);
+  const manualSubmit = useRef(null);
   const pollTimer = useRef(null);
   const mounted = useRef(true);
+  // Mirrors for the phone-scanner callbacks, which run outside render and
+  // must see the step/busy/branch values at processing time, not at the
+  // moment the phone's scan arrived.
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const branchRef = useRef(branchId);
+  branchRef.current = branchId;
+  const handledRemoteScans = useRef(new Set());
+  const remoteScanChain = useRef(Promise.resolve());
 
   const total = savedSaleTotal ?? getTotal();
   const subtotal = getSubtotal();
@@ -421,9 +432,13 @@ export default function POS({ registerBar } = {}) {
         if (!mounted.current) return;
         if (payment) {
           writeDraft({ ...draft, paymentId: payment.id });
-          setOutcome({ status: 'awaiting', saleId: draft.saleId, paymentId: payment.id });
-          pollPayment(payment.id, draft.saleId);
-        } else {
+          if (draft.method === 'MANUAL_MPESA' && payment.status === 'COMPLETED') {
+            finishManual(payment);
+          } else {
+            setOutcome({ status: 'awaiting', saleId: draft.saleId, paymentId: payment.id });
+            pollPayment(payment.id, draft.saleId);
+          }
+        } else if (draft.method !== 'MANUAL_MPESA') {
           setOutcome({ status: 'failed', saleId: draft.saleId, message: 'Saved sale recovered. Check the merchant receipt or payment status before retrying; do not collect again.' });
         }
       } catch (error) {
@@ -443,23 +458,24 @@ export default function POS({ registerBar } = {}) {
     if (!Number.isSafeInteger(milli) || milli <= 0 || Math.abs(requestedQuantity * 1000 - milli) > 1e-8 ||
         (!product.unit_allows_fraction && !Number.isInteger(requestedQuantity))) {
       toast.error('Enter a valid quantity above zero.');
-      return;
+      return false;
     }
     const already = getQuantityFor(product.id);
     if (product.track_inventory) {
       const stock = Number(product.stock_level || 0);
       if (stock <= 0) {
         toast.error(`${product.name} is out of stock.`);
-        return;
+        return false;
       }
       if (Math.round(already * 1000) + milli > Math.round(stock * 1000)) {
         toast.error(`Only ${stock} of ${product.name} in stock.`);
-        return;
+        return false;
       }
     }
-    if (product.is_active === false) return;
+    if (product.is_active === false) return false;
     setLastScan(product.id);
     addToCart(product, requestedQuantity);
+    return true;
   }, [addToCart, getQuantityFor]);
 
   const changeQuantity = (item, delta) => {
@@ -500,6 +516,130 @@ export default function POS({ registerBar } = {}) {
       searchRef.current?.focus();
     }
   };
+
+  // --- phone scanner -------------------------------------------------------
+  // Incoming phone scans go through the exact lookup and cart path above
+  // (submitSearch's `/products/search/` + addProduct), and are acknowledged
+  // back to the phone once. While payment is open, a sale is saved, or the
+  // till is busy, scans are rejected as locked — never held over into a
+  // later sale. The server also expires unanswered events after 30s.
+
+  const ackRemoteScan = useCallback(async (event, payload) => {
+    try {
+      await ackScanEvent(event.id, payload);
+    } catch {
+      // The ack can be lost with the connection; the server keeps the first
+      // recorded outcome and expires anything still pending, so a lost ack
+      // never becomes a second cart addition.
+    }
+  }, []);
+
+  const processRemoteScan = useCallback(async (event) => {
+    if (handledRemoteScans.current.has(event.id)) return;
+    handledRemoteScans.current.add(event.id);
+    if (stepRef.current !== 'sale' || busyRef.current || saleRef.current) {
+      await ackRemoteScan(event, { outcome: 'REJECTED', reason: 'checkout_locked' });
+      return;
+    }
+    // A USB/manual lookup may be finishing; give it a moment rather than
+    // rejecting a good phone scan for racing it.
+    for (let attempt = 0; attempt < 20 && scanLock.current; attempt += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+    }
+    if (stepRef.current !== 'sale' || busyRef.current || saleRef.current || scanLock.current) {
+      await ackRemoteScan(event, { outcome: 'REJECTED', reason: 'checkout_locked' });
+      return;
+    }
+    let product;
+    try {
+      const { data } = await api.get('/products/search/', {
+        params: { barcode: event.barcode, branch: branchRef.current || undefined },
+      });
+      product = data;
+    } catch (error) {
+      if (error?.response?.status === 404) {
+        const message = `Unknown barcode: ${event.barcode}. Check the label or ask a supervisor.`;
+        setScanError(message);
+        toast.error(message);
+        await ackRemoteScan(event, { outcome: 'NOT_FOUND', reason: 'unknown_barcode' });
+      } else {
+        await ackRemoteScan(event, { outcome: 'REJECTED', reason: 'lookup_failed' });
+      }
+      return;
+    }
+    const added = addProduct(
+      { ...product, registerBarcode: event.barcode },
+      product.scan_quantity ?? 1,
+    );
+    if (added) {
+      await ackRemoteScan(event, { outcome: 'ADDED', product: product.id });
+    } else {
+      const outOfStock = product.track_inventory
+        && Number(product.stock_level || 0) <= getQuantityFor(product.id);
+      await ackRemoteScan(event, {
+        outcome: 'REJECTED',
+        reason: outOfStock ? 'out_of_stock' : 'invalid_quantity',
+      });
+    }
+  }, [ackRemoteScan, addProduct, getQuantityFor]);
+
+  const enqueueRemoteScan = useCallback((event) => {
+    remoteScanChain.current = remoteScanChain
+      .current.then(() => processRemoteScan(event))
+      .catch(() => {});
+  }, [processRemoteScan]);
+
+  // Adopt an already-paired phone for this till/shift when the register
+  // loads or the shift changes under it.
+  useEffect(() => {
+    if (!till || !session || !branchId) {
+      setPhoneSession(null);
+      return undefined;
+    }
+    let live = true;
+    listScannerSessions({ till, cash_session: session })
+      .then(({ data }) => {
+        if (!live) return;
+        setPhoneSession(rowsOf(data).find((row) => row.status === 'ACTIVE') || null);
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [till, session, branchId]);
+
+  // Poll for scans addressed to this terminal binding, and notice when the
+  // phone disconnects/revokes itself elsewhere.
+  useEffect(() => {
+    if (!phoneSession || !till || !session) return undefined;
+    let live = true;
+    let polling = false;
+    const poll = async () => {
+      if (polling || !live) return;
+      polling = true;
+      try {
+        const { data } = await fetchPendingScans({ till, cash_session: session });
+        if (live) rowsOf(data).forEach((event) => enqueueRemoteScan(event));
+      } catch {
+        // Transient: the next poll retries; expired events are dropped by
+        // the server rather than replayed.
+      } finally {
+        polling = false;
+      }
+    };
+    poll();
+    const timer = setInterval(poll, 2000);
+    const sessionTimer = setInterval(async () => {
+      try {
+        const { data } = await listScannerSessions({ till, cash_session: session });
+        if (live) setPhoneSession(rowsOf(data).find((row) => row.status === 'ACTIVE') || null);
+      } catch { /* keep the last known session until a poll succeeds */ }
+    }, 10000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      clearInterval(sessionTimer);
+    };
+  }, [phoneSession, till, session, enqueueRemoteScan]);
 
   // --- checkout ----------------------------------------------------------
   const checkoutReady = () => {
@@ -876,30 +1016,34 @@ export default function POS({ registerBar } = {}) {
   };
 
   const enterManual = () => {
-    if (!manualAvailable || busy || scanLock.current || (saleRef.current && method !== 'MANUAL_MPESA')) return;
+    if (!manualAvailable || busy || scanLock.current || (saleRef.current && method !== 'MANUAL_MPESA' && outcome?.status !== 'failed')) return;
+    setChoice('MANUAL_MPESA');
     setMethod('MANUAL_MPESA');
     setPhone('');
     setStatusMessage('');
     showPayment();
+    if (!saleRef.current && cart.length && online) prepareManualSale();
   };
 
   const prepareManualSale = async () => {
-    if (busy || saleRef.current || !cart.length || !manualAvailable || !online) return;
+    if (busy || preparingManual.current || saleRef.current || !cart.length || !manualAvailable || !online) return;
     if (localStorage.getItem('pos.till.branch') !== branchId || !localStorage.getItem('pos.till')) {
       toast.error('Open your own till shift before collecting payment.');
       return;
     }
+    preparingManual.current = true;
     setBusy(true);
     try {
       const sale = await createSale('MPESA');
       saleRef.current = sale.id;
-      setSavedSaleTotal(Number(sale.total_amount));
-      setSavedSaleBranch(sale.branch);
+      setSavedSaleTotal(Number(sale.total_amount ?? total));
+      setSavedSaleBranch(sale.branch || branchId);
       writeDraft({ saleId: sale.id, method: 'MANUAL_MPESA', clientReference: clientRef.current, startedAt: Date.now() });
       setOutcome(null);
     } catch (error) {
       toast.error(apiError(error, 'Sale preparation unavailable. Retry before collecting any payment.'));
     } finally {
+      preparingManual.current = false;
       setBusy(false);
     }
   };
@@ -920,6 +1064,7 @@ export default function POS({ registerBar } = {}) {
   const beginCheckout = () => {
     if (!checkoutReady()) return;
     if (choice === 'MPESA') enterMpesa();
+    else if (choice === 'MANUAL_MPESA') enterManual();
     else enterCash();
   };
 
@@ -972,7 +1117,10 @@ export default function POS({ registerBar } = {}) {
         if (event.key === 'F8') {
           event.preventDefault();
           if (method === 'CASH') payCash();
-          else if (method === 'MPESA' && outcome?.status !== 'awaiting') {
+          else if (method === 'MANUAL_MPESA') {
+            if (saleRef.current) manualSubmit.current?.();
+            else prepareManualSale();
+          } else if (method === 'MPESA' && outcome?.status !== 'awaiting') {
             if (['failed', 'stuck'].includes(outcome?.status)) retryPayment();
             else payMpesa();
           }
@@ -1215,7 +1363,6 @@ export default function POS({ registerBar } = {}) {
                 </span>
                 <kbd className="kbd">F4</kbd>
               </button>}
-              {accountWarning}
               {manualAvailable && <button className="payment-choice" onClick={enterManual}>
                 <Smartphone size={22} className="text-emerald-700" />
                 <span><b>Manual M-Pesa</b><small>Record payment received on the merchant device.</small></span>
@@ -1271,7 +1418,6 @@ export default function POS({ registerBar } = {}) {
           </button>}
         </div>
 
-        {accountWarning}
         {statusMessage && (
           <div className="mb-4 flex items-start gap-3 rounded-xl border border-blue-900/50 bg-blue-500/10 px-4 py-3 text-sm text-blue-800">
             <RefreshCw size={16} className={awaiting ? 'mt-0.5 animate-spin' : 'mt-0.5'} />
@@ -1291,16 +1437,17 @@ export default function POS({ registerBar } = {}) {
 
         <section className="panel p-6">
           {method === 'MANUAL_MPESA' ? (
-            saleRef.current && savedSaleTotal !== null && savedSaleBranch ? (
+            saleRef.current && savedSaleTotal !== null && (savedSaleBranch || branchId) ? (
               awaiting ? <button className="btn-secondary" onClick={retryPayment}>Check existing payment</button> :
-                <ManualMpesaPayment key={saleRef.current} branch={savedSaleBranch} saleId={saleRef.current}
-                  total={savedSaleTotal} disabled={busy || !online} onBusy={setBusy} onConfirmed={finishManual} />
+                <ManualMpesaPayment key={saleRef.current} branch={savedSaleBranch || branchId} saleId={saleRef.current}
+                  total={savedSaleTotal} disabled={busy || !online} submitRef={manualSubmit}
+                  onBusy={setBusy} onConfirmed={finishManual} />
             ) : saleRef.current ? (
               <button className="btn-secondary" disabled={busy} onClick={() => window.location.reload()}>Reload saved sale before collecting</button>
             ) : (
-              <><p className="mb-4 text-sm">Prepare the sale to confirm the total before asking the customer to pay.</p>
+              <><p className="mb-4 text-sm">Preparing the sale to confirm the total. No M-Pesa prompt is sent.</p>
               <button className="btn-primary w-full" disabled={busy || !online || !manualAvailable}
-                onClick={prepareManualSale}>{busy ? 'Preparing…' : 'Prepare manual payment'}</button></>
+                onClick={prepareManualSale}>{busy ? 'Preparing…' : 'Retry preparation'}</button></>
             )
           ) : method === 'CASH' ? (
             <>
@@ -1414,6 +1561,14 @@ export default function POS({ registerBar } = {}) {
   return (
     <div className="reg-page">
       <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
+      <PhoneScannerModal
+        open={showPhoneScanner}
+        onClose={() => { setShowPhoneScanner(false); focusScan(); }}
+        branchId={branchId}
+        tillId={till}
+        cashSessionId={session}
+        onSessionChange={setPhoneSession}
+      />
       <OfflineBanner online={online} queued={queued} conflicts={conflicts} history={history}
         corruptWarning={corruptWarning} onRetry={retryConflict} busy={busy} />
 
@@ -1478,6 +1633,12 @@ export default function POS({ registerBar } = {}) {
             <button type="button" onClick={submitSearch} aria-label="Add scanned barcode"
               disabled={!branchId || !searchTerm.trim()}>
               <Plus size={18} />Add item
+            </button>
+            <button type="button" className="reg-phone-scanner" onClick={() => setShowPhoneScanner(true)}
+              aria-label="Connect phone scanner"
+              title={phoneSession ? `Phone connected${phoneSession.device_label ? `: ${phoneSession.device_label}` : ''}` : 'Connect a phone as a barcode scanner'}>
+              <Smartphone size={18} /><span>Phone scanner</span>
+              {phoneSession && <span className="reg-phone-scanner-dot" aria-label="Phone connected" />}
             </button>
           </div>
           {scanError && <p className="reg-warning" role="alert">{scanError}</p>}
@@ -1552,7 +1713,7 @@ export default function POS({ registerBar } = {}) {
             <div className="reg-methods" role="group" aria-label="Payment method">
               <h2>Payment method</h2>
               {isLocalTill() && manualAvailable && (
-                <button disabled={!cart.length || blocked || !online} onClick={() => { if (checkoutReady()) enterManual(); }}>
+                <button aria-pressed={choice === 'MANUAL_MPESA'} disabled={!cart.length || blocked || !online} onClick={() => { if (checkoutReady()) enterManual(); }}>
                   <Smartphone size={22} />Manual M-Pesa
                 </button>
               )}

@@ -139,15 +139,15 @@ class PaymentViewSet(
         self.assert_branch_permissions(sale.branch_id)
         check_sale(request.user, sale)
         payment, created = confirm_manual_mpesa(
-            sale=sale, account_id=data["account"], receipt=data["receipt"], amount=data["amount"],
-            user=request.user, request=request,
+            sale=sale, account_id=data.get("account"), receipt=data.get("receipt", ""),
+            amount=data["amount"], user=request.user, request=request,
         )
         return Response(PaymentSerializer(payment).data, status=201 if created else 200)
 
     @action(detail=False, methods=["get"], url_path="manual-review")
     def manual_review(self, request):
         queryset = self.get_queryset().filter(
-            manual_mpesa_account__isnull=False, manual_reconciled_at__isnull=True,
+            Payment.manual_confirmation_filter(), manual_reconciled_at__isnull=True,
         )
         page = self.paginate_queryset(queryset)
         return self.get_paginated_response(PaymentSerializer(page, many=True).data)
@@ -161,8 +161,8 @@ class PaymentViewSet(
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         reviewed = reconcile_manual_mpesa(
-            payment=payment, user=request.user, receipt=data["receipt"], amount=data["amount"],
-            request=request,
+            payment=payment, user=request.user, receipt=data.get("receipt", ""),
+            amount=data["amount"], request=request,
         )
         return Response(PaymentSerializer(reviewed).data)
 
@@ -600,6 +600,7 @@ def match_till_transaction(request):
                 status=Payment.Status.COMPLETED,
                 provider_reference=incoming.receipt_number,
                 received_by=user,
+                source=Payment.Source.API,
             )
             incoming.status = IncomingTillTransaction.Status.MATCHED
             incoming.matched_sale = sale

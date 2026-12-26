@@ -54,9 +54,9 @@ public static class ZenPOSDirectoryLock {
                 $line = $lines | Where-Object { $_ -like 'Stage=*' } | Select-Object -First 1
                 if ($line) {
                     $stage = $line.Substring(6)
-                    # FILE_READ_ATTRIBUTES; FILE_SHARE_READ|WRITE (not DELETE);
+                    # FILE_LIST_DIRECTORY; FILE_SHARE_READ|WRITE (not DELETE);
                     # OPEN_EXISTING; FILE_FLAG_BACKUP_SEMANTICS (directory).
-                    $candidate = [ZenPOSDirectoryLock]::CreateFile($stage, 128, 3, [IntPtr]::Zero, 3, 0x02000000, [IntPtr]::Zero)
+                    $candidate = [ZenPOSDirectoryLock]::CreateFile($stage, 1, 3, [IntPtr]::Zero, 3, 0x02000000, [IntPtr]::Zero)
                     if (!$candidate.IsInvalid) { $handle = $candidate; break }
                     $candidate.Dispose()
                 }
@@ -83,6 +83,9 @@ public static class ZenPOSDirectoryLock {
         Write-Host 'Repair recovered from a real Windows directory sharing violation.'
     }
     function Verify-ZenPOS {
+        foreach ($file in @('ZenPOS.exe','resources\app\main.cjs','resources\app\package.json','Operator-ZenPOS.bat')) {
+            if (!(Test-Path -LiteralPath (Join-Path $installed $file) -PathType Leaf)) { throw "Missing launcher component $file" }
+        }
         & "$installed\resources\runtime\python.exe" -I -B "$installed\verify_bundle.py" verify $installed
         if ($LASTEXITCODE -ne 0) { throw 'Installed file integrity check failed' }
     }

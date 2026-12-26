@@ -31,11 +31,11 @@ export default function ManualMpesaReview() {
   };
   async function submit(event) {
     event.preventDefault();
-    if (!selected || busy || !checked || !amount || !receipt) return;
+    if (!selected || busy || !checked || !amount || (selected.provider_reference && !receipt)) return;
     setBusy(true);
     setError('');
     try {
-      await api.post(`/payments/${selected.id}/manual-reconcile/`, { receipt, amount, confirmed: true });
+      await api.post(`/payments/${selected.id}/manual-reconcile/`, { ...(receipt ? { receipt } : {}), amount, confirmed: true });
       choose(null);
       if (page !== 1) setPage(1);
       else await load();
@@ -57,7 +57,7 @@ export default function ManualMpesaReview() {
           <thead><tr><th className="text-left">Sale / branch</th><th>Merchant / receipt</th><th>Amount (KES)</th><th>Cashier</th><th>Recorded</th><th>Review</th></tr></thead>
           <tbody>{rows.map((row) => <tr key={row.id} className="border-t border-slate-700">
             <td className="py-2">{row.sale_number} · {row.branch_name}</td>
-            <td className="text-center">{row.manual_shortcode} · {row.provider_reference}</td>
+            <td className="text-center">{row.manual_shortcode || 'No merchant account'} · {row.provider_reference || 'No reference'}</td>
             <td className="text-right">{row.amount}</td><td>{row.received_by_name}</td>
             <td>{new Date(row.created_at).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' })}</td>
             <td><button type="button" className="btn-secondary" disabled={busy} onClick={() => choose(row)}>Match</button></td>
@@ -68,9 +68,9 @@ export default function ManualMpesaReview() {
         <button type="button" className="btn-secondary" disabled={!data.next || loading || busy} onClick={() => { choose(null); setPage(page + 1); }}>Next</button>
       </div>
       {selected && <form className="space-y-2 rounded-xl border border-slate-600 p-4" onSubmit={submit}>
-        <h3 className="font-semibold">Match sale {selected.sale_number} · merchant {selected.manual_shortcode}</h3>
-        <label className="block text-sm">Receipt from merchant statement
-          <input className="input w-full" required maxLength={20} value={receipt} disabled={busy}
+        <h3 className="font-semibold">Match sale {selected.sale_number}{selected.manual_shortcode ? ` · merchant ${selected.manual_shortcode}` : ''}</h3>
+        <label className="block text-sm">Receipt from merchant statement{selected.provider_reference ? '' : ' (optional)'}
+          <input className="input w-full" required={Boolean(selected.provider_reference)} maxLength={20} value={receipt} disabled={busy}
             onChange={(event) => { setReceipt(event.target.value.toUpperCase()); setChecked(false); }} />
         </label>
         <label className="block text-sm">Amount from statement (KES)
@@ -80,7 +80,7 @@ export default function ManualMpesaReview() {
         <label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={checked} disabled={busy}
           onChange={(event) => setChecked(event.target.checked)} />I matched the actual merchant statement, not a customer message.</label>
         <div className="flex gap-2">
-          <button type="submit" className="btn-primary" disabled={busy || !checked || !amount || !receipt}>Record statement review</button>
+          <button type="submit" className="btn-primary" disabled={busy || !checked || !amount || (selected.provider_reference && !receipt)}>Record statement review</button>
           <button type="button" className="btn-secondary" disabled={busy} onClick={() => choose(null)}>Cancel</button>
         </div>
       </form>}

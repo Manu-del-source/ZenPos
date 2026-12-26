@@ -119,6 +119,9 @@ export function stockCountWorksheet({ branchName, organizationName, lines = [], 
 }
 
 export function postedStockCount(record) {
+  const lines = record.lines || [];
+  const corrected = lines.filter(line => Number(line.variance) !== 0).length;
+  const varianceValue = lines.reduce((sum, line) => sum + Number(line.variance_cost || 0), 0);
   return {
     title: 'Stock count report',
     organizationName: record.organization_name,
@@ -127,11 +130,13 @@ export function postedStockCount(record) {
     description: 'Recorded physical quantities and correcting variances for this branch. This is a posted record, not a new count.',
     fields: [['Count number', record.number], ['Branch', record.branch_name],
       ['Counted at', dateTime(record.counted_at)], ['Counted by', record.counted_by_name]],
-    columns: [column('#', '5%'), column('Barcode / SKU', '18%'), column('Product', '27%'), column('Unit', '8%'),
-      column('Book', '14%', true), column('Counted', '14%', true), column('Variance', '14%', true)],
-    rows: rowsWithNumber((record.lines || []).map(line => [
-      codeFor(line), productName(line), unitFor(line), quantity(line.book_quantity), quantity(line.counted_quantity), quantity(line.variance),
+    columns: [column('#', '4%'), column('Barcode / SKU', '15%'), column('Product', '22%'), column('Unit', '7%'),
+      column('Variance reason', '19%'), column('Book', '11%', true), column('Counted', '11%', true), column('Variance', '11%', true)],
+    rows: rowsWithNumber(lines.map(line => [
+      codeFor(line), productName(line), unitFor(line), line.variance_reason || '—',
+      quantity(line.book_quantity), quantity(line.counted_quantity), quantity(line.variance),
     ])),
+    total: [`${corrected} corrected lines · net variance value (KES)`, money(varianceValue)],
     notes: record.notes || '', signatures: ['Counted by', 'Reviewed by', 'Manager / supervisor'],
   };
 }

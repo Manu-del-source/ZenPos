@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 from modules.branches.models import Branch
@@ -22,17 +22,101 @@ from .services import ADJUSTMENT_TO_MOVEMENT, apply_stock_movement, post_stock_c
 class StockAdjustmentSerializer(
     OrganizationScopedSerializerMixin, serializers.ModelSerializer
 ):
-    # Without this, a user could move stock on another organization's product by
-    # sending its id: the queryset scoping stops them reading it, not writing to it.
-    organization_bound_fields = ("product",)
+    """One recorded stock change, at one branch or organization-wide.
+
+    A branch-scoped adjustment names its branch and is authorized against the
+    caller's ``inventory.adjust`` grant *at that branch*. An organization-wide
+    adjustment has no branch and stays restricted to callers whose grant is not
+    branch-restricted; it must be asked for explicitly with
+    ``scope="organization"`` so a missing branch can never silently become a
+    head-office write.
+    """
+
+    # Without this, a user could move stock on another organization's product or
+    # branch by sending its id: the queryset scoping stops them reading it, not
+    # writing to it.
+    organization_bound_fields = ("product", "branch")
 
     product_name = serializers.ReadOnlyField(source="product.name")
+    branch_name = serializers.ReadOnlyField(source="branch.name")
     user_name = serializers.ReadOnlyField(source="user.username")
+    scope = serializers.ChoiceField(
+        choices=("branch", "organization"), required=False, write_only=True
+    )
 
     class Meta:
         model = StockAdjustment
-        fields = "__all__"
+        fields = (
+            "id",
+            "product",
+            "product_name",
+            "branch",
+            "branch_name",
+            "user",
+            "user_name",
+            "quantity",
+            "type",
+            "notes",
+            "idempotency_key",
+            "scope",
+            "created_at",
+        )
         read_only_fields = ("user",)
+        # A repeated idempotency key is not an error: ``create`` returns the
+        # adjustment already recorded. The partial unique constraint still
+        # guards the race, so the automatic unique-together validator is
+        # replaced by that explicit replay.
+        validators = []
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        scope = attrs.get("scope")
+        product = attrs.get("product") or getattr(self.instance, "product", None)
+        branch = attrs.get("branch") or getattr(self.instance, "branch", None)
+
+        if product is None:
+            raise serializers.ValidationError(
+                {"product": "Choose the product whose stock is changing."}
+            )
+        if branch is None:
+            if self.instance is None and scope != "organization":
+                raise serializers.ValidationError(
+                    {"branch": self._missing_branch_message()}
+                )
+        else:
+            if branch.organization_id != product.organization_id:
+                raise serializers.ValidationError(
+                    {"branch": "The branch and the product belong to different organizations."}
+                )
+            attrs["scope"] = "branch"
+
+        quantity = attrs.get("quantity")
+        if quantity is not None and quantity == 0:
+            raise serializers.ValidationError(
+                {"quantity": "A stock adjustment cannot be zero."}
+            )
+        return attrs
+
+    def _missing_branch_message(self) -> str:
+        """Say which branch to send, not just that one is missing."""
+        message = "Choose the branch whose stock is changing."
+        user = self.request_user
+        if getattr(user, "is_authenticated", False):
+            postings = list(user.branch_access.select_related("branch")[:2])
+            if len(postings) == 1:
+                message += (
+                    f" Your only branch is {postings[0].branch.name}; send its id as branch."
+                )
+            elif not postings:
+                message += (
+                    " You are not posted to a branch, so only an organization-wide "
+                    'adjustment is possible, and it requires scope="organization".'
+                )
+        return (
+            message
+            + ' A stock change without a branch is organization-wide and requires '
+            'scope="organization".'
+        )
 
     @transaction.atomic
     def create(self, validated_data):
@@ -41,40 +125,65 @@ class StockAdjustmentSerializer(
         The product row is locked for the duration so two concurrent
         adjustments cannot interleave and lose an update. The ledger row is
         written inside the same transaction: if the stock write fails, the
-        record of the attempt fails with it.
+        record of the attempt fails with it. A repeated ``idempotency_key``
+        returns the adjustment already recorded instead of moving stock again.
         """
         request = self.context["request"]
         user = request.user
+        validated_data.pop("scope", None)
+        idempotency_key = (validated_data.pop("idempotency_key", "") or "").strip()[:64]
         product = Product.objects.select_for_update().get(pk=validated_data["product"].pk)
         quantity = validated_data["quantity"]
         adj_type = validated_data["type"]
         notes = validated_data.get("notes", "") or ""
+        branch = validated_data.get("branch")
 
-        branch = getattr(user, "default_branch", None)
-        if branch is None and getattr(user, "is_authenticated", False):
-            posting = user.branch_access.select_related("branch").first()
-            branch = posting.branch if posting is not None else None
+        if idempotency_key:
+            recorded = StockAdjustment.objects.filter(
+                product=product,
+                branch=branch,
+                idempotency_key=idempotency_key,
+            ).first()
+            if recorded is not None:
+                return recorded
 
         before = snapshot(product, ("stock_level",))
-        apply_stock_movement(
-            product=product,
-            quantity=Decimal(quantity),
-            movement_type=ADJUSTMENT_TO_MOVEMENT[adj_type],
-            organization=product.organization,
-            branch=branch,
-            reference_type="adjustment",
-            actor=user,
-            notes=notes,
-            allow_negative=True,
-            request=request,
-        )
-        adjustment = StockAdjustment.objects.create(
-            product=product,
-            user=user,
-            quantity=quantity,
-            type=adj_type,
-            notes=notes,
-        )
+        try:
+            # One savepoint around both writes: if the unique constraint wins a
+            # race against this request, the stock movement is rolled back with
+            # the adjustment and the winner's row is returned instead.
+            with transaction.atomic():
+                apply_stock_movement(
+                    product=product,
+                    quantity=Decimal(quantity),
+                    movement_type=ADJUSTMENT_TO_MOVEMENT[adj_type],
+                    organization=product.organization,
+                    branch=branch,
+                    reference_type="adjustment",
+                    reference_id=idempotency_key,
+                    actor=user,
+                    notes=notes,
+                    allow_negative=True,
+                    request=request,
+                )
+                adjustment = StockAdjustment.objects.create(
+                    product=product,
+                    branch=branch,
+                    user=user,
+                    quantity=quantity,
+                    type=adj_type,
+                    notes=notes,
+                    idempotency_key=idempotency_key,
+                )
+        except IntegrityError:
+            if not idempotency_key:
+                raise
+            recorded = StockAdjustment.objects.filter(
+                product=product, branch=branch, idempotency_key=idempotency_key
+            ).first()
+            if recorded is not None:
+                return recorded
+            raise
         product.refresh_from_db()
         record_audit(
             action="stock.adjusted",
@@ -84,9 +193,55 @@ class StockAdjustmentSerializer(
             request=request,
             branch=branch,
             before=before,
-            after={"stock_level": product.stock_level},
+            after={
+                "stock_level": product.stock_level,
+                "branch": str(branch.pk) if branch is not None else None,
+                "scope": "branch" if branch is not None else "organization",
+            },
         )
         return adjustment
+
+
+class OpeningStockSerializer(serializers.Serializer):
+    """The payload that opens a product's stock at one branch.
+
+    ``reference`` is the client's idempotency key: send the same value when a
+    request is retried and the server answers with the movement it already
+    wrote instead of adding the stock twice.
+    """
+
+    product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
+    branch = serializers.PrimaryKeyRelatedField(queryset=Branch.objects.all())
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=3)
+    reason = serializers.CharField(
+        required=False, allow_blank=True, max_length=255, default="Opening stock"
+    )
+    reference = serializers.CharField(
+        required=False, allow_blank=True, max_length=64, default=""
+    )
+
+    def validate_quantity(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Opening stock must be greater than zero.")
+        return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        request = self.context.get("request")
+        organization_id = getattr(getattr(request, "user", None), "organization_id", None)
+        if organization_id is None:
+            raise serializers.ValidationError(
+                {"detail": "You do not belong to an organization."}
+            )
+        if attrs["product"].organization_id != organization_id:
+            raise serializers.ValidationError(
+                {"product": "That product belongs to a different organization."}
+            )
+        if attrs["branch"].organization_id != organization_id:
+            raise serializers.ValidationError(
+                {"branch": "That branch belongs to a different organization."}
+            )
+        return attrs
 
 
 class InventoryMovementSerializer(serializers.ModelSerializer):
@@ -328,6 +483,7 @@ class StockCountLineSerializer(serializers.ModelSerializer):
             "book_quantity",
             "counted_quantity",
             "variance",
+            "variance_reason",
             "variance_cost",
         )
         read_only_fields = fields
@@ -380,6 +536,9 @@ class StockCountItemSerializer(serializers.Serializer):
     counted_quantity = serializers.DecimalField(
         max_digits=12, decimal_places=3, min_value=Decimal("0")
     )
+    variance_reason = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=255, trim_whitespace=True
+    )
 
 
 class StockCountWriteSerializer(OrganizationScopedSerializerMixin, serializers.Serializer):
@@ -396,6 +555,7 @@ class StockCountWriteSerializer(OrganizationScopedSerializerMixin, serializers.S
     branch = serializers.PrimaryKeyRelatedField(queryset=Branch.objects.all())
     counts = StockCountItemSerializer(many=True, allow_empty=False)
     notes = serializers.CharField(required=False, allow_blank=True, default="", max_length=1000)
+    client_key = serializers.UUIDField(required=False, allow_null=True)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -424,12 +584,17 @@ class StockCountWriteSerializer(OrganizationScopedSerializerMixin, serializers.S
             organization=branch.organization,
             branch=branch,
             counts=[
-                (item["product"], item["counted_quantity"])
+                (
+                    item["product"],
+                    item["counted_quantity"],
+                    item.get("variance_reason", ""),
+                )
                 for item in validated_data["counts"]
             ],
             actor=getattr(request, "user", None),
             request=request,
             notes=validated_data.get("notes", ""),
+            client_key=validated_data.get("client_key"),
         )
 
     def to_representation(self, instance):

@@ -9,7 +9,13 @@ from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
-from modules.accounts.permissions import user_has_permission, user_has_permission_at_branch
+from modules.accounts.permissions import (
+    branch_access_error,
+    branch_permission_error,
+    user_has_permission,
+    user_has_permission_at_branch,
+    user_may_operate_at_branch,
+)
 from modules.accounts.stations import restaurant, station
 from modules.branches.models import Branch
 from modules.core.mixins import OrganizationScopedMixin
@@ -186,6 +192,23 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
                 {"detail": "Return kitchen stock to the store before changing this product."}
             )
         return product
+
+    def perform_create(self, serializer):
+        """Authorize opening stock before the product row is written.
+
+        Catalogue permissions decide *what* may be added; the branch named for
+        opening stock decides *where*. An Inventory Manager who may adjust one
+        shop's stock can therefore register a product and open its balance
+        there, without an organization-wide ``inventory.adjust`` grant.
+        """
+        branch = serializer.validated_data.get("opening_stock_branch")
+        if serializer.validated_data.get("opening_stock") is not None and branch is not None:
+            user = self.request.user
+            if not user_may_operate_at_branch(user, branch.pk):
+                raise PermissionDenied(branch_access_error(branch))
+            if not user_has_permission_at_branch(user, "inventory.adjust", branch.pk):
+                raise PermissionDenied(branch_permission_error("inventory.adjust", branch))
+        super().perform_create(serializer)
 
     @transaction.atomic
     def perform_update(self, serializer):

@@ -152,7 +152,8 @@ export default function StockCounts() {
   return (
     <div className="stock-workbench">
       <header className="stock-heading"><div><h1>Stock take</h1><p>Count physical stock, verify differences and keep signed records.</p></div>
-        <div className="stock-actions"><button type="button" className="stock-button" disabled={loading} onClick={load}><RefreshCw size={15} /> Refresh</button>
+        <div className="stock-actions">{canCount && <a className="stock-button" href="/scan-workspace?tab=count">Scanner count</a>}
+          <button type="button" className="stock-button" disabled={loading} onClick={load}><RefreshCw size={15} /> Refresh</button>
           {canCount && !formOpen && <button type="button" className="stock-primary" onClick={() => setFormOpen(true)}><Plus size={15} /> New count</button>}
         </div></header>
       {error && <p className="stock-error" role="alert">{error}</p>}

@@ -70,8 +70,10 @@ INSTALLED_APPS = [
     "modules.expenses",
     "modules.accounts",
     "modules.catalog",
+    "modules.scanner",
     "modules.inventory",
     "modules.purchasing",
+    "modules.product_intel",
     "modules.customers",
     "modules.sales",
     "modules.payments",
@@ -178,6 +180,13 @@ REST_FRAMEWORK = {
         # bodies cannot pin the API, without slowing a real callback delivery.
         "mpesa_callback": "120/min",
         "mpesa_c2b_callback": "120/min",
+        # Mobile barcode scanner: pairing is rare and guessable inputs are
+        # rejected generically, so it is tight; scans and status polls are
+        # expected at a few per second per terminal while scanning.
+        "scanner_pairing": "10/min",
+        "scanner_claim": "10/min",
+        "scanner_scan": "300/min",
+        "scanner_poll": "600/min",
     },
 }
 

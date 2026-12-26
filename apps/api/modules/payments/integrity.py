@@ -403,6 +403,7 @@ def _check_payment_rows(report: IntegrityReport, payments_queryset) -> list[tupl
         "currency",
         "status",
         "provider_reference",
+        "source",
         "received_by_id",
         "manual_mpesa_account_id",
         "manual_reconciled_by_id",
@@ -419,6 +420,10 @@ def _check_payment_rows(report: IntegrityReport, payments_queryset) -> list[tupl
     ).iterator(chunk_size=1000):
         report.increment("payments")
         reference = (payment["provider_reference"] or "").strip()
+        manual = (
+            payment["source"] == Payment.Source.MANUAL
+            or payment["manual_mpesa_account_id"] is not None
+        )
         is_refund = reference.casefold().startswith("refund:")
         if is_refund and reference[7:]:
             refund_markers.append((str(payment["pk"]), reference[7:]))
@@ -502,11 +507,23 @@ def _check_payment_rows(report: IntegrityReport, payments_queryset) -> list[tupl
                 message="A voided sale has a completed or pending payment.",
             )
 
-        if payment["manual_mpesa_account_id"] is not None:
+        if payment["source"] not in ("", *Payment.Source.values):
+            report.add_issue(
+                "ERROR",
+                "payment_source_invalid",
+                record_type="payment",
+                record_id=payment["pk"],
+                message="The payment has an unknown confirmation source.",
+            )
+        if manual:
             if (
                 payment["method"] != Payment.Method.MPESA
                 or payment["status"] not in (Payment.Status.COMPLETED, Payment.Status.REFUNDED)
-                or not reference
+                or payment["received_by_id"] is None
+                or (
+                    payment["manual_mpesa_account_id"] is not None
+                    and payment["source"] == Payment.Source.API
+                )
                 or is_refund
             ):
                 report.add_issue(
@@ -515,10 +532,13 @@ def _check_payment_rows(report: IntegrityReport, payments_queryset) -> list[tupl
                     record_type="payment",
                     record_id=payment["pk"],
                     message=(
-                        "A manual M-Pesa payment has an invalid method, status, or receipt field."
+                        "A manual M-Pesa payment has an invalid method, status, "
+                        "or cashier attribution."
                     ),
                 )
-            if payment["manual_organization_id"] != payment["sale_organization_id"]:
+            if payment["manual_mpesa_account_id"] is not None and (
+                payment["manual_organization_id"] != payment["sale_organization_id"]
+            ):
                 report.add_issue(
                     "ERROR",
                     "manual_mpesa_organization_mismatch",
@@ -561,8 +581,7 @@ def _check_payment_rows(report: IntegrityReport, payments_queryset) -> list[tupl
         reconciliation_has_actor = payment["manual_reconciled_by_id"] is not None
         reconciliation_has_time = payment["manual_reconciled_at"] is not None
         if reconciliation_has_actor != reconciliation_has_time or (
-            (reconciliation_has_actor or reconciliation_has_time)
-            and payment["manual_mpesa_account_id"] is None
+            (reconciliation_has_actor or reconciliation_has_time) and not manual
         ):
             report.add_issue(
                 "ERROR",
@@ -573,7 +592,7 @@ def _check_payment_rows(report: IntegrityReport, payments_queryset) -> list[tupl
             )
 
         if payment["method"] == Payment.Method.MPESA:
-            if payment["status"] == Payment.Status.COMPLETED and not reference:
+            if payment["status"] == Payment.Status.COMPLETED and not reference and not manual:
                 report.add_issue(
                     "ERROR",
                     "completed_mpesa_missing_reference",
@@ -584,7 +603,7 @@ def _check_payment_rows(report: IntegrityReport, payments_queryset) -> list[tupl
             sources = sum(
                 (
                     bool(payment["has_attempt"]),
-                    payment["manual_mpesa_account_id"] is not None,
+                    manual,
                     bool(payment["has_incoming"]),
                 )
             )

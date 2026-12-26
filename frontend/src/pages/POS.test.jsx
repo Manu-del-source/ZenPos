@@ -96,6 +96,26 @@ describe('supermarket register', () => {
     }));
   });
 
+  it('completes supermarket manual M-Pesa without a shortcode or STK and supports F8', async () => {
+    await assignedRegister();
+    await scan('001');
+    api.post.mockResolvedValueOnce({ data: { id: 'sale-manual', sale_number: 'SALE-M', branch: 'b1', total_amount: '100.00' } })
+      .mockResolvedValueOnce({ data: {
+        id: 'pay-manual', sale: 'sale-manual', sale_number: 'SALE-M', status: 'COMPLETED',
+        method: 'MPESA', source: 'MANUAL', manual_confirmation: true, amount: '100.00', provider_reference: '',
+      } });
+    await act(async () => button('Manual M-Pesa').props.onClick());
+    expect(api.post).toHaveBeenNthCalledWith(1, '/sales/', expect.objectContaining({ payment_method: 'MPESA', till: 't1' }));
+    expect(view.root.findByProps({ 'aria-label': 'Amount received (KES)' }).props.value).toBe('100.00');
+    expect(view.root.findAllByProps({ type: 'checkbox' })).toHaveLength(0);
+    expect(api.get.mock.calls.some(([url]) => url === '/payments/manual-accounts/')).toBe(false);
+    const handler = window.addEventListener.mock.calls.filter(([name]) => name === 'keydown').at(-1)[1];
+    await act(async () => { handler({ key: 'F8', preventDefault() {} }); });
+    expect(api.post).toHaveBeenNthCalledWith(2, '/payments/manual-confirm/', { sale: 'sale-manual', amount: '100.00' });
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(nodeText(view.root)).toContain('Manual M-Pesa · staff-confirmed');
+  });
+
   it('allows a floating cashier to use their current open till', async () => {
     await assignedRegister('cashier', true);
     await scan('001');

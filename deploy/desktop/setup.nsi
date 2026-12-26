@@ -56,6 +56,7 @@ Function LogSwap
   ClearErrors
   FileOpen $1 "$TEMP\ZenPOS-Setup-swap.log" a
   IfErrors log_done
+  FileSeek $1 0 END
   FileWrite $1 "$SwapMessage$\r$\n"
   FileClose $1
   log_done:
@@ -191,6 +192,10 @@ Section
     SetErrorLevel 1
     Abort
   done:
+    IfSilent finish_setup
+    MessageBox MB_YESNO|MB_ICONQUESTION "Open ZenPOS Desktop now? For first-time setup, wait for the login screen, then open ZenPOS Operator from Start and choose 1." IDNO finish_setup
+    Exec '"$INSTDIR\ZenPOS.exe"'
+  finish_setup:
 SectionEnd
 
 Section "Uninstall"

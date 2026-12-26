@@ -306,11 +306,17 @@ class GoodsReceivedNote(SoftDeleteModel):
         Supplier,
         related_name="goods_received_notes",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        help_text="Derived from the PO, or explicitly selected for non-PO receiving.",
     )
     purchase_order = models.ForeignKey(
         PurchaseOrder,
         related_name="goods_receipts",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        help_text="Null for an operator-confirmed non-PO receipt.",
     )
     number = models.CharField(max_length=32, db_index=True)
     delivery_note = models.CharField(
@@ -319,6 +325,10 @@ class GoodsReceivedNote(SoftDeleteModel):
         default="",
         help_text="Supplier delivery / reference number.",
     )
+    invoice_reference = models.CharField(max_length=64, blank=True, default="")
+    idempotency_key = models.UUIDField(null=True, blank=True)
+    confirmation_key = models.UUIDField(null=True, blank=True)
+    scan_payload_hash = models.CharField(max_length=64, blank=True, default="")
     received_date = models.DateField()
     received_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -349,6 +359,16 @@ class GoodsReceivedNote(SoftDeleteModel):
             models.UniqueConstraint(
                 fields=["organization", "number"],
                 name="uniq_grn_org_number",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "idempotency_key"],
+                condition=models.Q(idempotency_key__isnull=False),
+                name="uniq_grn_org_idempotency_key",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "confirmation_key"],
+                condition=models.Q(confirmation_key__isnull=False),
+                name="uniq_grn_org_confirmation_key",
             ),
         ]
         indexes = [
@@ -385,6 +405,8 @@ class GoodsReceivedLine(BaseModel):
         PurchaseOrderLine,
         related_name="receipt_lines",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
     )
     product = models.ForeignKey(
         "catalog.Product",
@@ -401,6 +423,25 @@ class GoodsReceivedLine(BaseModel):
     unit_cost = models.DecimalField(validators=[MinValueValidator(Decimal("0"))], **MONEY)
     batch_number = models.CharField(max_length=64, blank=True, default="")
     expiry_date = models.DateField(null=True, blank=True)
+    # Scan receiving snapshots the operator/supplier-confirmed conversion.
+    # quantity_received remains accepted base units; damaged/rejected are
+    # excluded from that quantity and therefore never inflate available stock.
+    pack_type = models.CharField(max_length=16, default="UNIT")
+    scanned_quantity = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    units_per_pack = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("1"))
+    quantity_damaged = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0"))],
+    )
+    quantity_rejected = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0"))],
+    )
+    source_barcode = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
         ordering = ["id"]
@@ -408,6 +449,11 @@ class GoodsReceivedLine(BaseModel):
             models.UniqueConstraint(
                 fields=["grn", "purchase_order_line"],
                 name="uniq_grn_line_po_line",
+            ),
+            models.UniqueConstraint(
+                fields=["grn", "product"],
+                condition=models.Q(purchase_order_line__isnull=True),
+                name="uniq_grn_non_po_line_product",
             ),
         ]
 
@@ -422,4 +468,3 @@ class GoodsReceivedLine(BaseModel):
     @property
     def line_total(self):
         return self.quantity_received * self.unit_cost
-

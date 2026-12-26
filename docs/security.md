@@ -16,6 +16,15 @@ accepted and named (see the last section) rather than silently papered over.
   tenant). *Where* they may do it comes from branch postings
   (`BranchScopedMixin`). The tenant boundary is `OrganizationScopedMixin`:
   another organization's row is a 404, never a 403 that confirms existence.
+- **Branch-scoped stock authority.** A stock mutation names its branch and is
+  checked against `inventory.adjust` *at that branch*, so an Inventory
+  Manager granted one shop can open and correct that shop's stock without an
+  organization-wide grant. Branch postings are a separate gate: a branch you
+  are not posted to is refused. A branch-less (organization-wide) adjustment
+  still requires an unrestricted grant and must be requested explicitly with
+  `scope: "organization"`; opening stock is never organization-wide. Product
+  registration with opening stock commits both rows in one transaction and is
+  replay-safe by client reference. See [SCAN-TO-INVENTORY.md](SCAN-TO-INVENTORY.md).
 - **Phase 9 audit:** every viewset is mixin-scoped or manually scoped with a
   named reason and a cross-tenant test (the reporting aggregates are the
   manual case). No unscoped tenant data found. The only global read is the
@@ -108,6 +117,35 @@ To run the API audit locally from `apps/api`:
 pip install -r requirements/dev.txt
 pip-audit --progress-spinner off -r requirements/base.txt
 ```
+
+## Mobile barcode scanner
+
+- **Pairing is not a login.** The QR code carries a single-use pairing
+  token (5-minute expiry, `secrets.token_urlsafe`, atomic claim under a row
+  lock, `scanner_pairing/scanner_claim` throttles). Only SHA-256 hashes of
+  pairing and scanner tokens are stored (`modules/scanner/services.py`);
+  audit rows record ids and outcomes, never token material.
+- **The phone session is a separate, weaker credential.**
+  `ScannerTokenAuthentication` authenticates the bound cashier *as* the
+  `ScannerSession`, and the project-wide `HasPermission` refuses scanner
+  authentication for every ordinary view, so a scanner token cannot reach
+  catalogue, customer, payment, reporting or admin endpoints. Scanner views
+  opt in explicitly with `IsScannerSession`.
+- **Binding is re-checked on every request:** organization, branch, till,
+  cashier and the OPEN cash session, plus active cashier/tenant/till/branch.
+  Events are unique on `(scanner_session, client_event_id)`, expire after
+  30 seconds, and are acknowledged exactly once by the owning terminal.
+  Cross-tenant, cross-cashier and cross-till delivery, token replay/grinding,
+  stale-event injection and ordinary-endpoint access are covered by tests in
+  `modules/scanner/tests/`.
+- **Revocation follows the shift:** cashier disconnect, phone disconnect,
+  shift close (`branches` close view) and cashier logout
+  (`accounts` logout view) all revoke the session; a new pairing for the
+  same binding replaces the previous phone.
+- The scanner token lives in the phone browser's `sessionStorage` (not
+  `localStorage`, and never alongside cashier credentials). Theft of an
+  unlocked paired phone within an open shift is the residual risk, bounded
+  by the shift binding and one-tap disconnect on both ends.
 
 ## Accepted limitations
 

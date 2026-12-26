@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import viewsets
@@ -8,19 +6,16 @@ from rest_framework.response import Response
 from rest_framework.status import HTTP_200_OK as HTTP_OK
 from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
 
-from modules.catalog.models import Product
 from modules.core.audit import record_audit, snapshot
 from modules.core.mixins import OrganizationScopedMixin
-from modules.inventory.models import InventoryMovement
-from modules.inventory.services import apply_stock_movement
 
-from .models import GoodsReceivedNote, PurchaseOrder, PurchaseOrderLine, Supplier
+from .models import GoodsReceivedNote, PurchaseOrder, Supplier
 from .serializers import (
     GoodsReceivedNoteSerializer,
     PurchaseOrderSerializer,
     SupplierSerializer,
 )
-from .services import update_product_cost_from_receipt
+from .services import GRNPostError, next_grn_number, post_goods_received_note
 
 
 class SupplierViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
@@ -187,8 +182,7 @@ class PurchaseOrderViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
             from django.db.models import Q
 
             queryset = queryset.filter(
-                Q(number__icontains=search)
-                | Q(supplier__name__icontains=search)
+                Q(number__icontains=search) | Q(supplier__name__icontains=search)
             )
 
         return queryset
@@ -301,8 +295,7 @@ class PurchaseOrderViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
             data={
                 "purchase_order": str(order.pk),
                 "delivery_note": request.data.get("delivery_note") or "",
-                "received_date": request.data.get("received_date")
-                or str(timezone.localdate()),
+                "received_date": request.data.get("received_date") or str(timezone.localdate()),
                 "notes": request.data.get("notes") or "",
                 "lines": request.data.get("lines") or [],
             },
@@ -310,13 +303,13 @@ class PurchaseOrderViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         )
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
+            number = next_grn_number(order.organization)
             serializer.save(
                 organization=order.organization,
+                number=number,
                 received_by=request.user if request.user.is_authenticated else None,
             )
             grn = serializer.instance
-            grn.number = _next_grn_number(grn.organization)
-            grn.save(update_fields=["number", "updated_at"])
             record_audit(
                 action="grn.created",
                 entity_type="goods_received_note",
@@ -416,18 +409,6 @@ def _next_order_number(organization) -> str:
     return f"PO-{int(last[3:]) + 1:06d}"
 
 
-def _next_grn_number(organization) -> str:
-    last = (
-        GoodsReceivedNote.all_objects.filter(organization=organization)
-        .order_by("-number")
-        .values_list("number", flat=True)
-        .first()
-    )
-    if last is None or not last.startswith("GRN-"):
-        return "GRN-000001"
-    return f"GRN-{int(last[4:]) + 1:06d}"
-
-
 class GoodsReceivedNoteViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     """Goods received notes of the caller's organization.
 
@@ -486,12 +467,17 @@ class GoodsReceivedNoteViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         with transaction.atomic():
-            super().perform_create(serializer)
+            organization = self.get_organization()
+            if organization is None:
+                # Preserve the mixin's fail-closed platform-account behavior.
+                super().perform_create(serializer)
+                return
+            number = next_grn_number(organization)
+            serializer.save(organization=organization, number=number)
             grn = serializer.instance
             if getattr(self.request.user, "is_authenticated", False):
                 grn.received_by = self.request.user
-            grn.number = _next_grn_number(grn.organization)
-            grn.save(update_fields=["received_by", "number", "updated_at"])
+            grn.save(update_fields=["received_by", "updated_at"])
             record_audit(
                 action="grn.created",
                 entity_type="goods_received_note",
@@ -542,8 +528,9 @@ class GoodsReceivedNoteViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         with transaction.atomic():
+            # The nullable PO join is read for context, not a lock target.
             grn = (
-                GoodsReceivedNote.objects.select_for_update()
+                GoodsReceivedNote.objects.select_for_update(of=("self",))
                 .select_related("purchase_order", "branch")
                 .get(pk=self.get_object().pk)
             )
@@ -570,137 +557,18 @@ class GoodsReceivedNoteViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def post(self, request, pk=None):
-        """DRAFT -> POSTED: inventory moves, PO received quantities update.
-
-        The GRN and its purchase order are locked for the duration so two
-        clerks cannot post the same note, or two notes that together exceed
-        the outstanding quantity.
-        """
-        with transaction.atomic():
-            grn = (
-                GoodsReceivedNote.objects.select_for_update()
-                .select_related("purchase_order", "branch", "organization", "supplier")
-                .prefetch_related("lines__product", "lines__purchase_order_line")
-                .get(pk=self.get_object().pk)
-            )
-            if grn.status == GoodsReceivedNote.Status.POSTED:
-                return Response(
-                    {"detail": "This goods received note has already been posted."},
-                    status=HTTP_BAD_REQUEST,
-                )
-            if not grn.can_transition_to(GoodsReceivedNote.Status.POSTED):
-                return Response(
-                    {"detail": f"Cannot post a GRN in status {grn.status}."},
-                    status=HTTP_BAD_REQUEST,
-                )
-
-            order = PurchaseOrder.objects.select_for_update().get(pk=grn.purchase_order_id)
-            receivable = {
-                PurchaseOrder.Status.APPROVED,
-                PurchaseOrder.Status.PARTIALLY_RECEIVED,
-            }
-            if order.status not in receivable:
-                return Response(
-                    {
-                        "detail": (
-                            f"Cannot receive against a purchase order in status {order.status}."
-                        )
-                    },
-                    status=HTTP_BAD_REQUEST,
-                )
-
-            lines = list(grn.lines.all())
-            if not lines:
-                return Response(
-                    {"detail": "A goods received note needs at least one line to post."},
-                    status=HTTP_BAD_REQUEST,
-                )
-
-            po_line_ids = sorted({line.purchase_order_line_id for line in lines})
-            locked_lines = {
-                row.pk: row
-                for row in PurchaseOrderLine.objects.select_for_update()
-                .select_related("product")
-                .filter(pk__in=po_line_ids)
-            }
-
-            for line in lines:
-                po_line = locked_lines[line.purchase_order_line_id]
-                outstanding = po_line.quantity - po_line.quantity_received
-                if line.quantity_received > outstanding:
-                    return Response(
-                        {
-                            "detail": (
-                                f"Cannot receive more than outstanding for "
-                                f"{po_line.product.name}. Outstanding: {outstanding}."
-                            )
-                        },
-                        status=HTTP_BAD_REQUEST,
-                    )
-                po_line.quantity_received += line.quantity_received
-                po_line.save(update_fields=["quantity_received", "updated_at"])
-
-                # Lock the product and read the on-hand before this receipt;
-                # the lock is held to the end of the transaction, so the cost
-                # basis computed below cannot interleave with another receipt
-                # for the same product.
-                product = Product.objects.select_for_update().get(pk=line.product_id)
-                on_hand = Decimal(product.stock_level)
-                apply_stock_movement(
-                    product=product,
-                    quantity=line.quantity_received,
-                    movement_type=InventoryMovement.MovementType.PURCHASE_RECEIPT,
-                    organization=grn.organization,
-                    branch=grn.branch,
-                    reference_type="grn",
-                    reference_id=grn.pk,
-                    actor=request.user,
-                    unit_cost=line.unit_cost,
-                    notes=f"GRN {grn.number} / {order.number}",
-                    request=request,
-                )
-                update_product_cost_from_receipt(
-                    product=product,
-                    on_hand=on_hand,
-                    received_quantity=line.quantity_received,
-                    unit_cost=line.unit_cost,
-                    grn=grn,
-                    order=order,
-                    actor=request.user,
-                    request=request,
-                )
-
-            # Drive the PO lifecycle from live received totals, not from this
-            # note alone: a partial receipt of one line still leaves others open.
-            all_lines = list(order.lines.all())
-            all_received = all(row.quantity_received >= row.quantity for row in all_lines)
-            order.status = (
-                PurchaseOrder.Status.RECEIVED
-                if all_received
-                else PurchaseOrder.Status.PARTIALLY_RECEIVED
-            )
-            order.save(update_fields=["status", "updated_at"])
-
-            before = snapshot(grn)
-            grn.status = GoodsReceivedNote.Status.POSTED
-            grn.posted_by = request.user
-            grn.posted_at = timezone.now()
-            grn.save(update_fields=["status", "posted_by", "posted_at", "updated_at"])
-            record_audit(
-                action="grn.posted",
-                entity_type="goods_received_note",
-                entity_id=grn.pk,
+        """DRAFT -> POSTED through the shared purchasing transaction."""
+        # get_object() applies the view's tenant/branch object permissions
+        # before the service locks the row for posting.
+        grn = self.get_object()
+        try:
+            grn, _ = post_goods_received_note(
+                grn_id=grn.pk,
+                organization=grn.organization,
                 actor=request.user,
                 request=request,
-                branch=grn.branch,
-                before=before,
-                after={
-                    **snapshot(grn),
-                    "purchase_order_status": order.status,
-                    "line_count": len(lines),
-                },
             )
-
+        except GRNPostError as exc:
+            return Response({"detail": str(exc)}, status=HTTP_BAD_REQUEST)
         grn.refresh_from_db()
         return Response(self.get_serializer(grn).data)
-

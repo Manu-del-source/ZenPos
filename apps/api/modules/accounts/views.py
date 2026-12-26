@@ -143,6 +143,13 @@ class LogoutView(APIView):
             actor=request.user,
             request=request,
         )
+        # A paired phone must not outlive the cashier's signed-in session:
+        # signing out revokes its scanner sessions and pending pairings.
+        # Local import: scanner sits above accounts in the module order.
+        if getattr(request.user, "is_authenticated", False):
+            from modules.scanner.services import revoke_sessions_for_cashier
+
+            revoke_sessions_for_cashier(request.user, reason="logout", request=request)
         return Response({"detail": "Signed out."}, status=status.HTTP_200_OK)
 
 

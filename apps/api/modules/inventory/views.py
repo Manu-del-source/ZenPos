@@ -2,24 +2,36 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date
-from rest_framework import mixins, viewsets
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.status import HTTP_400_BAD_REQUEST as HTTP_BAD_REQUEST
+from rest_framework.views import APIView
 
+from modules.accounts.permissions import (
+    accessible_branch_ids,
+    branch_access_error,
+    branch_permission_error,
+    organization_wide_permission_error,
+    required_permissions,
+    user_has_permission,
+    user_has_permission_at_branch,
+    user_may_operate_at_branch,
+)
 from modules.core.audit import record_audit, snapshot
 from modules.core.mixins import BranchScopedMixin, OrganizationScopedMixin
 
 from .models import InventoryMovement, StockAdjustment, StockCount, StockTransfer
 from .serializers import (
     InventoryMovementSerializer,
+    OpeningStockSerializer,
     StockAdjustmentSerializer,
     StockCountReadSerializer,
     StockCountWriteSerializer,
     StockTransferSerializer,
 )
-from .services import apply_stock_movement
+from .services import apply_stock_movement, initialize_opening_stock
 
 
 class StockAdjustmentViewSet(
@@ -36,9 +48,14 @@ class StockAdjustmentViewSet(
     it already changed, and deleting it would leave that change unexplained. A
     mistake is corrected by recording a reversing adjustment, which keeps both
     facts in the history.
+
+    A branch adjustment is authorized at that branch: an Inventory Manager who
+    holds ``inventory.adjust`` for one shop can correct stock there without an
+    organization-wide grant. A head-office adjustment still needs a grant that
+    is not branch-restricted, and must be asked for explicitly.
     """
 
-    queryset = StockAdjustment.objects.select_related("product", "user").all()
+    queryset = StockAdjustment.objects.select_related("product", "branch", "user").all()
     serializer_class = StockAdjustmentSerializer
     organization_field = "product__organization"
 
@@ -48,33 +65,113 @@ class StockAdjustmentViewSet(
     }
 
     def get_queryset(self):
-        queryset = super().get_queryset()
-        from modules.accounts.permissions import (
-            required_permissions,
-            user_has_permission_at_branch,
-        )
+        """Show only adjustments the caller may read.
 
-        if not getattr(self.request.user, "is_superuser", False):
-            if not all(
-                user_has_permission_at_branch(self.request.user, code, None)
-                for code in required_permissions(self)
-            ):
+        An organization-wide reader sees the whole tenant. A branch-posted
+        reader sees the branches their role was granted at, and never a
+        head-office row — there is no branch on it to check the grant against.
+        """
+        queryset = super().get_queryset()
+        user = self.request.user
+
+        if not getattr(user, "is_superuser", False):
+            if not user_has_permission(user, "inventory.view"):
                 return queryset.none()
+            ids = accessible_branch_ids(user)
+            if ids is not None:
+                queryset = queryset.filter(Q(branch_id__in=ids) | Q(branch__isnull=True))
+            if not user_has_permission_at_branch(user, "inventory.view", None):
+                # A branch-scoped reader sees only the branches their role was
+                # actually granted at, and not head-office rows: those carry no
+                # branch against which the grant could be checked.
+                from modules.accounts.models import UserRole
+
+                granted = set(
+                    UserRole.objects.filter(
+                        user=user, role__permissions__code="inventory.view"
+                    )
+                    .exclude(branch__isnull=True)
+                    .values_list("branch_id", flat=True)
+                )
+                queryset = (
+                    queryset.filter(branch_id__in=granted)
+                    if granted
+                    else queryset.none()
+                )
+
+        branch = self.request.query_params.get("branch")
+        if branch:
+            queryset = queryset.filter(branch_id=branch)
+
         return queryset
 
     def perform_create(self, serializer):
-        from modules.accounts.permissions import (
-            required_permissions,
-            user_has_permission_at_branch,
-        )
+        """Authorize the adjustment where it happens, then record it.
 
-        for code in required_permissions(self):
-            if not user_has_permission_at_branch(self.request.user, code, None):
-                raise PermissionDenied(
-                    f"Permission {code} must be granted organization-wide for "
-                    "global stock adjustments."
-                )
+        The check is deliberately made here, on the branch the payload names,
+        rather than at the object level: at this point the branch is known and
+        the answer can say which permission is missing and where.
+        """
+        user = self.request.user
+        branch = serializer.validated_data.get("branch")
+        codes = required_permissions(self)
+
+        if branch is not None:
+            if not user_may_operate_at_branch(user, branch.pk):
+                raise PermissionDenied(branch_access_error(branch))
+            for code in codes:
+                if not user_has_permission_at_branch(user, code, branch.pk):
+                    raise PermissionDenied(branch_permission_error(code, branch))
+        else:
+            for code in codes:
+                if not user_has_permission_at_branch(user, code, None):
+                    raise PermissionDenied(
+                        organization_wide_permission_error(
+                            code, "organization-wide stock adjustments"
+                        )
+                    )
+
         super().perform_create(serializer)
+
+
+class OpeningStockView(APIView):
+    """Open a product's stock at one branch.
+
+    This is the only client endpoint that writes an ``OPENING_BALANCE`` movement. It
+    is separate from the adjustment endpoint on purpose: opening a balance is a
+    once-per-product-per-branch event, while adjustments are how stock is
+    corrected afterwards. Replaying the same ``reference`` returns the
+    movement already written instead of adding the quantity twice.
+    """
+
+    required_permissions = ("inventory.adjust",)
+
+    def post(self, request):
+        serializer = OpeningStockSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        branch = data["branch"]
+
+        if not user_may_operate_at_branch(request.user, branch.pk):
+            raise PermissionDenied(branch_access_error(branch))
+        if not user_has_permission_at_branch(request.user, "inventory.adjust", branch.pk):
+            raise PermissionDenied(branch_permission_error("inventory.adjust", branch))
+
+        movement, created = initialize_opening_stock(
+            product=data["product"],
+            branch=branch,
+            quantity=data["quantity"],
+            actor=request.user,
+            reason=data.get("reason", ""),
+            reference_id=data.get("reference", ""),
+            request=request,
+        )
+        payload = InventoryMovementSerializer(movement).data
+        payload["replayed"] = not created
+        return Response(
+            payload,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
 
 
 class InventoryMovementViewSet(

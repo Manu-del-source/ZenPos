@@ -86,13 +86,14 @@ class BranchScopedMixin(OrganizationScopedMixin):
     enforce_branch_access_on_create = True
 
     def accessible_branch_ids(self):
-        """Branch ids the caller may operate in, or ``None`` for all of them."""
-        user = self.request.user
-        if getattr(user, "is_superuser", False):
-            return None
+        """Branch ids the caller may operate in, or ``None`` for all of them.
 
-        ids = list(user.branch_access.values_list("branch_id", flat=True))
-        return ids or None
+        Delegates to ``accounts.permissions.accessible_branch_ids`` so a
+        branch-scoped write and a branch-scoped read cannot drift apart.
+        """
+        from modules.accounts.permissions import accessible_branch_ids
+
+        return accessible_branch_ids(self.request.user)
 
     def assert_branch_access(self, branch_id):
         ids = self.accessible_branch_ids()

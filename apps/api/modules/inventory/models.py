@@ -32,6 +32,14 @@ class StockAdjustment(models.Model):
         related_name="adjustments",
         on_delete=models.CASCADE,
     )
+    branch = models.ForeignKey(
+        "branches.Branch",
+        null=True,
+        blank=True,
+        related_name="stock_adjustments",
+        on_delete=models.PROTECT,
+        help_text="Branch whose stock moved. Null only for head-office adjustments.",
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -40,10 +48,21 @@ class StockAdjustment(models.Model):
     quantity = models.IntegerField(help_text="Positive adds stock, negative removes it.")
     type = models.CharField(max_length=10, choices=AdjustmentType.choices)
     notes = models.TextField(blank=True)
+    # Client-supplied key so an offline terminal or a retried request cannot
+    # record the same adjustment twice. Blank for records made before this
+    # field existed and for internal writers that never retry.
+    idempotency_key = models.CharField(max_length=64, blank=True, default="", db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["product", "branch", "idempotency_key"],
+                condition=~models.Q(idempotency_key=""),
+                name="uniq_adjustment_idempotency_key",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.type} {self.product_id} ({self.quantity})"
@@ -181,6 +200,17 @@ class InventoryMovement(BaseModel):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+        constraints = [
+            # One opening balance per product, branch and client reference.
+            # A retried registration or opening-stock request therefore cannot
+            # post the same stock twice, even if it races the lookup in the
+            # service layer.
+            models.UniqueConstraint(
+                fields=["product", "branch", "reference_type", "reference_id"],
+                condition=models.Q(movement_type="OPENING_BALANCE") & ~models.Q(reference_id=""),
+                name="uniq_opening_balance_reference",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=["organization", "created_at"],
@@ -365,12 +395,21 @@ class StockCount(BaseModel):
         on_delete=models.SET_NULL,
     )
     notes = models.TextField(blank=True, default="")
+    # Scanner count retries use an operator-generated UUID. Legacy count
+    # submissions may leave it null and keep their original behavior.
+    client_key = models.UUIDField(null=True, blank=True)
+    payload_hash = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
         ordering = ["-created_at", "-id"]
         constraints = [
             models.UniqueConstraint(
                 fields=["organization", "number"], name="uniq_stock_count_org_number"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "client_key"],
+                condition=models.Q(client_key__isnull=False),
+                name="uniq_stock_count_org_client_key",
             ),
         ]
         indexes = [
@@ -405,6 +444,7 @@ class StockCountLine(BaseModel):
     book_quantity = models.DecimalField(**QTY)
     counted_quantity = models.DecimalField(**QTY)
     variance = models.DecimalField(**QTY)
+    variance_reason = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         ordering = ["id"]

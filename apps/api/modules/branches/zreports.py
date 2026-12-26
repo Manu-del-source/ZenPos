@@ -200,7 +200,7 @@ def build_x_snapshot(branch, business_date):
     if business_date == timezone.now().astimezone(zone).date():
         # X reports for today include currently open shifts. Reuse the Z totals
         # and replace the cash panel with a live movement reconciliation.
-        from .services import session_cash_totals
+        from .services import session_cash_totals, session_mpesa_total
 
         snapshot = build_z_snapshot(branch, business_date)
         open_sessions = list(
@@ -244,6 +244,7 @@ def build_x_snapshot(branch, business_date):
                     "opened_at": session.created_at.astimezone(zone).isoformat(),
                     "closed_at": "OPEN",
                     "card_total": "",
+                    "mpesa_total": str(session_mpesa_total(session)),
                     "currency": branch.organization.currency,
                     "opening_cash": str(session.opening_cash),
                     "expected_cash": str(live["expected_cash"]),

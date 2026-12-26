@@ -260,3 +260,25 @@
   .reg-tools, .reg-tools .reg-shift { font-size: .75rem; }
   .reg-methods button { gap: 4px; padding-inline: 5px; }
 }
+
+/* Mobile phone scanner: compact button beside the barcode box + pairing dialog. */
+.reg-scan .reg-phone-scanner { position: relative; display: inline-flex; align-items: center; gap: .45rem; background: #fff8f1; color: #9a3412; border: 1px solid #fed7aa; }
+.reg-scan .reg-phone-scanner:hover { background: #ffedd5; }
+.reg-phone-scanner-dot { width: .55rem; height: .55rem; border-radius: 999px; background: #16a34a; flex: none; }
+.phone-scanner-body { display: grid; gap: .9rem; padding-top: .5rem; }
+.phone-scanner-note { margin: 0; color: #57534e; font-size: .9rem; line-height: 1.45; display: flex; gap: .4rem; align-items: flex-start; }
+.phone-scanner-error { margin: 0; border-radius: 10px; border: 1px solid #fecaca; background: #fef2f2; color: #991b1b; padding: .7rem .9rem; font-size: .9rem; }
+.phone-scanner-qr { width: min(260px, 80vw); margin: 0 auto; border: 1px solid var(--reg-line); border-radius: 14px; padding: 8px; background: white; }
+.phone-scanner-field { display: grid; gap: .35rem; font-size: .82rem; font-weight: 700; color: #44403c; }
+.phone-scanner-copyrow { display: flex; gap: .5rem; }
+.phone-scanner-copyrow input { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--reg-line); border-radius: 10px; padding: 0 .8rem; font-size: .82rem; background: #fffdf9; color: #1b1c1b; }
+.phone-scanner-copyrow .btn-secondary { min-height: 44px; padding-inline: .7rem; }
+.phone-scanner-connected { margin: 0; display: flex; gap: .6rem; align-items: flex-start; border: 1px solid #bbf7d0; background: #f0fdf4; color: #14532d; border-radius: 12px; padding: .85rem 1rem; }
+.phone-scanner-connected strong { display: block; }
+.phone-scanner-connected small { color: #166534; }
+.phone-scanner-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.phone-scanner-actions .btn-secondary { flex: 1; min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: .45rem; }
+@media (max-width: 675px) {
+  .reg-scan .reg-phone-scanner span:not(.reg-phone-scanner-dot) { display: none; }
+  .reg-scan .reg-phone-scanner { padding-inline: .7rem; }
+}
