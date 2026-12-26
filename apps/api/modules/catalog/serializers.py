@@ -160,6 +160,22 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             )
         return attrs
 
+    def validate_sku(self, value):
+        """Reject case-insensitive duplicates without rewriting legacy SKUs."""
+        value = (value or "").strip()
+        organization_id = getattr(self.request_user, "organization_id", None)
+        if value and organization_id is not None:
+            matches = Product.all_objects.filter(
+                organization_id=organization_id, sku__iexact=value
+            )
+            if self.instance is not None:
+                matches = matches.exclude(pk=self.instance.pk)
+            if matches.exists():
+                raise serializers.ValidationError(
+                    "This SKU is already used in this organization."
+                )
+        return value
+
     def validate_barcode(self, value):
         organization_id = getattr(self.request_user, "organization_id", None)
         matches = ProductBarcode.objects.filter(organization_id=organization_id, barcode=value)

@@ -169,6 +169,9 @@ export async function scanAndWait(token, scan, options) {
 
 export const createScannerPairing = (payload) => api.post('/scanner/pairings/', payload);
 
+export const createInventoryScannerPairing = (payload) =>
+  api.post('/scanner/inventory/pairings/', payload);
+
 export const revokeScannerPairing = (pairingId) =>
   api.post(`/scanner/pairings/${pairingId}/revoke/`, {});
 
@@ -178,6 +181,9 @@ export const revokeScannerSession = (sessionId) => api.delete(`/scanner/sessions
 
 export const fetchPendingScans = (params) =>
   api.get('/scanner/events/pending/', { params });
+
+export const fetchInventoryPendingScans = (params) =>
+  api.get('/scanner/inventory/events/pending/', { params });
 
 export const ackScanEvent = (eventId, payload) =>
   api.post(`/scanner/events/${eventId}/ack/`, payload);

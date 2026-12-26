@@ -38,6 +38,14 @@ const formatName = (value) => {
   return key || '';
 };
 
+const INVENTORY_OUTCOME_MESSAGES = {
+  REGISTERED: 'registered',
+  RECEIVED: 'received and posted to stock',
+  COUNTED: 'counted',
+  LOOKED_UP: 'looked up',
+  PROCESSED: 'processed',
+};
+
 const REJECTED_MESSAGES = {
   checkout_locked: 'The till is taking payment, so this scan was not added. Scan it again when the sale screen is back.',
   out_of_stock: 'That product is out of stock at the till.',
@@ -298,7 +306,11 @@ export default function MobileScanner() {
     if (!token) return;
     setLastBarcode(barcode);
     setSending(true);
-    setLastResult({ kind: 'sending', message: `Sending ${barcode} to the till…` });
+    const inventory = session?.mode && session.mode !== 'CHECKOUT';
+    setLastResult({
+      kind: 'sending',
+      message: `Sending ${barcode} to ${inventory ? 'the inventory workspace' : 'the till'}…`,
+    });
     const startedAt = Date.now();
     void startedAt;
     try {
@@ -308,9 +320,15 @@ export default function MobileScanner() {
         barcodeFormat,
       });
       const settled = await pollScanAck(token, submitted.id, { timeoutMs: 15000 });
-      if (settled?.status === 'ACKED' && settled.outcome === 'ADDED') {
+      if (settled?.status === 'ACKED' &&
+          (settled.outcome === 'ADDED' || INVENTORY_OUTCOME_MESSAGES[settled.outcome])) {
         setLastAdded({ name: settled.product_name || 'Product', barcode });
-        setLastResult({ kind: 'success', message: `${settled.product_name || 'Product'} added to the sale.` });
+        setLastResult({
+          kind: 'success',
+          message: settled.outcome === 'ADDED'
+            ? `${settled.product_name || 'Product'} added to the sale.`
+            : `${settled.product_name || 'Product'} ${INVENTORY_OUTCOME_MESSAGES[settled.outcome]}.`,
+        });
         beep([[880, 0, 90], [1318, 110, 120]]);
         vibrate(70);
       } else if (settled?.status === 'ACKED' && settled.outcome === 'NOT_FOUND') {
@@ -320,19 +338,24 @@ export default function MobileScanner() {
       } else if (settled?.status === 'ACKED') {
         setLastResult({
           kind: 'error',
-          message: REJECTED_MESSAGES[settled.outcome_reason] || 'The till did not add that scan.',
+          message: REJECTED_MESSAGES[settled.outcome_reason] ||
+            (inventory ? 'The inventory workspace did not process that scan.' : 'The till did not add that scan.'),
         });
         beep([[220, 0, 140]]);
         vibrate([60, 40, 60]);
       } else if (settled?.status === 'EXPIRED') {
         setLastResult({
           kind: 'error',
-          message: 'That scan expired before the till answered. It was not added — scan it again if it is still needed.',
+          message: inventory
+          ? 'That scan expired before the workspace answered. Nothing was processed — scan it again if still needed.'
+          : 'That scan expired before the till answered. It was not added — scan it again if it is still needed.',
         });
       } else {
         setLastResult({
           kind: 'error',
-          message: 'No answer from the till yet. The scan may not have been added — check the till screen before scanning it again.',
+          message: inventory
+          ? 'No answer from the inventory workspace yet. Check its waiting scans before scanning again.'
+          : 'No answer from the till yet. The scan may not have been added — check the till screen before scanning it again.',
         });
       }
     } catch (error) {
@@ -352,7 +375,7 @@ export default function MobileScanner() {
     } finally {
       if (mountedRef.current) setSending(false);
     }
-  }, [beep, handleRevoked, vibrate]);
+  }, [beep, handleRevoked, session?.mode, vibrate]);
 
   const queueScan = useCallback((barcode, barcodeFormat) => {
     queueRef.current = queueRef.current
@@ -514,7 +537,7 @@ export default function MobileScanner() {
       <main className="mobile-scanner">
         <section className="mobile-scanner-card" role="status">
           <Smartphone size={36} aria-hidden="true" />
-          <h1>Connecting to the till…</h1>
+          <h1>Connecting to ZenPOS…</h1>
         </section>
       </main>
     );
@@ -527,8 +550,8 @@ export default function MobileScanner() {
           <ScanBarcode size={36} aria-hidden="true" />
           <h1>{phase === 'revoked' ? 'Phone disconnected' : 'Pair phone scanner'}</h1>
           <p>
-            Scan the QR code shown on the cashier terminal with this phone’s camera,
-            or paste the pairing link or code from the till below.
+            Scan the QR code shown on the cashier terminal or inventory workspace,
+            or paste its pairing link or code below.
           </p>
           {phase === 'revoked' && lastResult && (
             <p role="alert" className="mobile-scanner-alert">{lastResult.message}</p>
@@ -560,12 +583,16 @@ export default function MobileScanner() {
     );
   }
 
+  const inventory = session?.mode && session.mode !== 'CHECKOUT';
+
   return (
     <main className="mobile-scanner mobile-scanner--ready">
       <header className="mobile-scanner-status">
         <span className={`mobile-scanner-dot mobile-scanner-dot--${connection}`} aria-hidden="true" />
         <span role="status">
-          {session?.till_name ? `Till ${session.till_name}` : 'Paired with the till'}
+          {inventory
+            ? `${session.branch_name || 'Inventory'} · ${session.mode.replace(/_/g, ' ')}`
+            : session?.till_name ? `Till ${session.till_name}` : 'Paired with the till'}
           {connection === 'reconnecting' ? ' · reconnecting…' : ''}
           {connection === 'connected' ? ' · connected' : ''}
         </span>
@@ -611,7 +638,9 @@ export default function MobileScanner() {
             <span>{lastResult.message}</span>
           </p>
         ) : (
-          <p role="status">Point the camera at a barcode to add it to the sale.</p>
+          <p role="status">{inventory
+            ? `Point the camera at a barcode for ${session.operation || 'the inventory operation'}.`
+            : 'Point the camera at a barcode to add it to the sale.'}</p>
         )}
         <dl>
           <div>
@@ -619,11 +648,11 @@ export default function MobileScanner() {
             <dd>{lastBarcode || '—'}</dd>
           </div>
           <div>
-            <dt>Last added</dt>
+            <dt>{inventory ? 'Last completed' : 'Last added'}</dt>
             <dd>{lastAdded ? `${lastAdded.name} (${lastAdded.barcode})` : '—'}</dd>
           </div>
         </dl>
-        {sending && <p role="status">Waiting for the till…</p>}
+        {sending && <p role="status">Waiting for {inventory ? 'the inventory workspace' : 'the till'}…</p>}
       </section>
 
       {manualVisible && (
@@ -640,7 +669,9 @@ export default function MobileScanner() {
               autoCapitalize="characters"
               spellCheck={false}
             />
-            <button type="submit" className="mobile-scanner-primary">Send to till</button>
+            <button type="submit" className="mobile-scanner-primary">
+              {inventory ? 'Send to workspace' : 'Send to till'}
+            </button>
           </span>
         </form>
       )}

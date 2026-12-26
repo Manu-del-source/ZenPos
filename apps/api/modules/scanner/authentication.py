@@ -32,7 +32,7 @@ class ScannerTokenAuthentication(BaseAuthentication):
 
         session = (
             ScannerSession.objects.select_related(
-                "cashier", "till", "branch", "cash_session", "organization"
+                "cashier", "till", "branch", "cash_session", "organization", "employee"
             )
             .filter(token_hash=hash_token(raw_token))
             .first()
@@ -40,7 +40,7 @@ class ScannerTokenAuthentication(BaseAuthentication):
         # Unknown token and dead token get the same refusal: no oracle.
         if session is None or not scanner_session_is_usable(session):
             raise exceptions.AuthenticationFailed(
-                "Scanner session is no longer active. Ask the cashier to pair this phone again."
+                "Scanner session is no longer active. Ask the terminal operator to pair again."
             )
 
         # Touch last-seen at most once a minute so polling does not turn

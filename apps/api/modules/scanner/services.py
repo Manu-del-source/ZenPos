@@ -39,9 +39,32 @@ from modules.core.audit import record_audit
 PAIRING_TTL = timedelta(minutes=5)
 SCANNER_SESSION_TTL = timedelta(hours=12)
 EVENT_TTL = timedelta(seconds=30)
+INVENTORY_EVENT_TTL = timedelta(minutes=5)
 
 PAIRING_PREFIX = "zp_pair_"
 SCANNER_PREFIX = "zp_scan_"
+
+# Inventory modes deliberately do not accept the cashier-only products.scan
+# grant. Each pairing is also bound to an explicit operation string.
+MODE_ANY_PERMISSIONS = {
+    "PRODUCT_REGISTRATION": ("products.create",),
+    "GOODS_RECEIVING": ("purchases.create", "purchases.receive"),
+    "STOCK_TAKE": ("inventory.adjust",),
+    "PRICE_CHECKER": ("products.view", "inventory.view"),
+    "STOCK_LOOKUP": ("inventory.view", "products.view"),
+}
+INVENTORY_MODES = frozenset(MODE_ANY_PERMISSIONS)
+
+# Acknowledgement is a workflow decision, not a generic enum dump. PROCESSED
+# remains available for a workspace that only needs to mark a scan handled;
+# stock-creating outcomes are specific to their own mode.
+MODE_OUTCOMES = {
+    "PRODUCT_REGISTRATION": frozenset({"REGISTERED", "PROCESSED", "NOT_FOUND", "REJECTED"}),
+    "GOODS_RECEIVING": frozenset({"RECEIVED", "PROCESSED", "NOT_FOUND", "REJECTED"}),
+    "STOCK_TAKE": frozenset({"COUNTED", "PROCESSED", "NOT_FOUND", "REJECTED"}),
+    "PRICE_CHECKER": frozenset({"LOOKED_UP", "PROCESSED", "NOT_FOUND", "REJECTED"}),
+    "STOCK_LOOKUP": frozenset({"LOOKED_UP", "PROCESSED", "NOT_FOUND", "REJECTED"}),
+}
 
 # Barcode formats the phone camera decodes (ZXing names, with the dashed
 # spellings a manual entry might use). Each maps to the shape its check
@@ -94,9 +117,7 @@ def validate_barcode(barcode, barcode_format="") -> tuple[str, str]:
         raise ValidationError({"barcode": "A barcode is required."})
     if len(cleaned) > 64:
         raise ValidationError({"barcode": "Barcode is too long."})
-    if any(ord(char) < 32 or ord(char) == 127 for char in cleaned) or not PRINTABLE.match(
-        cleaned
-    ):
+    if any(ord(char) < 32 or ord(char) == 127 for char in cleaned) or not PRINTABLE.match(cleaned):
         raise ValidationError({"barcode": "Barcode contains unsupported characters."})
     if fmt:
         pattern = _FORMAT_PATTERNS.get(fmt)
@@ -112,6 +133,87 @@ def validate_barcode(barcode, barcode_format="") -> tuple[str, str]:
 def _clean_device_label(value) -> str:
     text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(value or "")).strip()
     return text[:80]
+
+
+def _clean_operation(value) -> str:
+    operation = str(value or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", operation):
+        raise ValidationError({"operation": "Use a short operation code such as receiving-po-123."})
+    return operation
+
+
+def _inventory_binding_is_valid(*, user, employee, branch, mode, operation) -> bool:
+    if mode not in INVENTORY_MODES or not operation:
+        return False
+    if employee is None or employee.user_id != user.pk:
+        return False
+    if employee.status != "ACTIVE" or employee.deleted_at is not None:
+        return False
+    if employee.organization_id != branch.organization_id or employee.branch_id != branch.pk:
+        return False
+    if not user.is_active or not tenant_is_active(user) or not branch.is_active:
+        return False
+    if user.organization_id != branch.organization_id:
+        return False
+    allowed = set(user.branch_access.values_list("branch_id", flat=True))
+    if allowed and branch.pk not in allowed:
+        return False
+    return any(
+        user_has_permission_at_branch(user, code, branch.pk) for code in MODE_ANY_PERMISSIONS[mode]
+    )
+
+
+def create_inventory_pairing(*, employee, branch, mode, operation="", request=None):
+    """Mint a pairing bounded to an inventory employee/branch/operation.
+
+    No till or cash session is read or required for these modes. The raw token
+    is returned once, exactly as for checkout pairing.
+    """
+    from .models import ScannerMode, ScannerPairing
+
+    mode = str(mode or "").upper()
+    if mode not in INVENTORY_MODES or mode == ScannerMode.CHECKOUT:
+        raise ValidationError({"mode": "Choose an inventory scanner mode."})
+    operation = _clean_operation(operation)
+    user = employee.user
+    if user is None or not _inventory_binding_is_valid(
+        user=user, employee=employee, branch=branch, mode=mode, operation=operation
+    ):
+        raise PermissionDenied(
+            "This employee cannot use that inventory scanner mode at this branch."
+        )
+    now = timezone.now()
+    with transaction.atomic():
+        ScannerPairing.objects.filter(
+            employee=employee,
+            branch=branch,
+            mode=mode,
+            operation=operation,
+            status=ScannerPairing.Status.PENDING,
+        ).update(status=ScannerPairing.Status.REVOKED, revoked_at=now)
+        raw_token = _new_token(PAIRING_PREFIX)
+        pairing = ScannerPairing.objects.create(
+            organization=branch.organization,
+            branch=branch,
+            till=None,
+            cash_session=None,
+            cashier=user,
+            employee=employee,
+            mode=mode,
+            operation=operation,
+            token_hash=hash_token(raw_token),
+            expires_at=now + PAIRING_TTL,
+        )
+        record_audit(
+            action="scanner.inventory_pairing_created",
+            entity_type="scanner_pairing",
+            entity_id=pairing.pk,
+            actor=user,
+            request=request,
+            branch=branch,
+            after={"mode": mode, "operation": operation, "employee": str(employee.pk)},
+        )
+    return pairing, raw_token
 
 
 def _binding_for(cashier, branch, till, cash_session):
@@ -201,6 +303,21 @@ def create_pairing(*, cashier, branch, till, cash_session, request=None):
     return pairing, raw_token
 
 
+def _checkout_pairing_is_valid(pairing) -> bool:
+    if pairing.till is None or pairing.cash_session is None:
+        return False
+    try:
+        _binding_for(
+            pairing.cashier,
+            pairing.branch,
+            pairing.till,
+            pairing.cash_session,
+        )
+    except (PermissionDenied, AttributeError):
+        return False
+    return True
+
+
 def claim_pairing(*, raw_token, device_label="", user_agent="", request=None):
     """Exchange a pairing token for a scanner session, exactly once.
 
@@ -224,7 +341,7 @@ def claim_pairing(*, raw_token, device_label="", user_agent="", request=None):
     with transaction.atomic():
         pairing = (
             ScannerPairing.objects.select_for_update()
-            .select_related("organization", "branch", "till", "cash_session", "cashier")
+            .select_related("organization", "branch", "till", "cash_session", "cashier", "employee")
             .filter(token_hash=hash_token(cleaned))
             .first()
         )
@@ -241,13 +358,24 @@ def claim_pairing(*, raw_token, device_label="", user_agent="", request=None):
 
         if not refused:
             cashier = pairing.cashier
-            if (
-                not cashier.is_active
-                or not tenant_is_active(cashier)
-                or pairing.cash_session.status != CashSession.Status.OPEN
-                or not pairing.till.is_active
-                or not pairing.branch.is_active
-            ):
+            if pairing.mode == "CHECKOUT":
+                valid = bool(
+                    cashier.is_active
+                    and tenant_is_active(cashier)
+                    and _checkout_pairing_is_valid(pairing)
+                )
+            else:
+                valid = bool(
+                    pairing.organization_id == pairing.branch.organization_id
+                    and _inventory_binding_is_valid(
+                        user=cashier,
+                        employee=pairing.employee,
+                        branch=pairing.branch,
+                        mode=pairing.mode,
+                        operation=pairing.operation,
+                    )
+                )
+            if not valid:
                 pairing.status = ScannerPairing.Status.REVOKED
                 pairing.revoked_at = now
                 pairing.save(update_fields=["status", "revoked_at", "updated_at"])
@@ -255,12 +383,24 @@ def claim_pairing(*, raw_token, device_label="", user_agent="", request=None):
 
         if not refused:
             label = _clean_device_label(device_label)
-            ScannerSession.objects.filter(
-                till_id=pairing.till_id,
-                cash_session_id=pairing.cash_session_id,
-                cashier_id=cashier.pk,
-                status=ScannerSession.Status.ACTIVE,
-            ).update(
+            if pairing.mode == "CHECKOUT":
+                previous_sessions = ScannerSession.objects.filter(
+                    till_id=pairing.till_id,
+                    cash_session_id=pairing.cash_session_id,
+                    cashier_id=cashier.pk,
+                    mode="CHECKOUT",
+                    status=ScannerSession.Status.ACTIVE,
+                )
+            else:
+                previous_sessions = ScannerSession.objects.filter(
+                    employee_id=pairing.employee_id,
+                    branch_id=pairing.branch_id,
+                    cashier_id=cashier.pk,
+                    mode=pairing.mode,
+                    operation=pairing.operation,
+                    status=ScannerSession.Status.ACTIVE,
+                )
+            previous_sessions.update(
                 status=ScannerSession.Status.REVOKED,
                 revoked_at=now,
                 revoke_reason="replaced_by_new_pairing",
@@ -272,6 +412,9 @@ def claim_pairing(*, raw_token, device_label="", user_agent="", request=None):
                 till=pairing.till,
                 cash_session=pairing.cash_session,
                 cashier=cashier,
+                employee=pairing.employee,
+                mode=pairing.mode,
+                operation=pairing.operation,
                 pairing=pairing,
                 token_hash=hash_token(raw_scanner_token),
                 device_label=label,
@@ -291,14 +434,19 @@ def claim_pairing(*, raw_token, device_label="", user_agent="", request=None):
                 request=request,
                 branch=pairing.branch,
                 after={
-                    "till": str(pairing.till_id),
-                    "cash_session": str(pairing.cash_session_id),
+                    "till": str(pairing.till_id) if pairing.till_id else None,
+                    "cash_session": (
+                        str(pairing.cash_session_id) if pairing.cash_session_id else None
+                    ),
+                    "mode": pairing.mode,
+                    "operation": pairing.operation,
                     "device_label": label,
                 },
             )
     if refused:
         raise ValidationError({"detail": "Pairing code is invalid or expired."})
     return session, raw_scanner_token
+
 
 def revoke_pairing(pairing, *, actor=None, request=None, reason="cashier_revoked"):
     now = timezone.now()
@@ -368,9 +516,7 @@ def revoke_for_cash_session(cash_session, *, reason="shift_closed", request=None
     for session in ScannerSession.objects.filter(
         cash_session_id=cash_session.pk, status=ScannerSession.Status.ACTIVE
     ):
-        if revoke_session(
-            session, reason=reason, actor=session.cashier, request=request
-        ):
+        if revoke_session(session, reason=reason, actor=session.cashier, request=request):
             count += 1
     ScannerPairing.objects.filter(
         cash_session_id=cash_session.pk, status=ScannerPairing.Status.PENDING
@@ -379,23 +525,51 @@ def revoke_for_cash_session(cash_session, *, reason="shift_closed", request=None
 
 
 def scanner_session_is_usable(session) -> bool:
-    """Every scanner request re-checks the binding, so closing the shift,
-    deactivating the cashier/till or suspending the tenant stops a phone
-    even before any explicit revocation row is written."""
+    """Re-check the exact checkout or inventory binding on every request."""
     from .models import ScannerSession
 
     if session is None or session.status != ScannerSession.Status.ACTIVE:
         return False
-    now = timezone.now()
-    if session.expires_at <= now:
+    if session.expires_at <= timezone.now():
         return False
     cashier = session.cashier
-    return bool(
-        cashier.is_active
-        and tenant_is_active(cashier)
-        and session.till.is_active
-        and session.branch.is_active
-        and session.cash_session.status == CashSession.Status.OPEN
+    if not cashier.is_active or not tenant_is_active(cashier) or not session.branch.is_active:
+        return False
+    if session.organization_id != session.branch.organization_id:
+        return False
+    if not getattr(cashier, "is_superuser", False):
+        if cashier.organization_id != session.organization_id:
+            return False
+        allowed = set(cashier.branch_access.values_list("branch_id", flat=True))
+        if allowed and session.branch_id not in allowed:
+            return False
+    if session.mode == "CHECKOUT":
+        till = session.till
+        cash_session = session.cash_session
+        return bool(
+            till is not None
+            and till.is_active
+            and till.branch_id == session.branch_id
+            and till.organization_id == session.organization_id
+            and cash_session is not None
+            and cash_session.status == CashSession.Status.OPEN
+            and cash_session.till_id == till.pk
+            and cash_session.branch_id == session.branch_id
+            and cash_session.organization_id == session.organization_id
+            and cash_session.opened_by_id == cashier.pk
+            and session.till_id is not None
+            and session.cash_session_id is not None
+            and (
+                user_has_permission_at_branch(cashier, "products.scan", session.branch_id)
+                or user_has_permission_at_branch(cashier, "products.view", session.branch_id)
+            )
+        )
+    return _inventory_binding_is_valid(
+        user=cashier,
+        employee=session.employee,
+        branch=session.branch,
+        mode=session.mode,
+        operation=session.operation,
     )
 
 
@@ -419,6 +593,22 @@ def expire_stale_pending(*, till_id, cash_session_id, cashier_id) -> int:
         till_id=till_id,
         cash_session_id=cash_session_id,
         cashier_id=cashier_id,
+        mode="CHECKOUT",
+        status=ScannerEvent.Status.PENDING,
+        expires_at__lte=timezone.now(),
+    ).update(status=ScannerEvent.Status.EXPIRED)
+
+
+def expire_stale_inventory_pending(*, branch_id, cashier_id, employee_id, mode, operation) -> int:
+    """Expire only events in one inventory employee/operation binding."""
+    from .models import ScannerEvent
+
+    return ScannerEvent.objects.filter(
+        branch_id=branch_id,
+        cashier_id=cashier_id,
+        employee_id=employee_id,
+        mode=mode,
+        operation=operation,
         status=ScannerEvent.Status.PENDING,
         expires_at__lte=timezone.now(),
     ).update(status=ScannerEvent.Status.EXPIRED)

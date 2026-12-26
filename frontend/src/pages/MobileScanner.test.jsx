@@ -145,6 +145,27 @@ describe('MobileScanner page', () => {
     expect(nodeText(view.root)).toContain('Product not found: 999999');
   });
 
+  it('describes an inventory receipt outcome without calling it a sale', async () => {
+    claimScannerPairing.mockResolvedValue({
+      scanner_token: 'zp_scan_inventory', mode: 'GOODS_RECEIVING', operation: 'receipt-1',
+      branch_name: 'Westlands', device_label: 'Android phone',
+    });
+    pollScanAck.mockResolvedValue({
+      id: 'ev-1', status: 'ACKED', outcome: 'RECEIVED', product_name: 'Milk 1L',
+    });
+    await render('/scanner?pair=zp_pair_inventory');
+    act(() => button('Type code').props.onClick());
+    const input = view.root.findByProps({ id: 'scanner-manual-barcode' });
+    act(() => input.props.onChange({ target: { value: '4006381333931' } }));
+    const form = view.root.findAllByType('form').at(-1);
+    await act(async () => { form.props.onSubmit({ preventDefault() {} }); });
+    await act(async () => {});
+    const text = nodeText(view.root);
+    expect(text).toContain('GOODS RECEIVING');
+    expect(text).toContain('Milk 1L received and posted to stock');
+    expect(text).not.toContain('added to the sale');
+  });
+
   it('does not auto-replay: a lost submission shows not-sent and stops', async () => {
     submitScanEvent.mockRejectedValue(new Error('offline'));
     await render('/scanner?pair=zp_pair_from-qr');

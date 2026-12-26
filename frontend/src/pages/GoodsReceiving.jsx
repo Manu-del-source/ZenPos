@@ -200,7 +200,12 @@ export default function GoodsReceiving() {
   return (
     <div className="stock-workbench">
       <header className="stock-heading"><div><h1>Goods receiving</h1><p>Verify deliveries against purchase orders and post the actual stock received.</p></div>
-        <button type="button" className="stock-button" onClick={() => navigate('/purchase-orders')}>Purchase orders</button></header>
+        <div className="stock-actions"><button type="button" className="stock-button" onClick={() => navigate('/purchase-orders')}>Purchase orders</button>
+          {(canCreate || canReceive) && <button type="button" className="stock-primary" onClick={() => {
+            const context = form?.status === 'DRAFT' && form.id ? `grn=${form.id}` :
+              form?.purchase_order || poId ? `po=${form?.purchase_order || poId}` : '';
+            navigate(`/scan-workspace?tab=receiving${context ? `&${context}` : ''}`);
+          }}><ScanBarcode size={15} /> Scan receiving</button>}</div></header>
 
       {canCreate && !form && <section className="stock-card">
         <header className="stock-section-head"><div><h2>Stock-in</h2><p>Choose an approved purchase order to receive.</p></div></header>

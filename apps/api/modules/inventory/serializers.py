@@ -328,6 +328,7 @@ class StockCountLineSerializer(serializers.ModelSerializer):
             "book_quantity",
             "counted_quantity",
             "variance",
+            "variance_reason",
             "variance_cost",
         )
         read_only_fields = fields
@@ -380,6 +381,9 @@ class StockCountItemSerializer(serializers.Serializer):
     counted_quantity = serializers.DecimalField(
         max_digits=12, decimal_places=3, min_value=Decimal("0")
     )
+    variance_reason = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=255, trim_whitespace=True
+    )
 
 
 class StockCountWriteSerializer(OrganizationScopedSerializerMixin, serializers.Serializer):
@@ -396,6 +400,7 @@ class StockCountWriteSerializer(OrganizationScopedSerializerMixin, serializers.S
     branch = serializers.PrimaryKeyRelatedField(queryset=Branch.objects.all())
     counts = StockCountItemSerializer(many=True, allow_empty=False)
     notes = serializers.CharField(required=False, allow_blank=True, default="", max_length=1000)
+    client_key = serializers.UUIDField(required=False, allow_null=True)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -424,12 +429,17 @@ class StockCountWriteSerializer(OrganizationScopedSerializerMixin, serializers.S
             organization=branch.organization,
             branch=branch,
             counts=[
-                (item["product"], item["counted_quantity"])
+                (
+                    item["product"],
+                    item["counted_quantity"],
+                    item.get("variance_reason", ""),
+                )
                 for item in validated_data["counts"]
             ],
             actor=getattr(request, "user", None),
             request=request,
             notes=validated_data.get("notes", ""),
+            client_key=validated_data.get("client_key"),
         )
 
     def to_representation(self, instance):

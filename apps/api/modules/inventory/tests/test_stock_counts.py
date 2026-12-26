@@ -7,6 +7,7 @@ recorded without moving stock — the count happening is a fact.
 """
 
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from rest_framework.test import APIClient
@@ -138,6 +139,66 @@ class TestStockCountPosting:
             "SC-000001",
             "SC-000002",
         ]
+
+
+class TestKeyedStockCounts:
+    def test_reason_is_required_and_retry_never_posts_twice(
+        self, supervisor_client, branch, product, branch_book
+    ):
+        key = str(uuid4())
+        row = {**_count_for(product, "38"), "variance_reason": ""}
+        missing = _post_count(
+            supervisor_client, branch, [row], client_key=key, notes="Aisle 4"
+        )
+        assert missing.status_code == 400
+        assert not StockCount.objects.exists()
+        branch_book.refresh_from_db()
+        assert branch_book.quantity == Decimal("40.000")
+
+        row["variance_reason"] = "Damaged packages removed from shelf"
+        created = _post_count(
+            supervisor_client, branch, [row], client_key=key, notes="Aisle 4"
+        )
+        assert created.status_code == 201, created.data
+        assert created.data["lines"][0]["variance_reason"] == row["variance_reason"]
+        count_id = created.data["id"]
+        branch_book.refresh_from_db()
+        assert branch_book.quantity == Decimal("38.000")
+
+        replay = _post_count(
+            supervisor_client, branch, [row], client_key=key, notes="Aisle 4"
+        )
+        assert replay.status_code == 201, replay.data
+        assert replay.data["id"] == count_id
+        assert StockCount.objects.count() == 1
+        assert InventoryMovement.objects.filter(reference_id=count_id).count() == 1
+        branch_book.refresh_from_db()
+        assert branch_book.quantity == Decimal("38.000")
+
+        changed = _post_count(
+            supervisor_client,
+            branch,
+            [{**row, "counted_quantity": "37"}],
+            client_key=key,
+            notes="Aisle 4",
+        )
+        assert changed.status_code == 400
+        assert StockCount.objects.count() == 1
+        branch_book.refresh_from_db()
+        assert branch_book.quantity == Decimal("38.000")
+
+    def test_keyed_zero_variance_needs_no_reason(
+        self, supervisor_client, branch, product, branch_book
+    ):
+        response = _post_count(
+            supervisor_client,
+            branch,
+            [_count_for(product, "40")],
+            client_key=str(uuid4()),
+        )
+        assert response.status_code == 201, response.data
+        assert response.data["lines"][0]["variance"] == "0.000"
+        assert not InventoryMovement.objects.exists()
 
 
 class TestStockCountValidation:

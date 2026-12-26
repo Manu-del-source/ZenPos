@@ -108,6 +108,7 @@ class UserSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(read_only=True, format="hex_verbose")
     organization = serializers.SerializerMethodField()
     cashier_station = serializers.SerializerMethodField()
+    employee = serializers.SerializerMethodField()
     business_type = serializers.SerializerMethodField()
     default_branch = serializers.SerializerMethodField()
     roles = serializers.SerializerMethodField()
@@ -118,7 +119,7 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = (
             "id", "username", "email", "first_name", "last_name",
-            "organization", "business_type", "cashier_station", "default_branch",
+            "organization", "business_type", "cashier_station", "employee", "default_branch",
             "roles", "branch_ids",
             "permissions", "is_active", "is_superuser", "email_verified",
         )
@@ -141,6 +142,26 @@ class UserSerializer(serializers.ModelSerializer):
             "till": str(employee.assigned_till_id) if employee.assigned_till_id else None,
             "tillName": employee.assigned_till.name if employee.assigned_till_id else None,
             "restaurant": restaurant(employee),
+        }
+
+    def get_employee(self, obj):
+        """Expose the signed-in user's inventory pairing identity."""
+        request = self.context.get("request")
+        if request and request.user.is_authenticated and request.user != obj:
+            return None
+        employee = (
+            Employee.objects.filter(user=obj, deleted_at__isnull=True)
+            .select_related("branch")
+            .first()
+        )
+        if employee is None:
+            return None
+        return {
+            "id": str(employee.pk),
+            "name": employee.full_name,
+            "status": employee.status,
+            "branch": str(employee.branch_id) if employee.branch_id else None,
+            "branch_name": employee.branch.name if employee.branch_id else "",
         }
 
     def get_business_type(self, obj):
@@ -268,7 +289,7 @@ class RoleAssignmentSerializer(serializers.Serializer):
             )
             hr_assignable_roles = {
                 "MANAGER", "CASHIER", "SUPERVISOR",
-                "INVENTORY_MANAGER", "ACCOUNTANT", "WAITER", "KITCHEN_STAFF",
+                "INVENTORY_MANAGER", "STOREKEEPER", "ACCOUNTANT", "WAITER", "KITCHEN_STAFF",
             }
             if is_limited_hr:
                 if role.organization_id is not None or name not in hr_assignable_roles:
