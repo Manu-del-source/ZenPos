@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import api, { apiError } from '../services/api';
 import toast from 'react-hot-toast';
 
-const TEMPLATE = 'name,sku,barcode,price,cost_price,unit_abbreviation,low_stock_threshold,track_inventory,is_active,sale_by_weight,weighted_barcode_code\r\n';
+const TEMPLATE = 'name,sku,barcode,price,cost_price,unit_abbreviation,low_stock_threshold,track_inventory,is_active,sale_by_weight,weighted_barcode_code,product_type,specifications,pages,size,variant,pack_size\r\n';
 const MAX_FILE_BYTES = 500000;
 
 function downloadCsv(content, name) {
@@ -70,7 +70,7 @@ export function CatalogueImport({ canExport, onImported }) {
   return (
     <section className="mb-6 space-y-3 rounded-2xl border border-[#E4DED3] bg-white p-4">
       <h2 className="text-lg font-bold">Bulk catalogue import</h2>
-      <p className="text-sm text-slate-600">Create up to 500 new products per CSV using unique primary barcodes. Check the file before saving. Existing products and stock balances are never overwritten.</p>
+      <p className="text-sm text-slate-600">Import products exported from an existing supermarket system. Save Excel files as CSV UTF-8 and match the downloadable template headers. Validate up to 500 new products per file before creating them; existing products and stock balances are never overwritten. Existing SKU codes are preserved; blank SKUs are generated automatically.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => downloadCsv(TEMPLATE, 'zenpos-product-template.csv')}>Download template</button>
         {canExport && <button type="button" className="btn-secondary" disabled={busy} onClick={exportCatalogue}>Export catalogue</button>}
@@ -230,14 +230,15 @@ export function WeightedBarcodeSettings() {
   </form>;
 }
 
-export default function CatalogueTools({ user, canCreate, canUpdate, onImported }) {
+export default function CatalogueTools({ user, canCreate, canUpdate, onImported, importRequest = 0 }) {
   const [panel, setPanel] = useState('');
+  useEffect(() => { if (importRequest && canCreate) setPanel('import'); }, [importRequest, canCreate]);
   const permissions = user.permissions || [];
   const canSeeAlerts = user.is_superuser || ['products.view', 'inventory.view', 'branches.view'].every((code) => permissions.includes(code));
   return (
     <>
       <div className="mb-4 flex flex-wrap gap-2">
-        {canCreate && <button className="btn-secondary" onClick={() => setPanel(panel === 'import' ? '' : 'import')}>CSV catalogue</button>}
+        {canCreate && <button className="btn-secondary" onClick={() => setPanel(panel === 'import' ? '' : 'import')}>Import / export catalogue</button>}
         {canSeeAlerts && <button className="btn-secondary" onClick={() => setPanel(panel === 'alerts' ? '' : 'alerts')}>Low-stock alerts</button>}
         {canUpdate && <button className="btn-secondary" onClick={() => setPanel(panel === 'weighted' ? '' : 'weighted')}>Weighted barcode format</button>}
       </div>

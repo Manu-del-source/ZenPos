@@ -243,3 +243,18 @@ it('keeps the scanned barcode through suggestion review and explicit save', asyn
     barcode: '00123456', name: 'Soap 100g',
   }));
 });
+
+it('saves book type and individual product specifications', async () => {
+  mockApi({ branches: [{ id: 'branch-1', name: 'Main Branch', code: 'BR-001', is_active: true }] });
+  await render(INVENTORY_MANAGER);
+  await fillProduct({ name: 'Kasuku 48 pages' });
+  await act(async () => {
+    change('Product type', 'Exercise book');
+    change('Pages', '48');
+    change('Size', 'A5');
+  });
+  await submit();
+  expect(api.post).toHaveBeenCalledWith('/products/', expect.objectContaining({
+    product_type: 'Exercise book', specifications: { Pages: '48', Size: 'A5' },
+  }));
+});

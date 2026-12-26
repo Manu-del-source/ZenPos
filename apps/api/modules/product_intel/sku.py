@@ -50,7 +50,7 @@ def normalize_manual_sku(value: str) -> str:
     return sku
 
 
-def _sku_exists(organization, sku: str, *, exclude_product_id=None) -> bool:
+def sku_exists(organization, sku: str, *, exclude_product_id=None) -> bool:
     products = Product.all_objects.filter(organization=organization, sku__iexact=sku)
     if exclude_product_id is not None:
         products = products.exclude(pk=exclude_product_id)
@@ -76,7 +76,7 @@ def allocate_sku(*, organization, name: str, pack_size: str = "", requested_sku:
     organization = Organization.objects.select_for_update().get(pk=organization.pk)
     if requested_sku and str(requested_sku).strip():
         sku = normalize_manual_sku(requested_sku)
-        if _sku_exists(organization, sku):
+        if sku_exists(organization, sku):
             raise ValidationError({"sku": "That SKU is already used in this organization."})
         return sku
 
@@ -87,7 +87,7 @@ def allocate_sku(*, organization, name: str, pack_size: str = "", requested_sku:
     number = sequence.next_number
     while True:
         sku = f"{prefix}-{number:04d}"
-        if len(sku) <= 64 and not _sku_exists(organization, sku):
+        if len(sku) <= 64 and not sku_exists(organization, sku):
             sequence.next_number = number + 1
             sequence.save(update_fields=["next_number", "updated_at"])
             return sku

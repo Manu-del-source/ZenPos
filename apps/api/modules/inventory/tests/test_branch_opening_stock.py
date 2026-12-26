@@ -891,3 +891,23 @@ class TestTenantIsolation:
 def name_in_detail(data, needle):
     """Case-insensitive substring check across a DRF error payload."""
     return needle.lower() in str(data).lower()
+
+
+def test_auto_sku_is_stable_on_opening_stock_retry(organization, branch):
+    manager = make_inventory_manager(
+        username="auto-sku-replay", organization=organization, granted_branches=[branch]
+    )
+    client = client_for(manager)
+    payload = product_payload(
+        name="Kasuku book", opening_stock="12", branch=branch, reference="auto-sku-retry"
+    )
+    payload["sku"] = ""
+    payload["specifications"] = {"Pages": "48"}
+    first = client.post(PRODUCTS_URL, payload, format="json")
+    second = client.post(PRODUCTS_URL, payload, format="json")
+    assert first.status_code == 201, first.data
+    assert second.status_code == 201, second.data
+    assert first.data["id"] == second.data["id"]
+    assert first.data["sku"] == second.data["sku"] == "KAS-48P-0001"
+    product = Product.objects.get(pk=first.data["id"])
+    assert opening_balance_rows(product).count() == 1

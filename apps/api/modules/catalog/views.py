@@ -21,6 +21,7 @@ from modules.branches.models import Branch
 from modules.core.mixins import OrganizationScopedMixin
 from modules.inventory.models import BranchStock, KitchenStock
 from modules.inventory.services import available_for_sale
+from modules.organizations.models import Organization
 
 from .bulk import ImportRequestSerializer, export_rows, import_catalogue
 from .models import (
@@ -212,6 +213,8 @@ class ProductViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
     @transaction.atomic
     def perform_update(self, serializer):
+        if "sku" in serializer.validated_data:
+            Organization.objects.select_for_update().get(pk=serializer.instance.organization_id)
         serializer.instance = self._lock_product(serializer.instance, serializer.validated_data)
         super().perform_update(serializer)
 
