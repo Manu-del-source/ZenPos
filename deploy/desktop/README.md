@@ -81,6 +81,15 @@ stored hashed. No invitation or internet connection is required.
 
 For the reported `source code string cannot contain null bytes` error,
 repair with the new verified installer rather than editing Python files.
+If setup reaches the final program-folder replacement and fails, do not
+uninstall or delete any ZenPOS directories. Close the operator console and
+all application windows, restart Windows, and rerun setup from Downloads
+or another folder outside the installed program directory. The installer
+retries transient Windows file-lock errors for up to 45 attempts per move
+and records the exact operation, Win32 error and original/staging/previous
+paths in `%TEMP%\ZenPOS-Setup-swap.log`. If rollback cannot complete,
+setup preserves both program folders; send the log to support. Do not
+manually rename or delete them until their contents have been checked.
 If verification still fails, inspect installer details and
 `%TEMP%\ZenPOS-Setup-check.log` (if generated), or Diagnostics > Open logs.
 Operator option 7 verifies installed program files without touching data.
@@ -100,7 +109,8 @@ hosted runners. The tests explicitly reject unsupported non-ASCII program
 paths before installation, then install to an ASCII path with spaces, remove
 build tools from PATH, run the actual installer, verify hashes, start the
 local server, authenticate, back up, rehearse restoration, inject a damaged
-Python dependency and repair the program while preserving the disposable
+Python dependency, simulate a transient Windows directory lock during the
+program replacement, and repair the program while preserving the disposable
 DB, config and backups. These hosted systems are not Windows 10/11 client
 hardware, and they are not network-isolated. Before the client pilot, run a
 fresh physical Windows 10/11 x64 install with Wi-Fi/Ethernet disconnected,
