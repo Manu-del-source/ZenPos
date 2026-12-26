@@ -1,7 +1,10 @@
+from django.urls import path
+
 from config.routing import ModuleRouter
 
 from .views import (
     InventoryMovementViewSet,
+    OpeningStockView,
     StockAdjustmentViewSet,
     StockCountViewSet,
     StockTransferViewSet,
@@ -13,4 +16,10 @@ router.register("inventory-movements", InventoryMovementViewSet, basename="inven
 router.register("stock-counts", StockCountViewSet, basename="stock-count")
 router.register("transfers", StockTransferViewSet, basename="stock-transfer")
 
-urlpatterns = router.urls
+urlpatterns = [
+    # A product's first stock at one branch. Kept out of the adjustment
+    # endpoint so "opening a balance" and "correcting a balance" stay
+    # distinguishable in the ledger and in authorization.
+    path("opening-stock/", OpeningStockView.as_view(), name="opening-stock"),
+    *router.urls,
+]

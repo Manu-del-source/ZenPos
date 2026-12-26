@@ -111,16 +111,24 @@ class TestAuditRowsAreWritten:
     def test_a_stock_adjustment_records_the_before_and_after(
         self, manager_client, product
     ):
+        # A head-office manager adjusts without a branch, which the API asks
+        # them to state explicitly rather than infer.
         response = manager_client.post(
             ADJUSTMENTS_URL,
-            {"product": product.id, "quantity": 5, "type": "RESTOCK", "notes": "top-up"},
+            {
+                "product": product.id,
+                "quantity": 5,
+                "type": "RESTOCK",
+                "notes": "top-up",
+                "scope": "organization",
+            },
             format="json",
         )
         assert response.status_code == 201, response.data
 
         row = AuditLog.objects.get(action="stock.adjusted")
         assert row.before == {"stock_level": 50}
-        assert row.after == {"stock_level": 55}
+        assert row.after == {"stock_level": 55, "branch": None, "scope": "organization"}
 
     def test_organization_and_branch_changes_are_recorded(
         self, admin_client, admin_user, manager, organization
