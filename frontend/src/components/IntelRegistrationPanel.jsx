@@ -104,6 +104,11 @@ export default function IntelRegistrationPanel({
     }
   };
 
+  const lossCents = Math.round(Number(form.cost_price) * 100) - Math.round(Number(form.price) * 100);
+  const lossWarning = Number(form.price) > 0 && lossCents > 0
+    ? `Selling price is KES ${(lossCents / 100).toFixed(2)} below cost per unit.`
+    : '';
+
   const submit = async (e) => {
     e.preventDefault();
     setError('');
@@ -117,6 +122,7 @@ export default function IntelRegistrationPanel({
     if (Number(form.opening_quantity) > 0 && !form.track_inventory) return setError('Opening stock requires inventory tracking.');
     if (form.sale_by_weight && !form.weighted_barcode_code.trim()) return setError('Enter the weighted product code.');
     if (form.supplier && form.supplier_name.trim()) return setError('Choose an existing supplier or enter a new supplier name, not both.');
+    if (lossWarning && !window.confirm(`${lossWarning} Register at this price anyway?`)) return undefined;
     if (Number(form.opening_quantity) > 0 && !window.confirm(
       `Register ${form.name} and POST ${form.opening_quantity} opening units at this branch? This creates a stock movement.`,
     )) return undefined;
@@ -217,7 +223,7 @@ export default function IntelRegistrationPanel({
               <option value="EAN_8">EAN-8</option><option value="UPC_A">UPC-A</option>
               <option value="UPC_E">UPC-E</option><option value="CODE_128">Code 128</option>
               <option value="CODE_39">Code 39</option><option value="ITF">ITF</option></select></label>
-            <label><span className="stock-label">SKU (blank = allocate)</span><input className="stock-input" aria-label="Registration SKU"
+            <label><span className="stock-label">SKU (leave blank to auto-generate)</span><input className="stock-input" aria-label="Registration SKU"
               value={form.sku} maxLength={64} disabled={busy || Boolean(result)} onChange={(e) => change('sku', e.target.value)} /></label>
             <label><span className="stock-label">Branch for opening stock</span><span className="intel-static-value">
               {branches.find((row) => row.id === branch)?.name || 'No opening stock branch selected'}</span></label>
@@ -239,11 +245,12 @@ export default function IntelRegistrationPanel({
               onChange={(e) => change('cost_price', e.target.value)} required /></label>
             <label><span className="stock-label">Pack size</span><input className="stock-input" aria-label="Pack size"
               value={form.pack_size} maxLength={64} disabled={busy || Boolean(result)} onChange={(e) => change('pack_size', e.target.value)} /></label>
-            <label><span className="stock-label">Low-stock threshold</span><input className="stock-input" aria-label="Low stock threshold"
+            <label><span className="stock-label">Low-stock alert level (units)</span><input className="stock-input" aria-label="Low stock threshold"
               type="number" min="0" step="1" value={form.low_stock_threshold} disabled={busy || Boolean(result)}
               onChange={(e) => change('low_stock_threshold', e.target.value)} /></label>
           </div>
 
+          {!result && lossWarning && <p role="alert" className="stock-error">{lossWarning}</p>}
           <div className="stock-grid intel-reference-grid">
             <ReferenceSelect label="Category" value={form.category} rows={references.categories} disabled={busy || Boolean(result)}
               onChange={(value) => change('category', value)} />
@@ -265,7 +272,7 @@ export default function IntelRegistrationPanel({
             <label><span className="stock-label">Or new supplier name</span><input className="stock-input" aria-label="New supplier name"
               value={form.supplier_name} maxLength={255} disabled={busy || Boolean(result) || Boolean(form.supplier)}
               onChange={(e) => change('supplier_name', e.target.value)} placeholder="Requires purchases.create" /></label>
-            <label><span className="stock-label">Opening quantity (base units)</span><input className="stock-input" aria-label="Opening quantity"
+            <label><span className="stock-label">Opening stock (base units)</span><input className="stock-input" aria-label="Opening quantity"
               type="number" min="0" step={selectedUnit?.allows_fraction ? '0.001' : '1'} value={form.opening_quantity}
               disabled={busy || Boolean(result) || !form.track_inventory} onChange={(e) => change('opening_quantity', e.target.value)} /></label>
             <label><span className="stock-label">Weighted product code</span><input className="stock-input" aria-label="Weighted product code"
