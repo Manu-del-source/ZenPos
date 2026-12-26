@@ -154,6 +154,8 @@ class Product(SoftDeleteModel):
     )
     name = models.CharField(max_length=255)
     sku = models.CharField(max_length=64, blank=True, db_index=True)
+    product_type = models.CharField(max_length=80, blank=True, default="")
+    specifications = models.JSONField(default=dict, blank=True)
     category = models.ForeignKey(
         Category,
         null=True,

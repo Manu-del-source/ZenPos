@@ -1,4 +1,5 @@
 import csv
+import json
 from decimal import Decimal
 from io import StringIO
 
@@ -165,3 +166,30 @@ def test_low_stock_enforces_branch_and_tenant(
     assert manager_client.get(ALERTS, {"branch": str(foreign_branch.pk)}).status_code == 404
     assert manager_client.get(ALERTS, {"branch": "not-a-uuid"}).status_code == 400
     assert manager_client.get(ALERTS).status_code == 400
+
+
+def test_legacy_headers_import_book_specifications(manager_client, organization):
+    header = (
+        "Product Name,Primary Barcode,Selling Price,Cost Price,Product Type,Number of Pages,size\n"
+    )
+    source = header + "Kasuku 48 pages,00123,60,35,Exercise book,48,A5\n"
+    response = submit(manager_client, source, dry_run=False)
+    assert response.status_code == 200, response.data
+    product = Product.objects.get(organization=organization)
+    assert product.product_type == "Exercise book"
+    assert product.specifications == {"Pages": "48", "Size": "A5"}
+    assert product.barcodes.get(is_primary=True).barcode == "00123"
+    assert product.stock_level == 0
+    exported = manager_client.get(EXPORT)
+    rows = list(csv.DictReader(StringIO(b"".join(exported.streaming_content).decode())))
+    assert json.loads(rows[0]["specifications"]) == product.specifications
+
+
+def test_import_invalid_pages_rejected_without_stock_writes(manager_client, organization):
+    response = submit(
+        manager_client,
+        "name,barcode,price,cost_price,pages\nBook,001,60,35,-48\n",
+        dry_run=False,
+    )
+    assert response.status_code == 400
+    assert not Product.objects.filter(organization=organization).exists()

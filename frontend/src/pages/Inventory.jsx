@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import api, { apiError } from '../services/api';
 import toast from 'react-hot-toast';
 import { lookupProduct } from '../services/productIntelApi';
 import CatalogueTools from './CatalogueTools';
-import { MapPin, Package, Plus, Pencil, Trash2, ScanLine, Search } from 'lucide-react';
+import { MapPin, Package, Plus, Pencil, Trash2, ScanLine, Search, Upload, X } from 'lucide-react';
 
-const emptyForm = { name: '', sku: '', barcode: '', price: '', cost_price: '', stock_level: '', unit: '', low_stock_threshold: 10, track_inventory: true, is_active: true, sale_by_weight: false, weighted_barcode_code: '' };
+const emptyForm = { name: '', sku: '', barcode: '', product_type: '', category: '', brand: '', tax_rate: '', price: '', cost_price: '', stock_level: '', unit: '', low_stock_threshold: 10, track_inventory: true, is_active: true, sale_by_weight: false, weighted_barcode_code: '' };
 
 import { restaurantEnabled, hasPermission } from '../lib/restaurantAccess';
 import KitchenInventory from './KitchenInventory';
@@ -40,6 +41,12 @@ const newReference = () => (
     : `opening-${Date.now()}-${Math.random().toString(16).slice(2)}`
 );
 
+const defaultSpecifications = () => [
+  { name: 'Pages', value: '' }, { name: 'Size', value: '' },
+  { name: 'Variant', value: '' }, { name: 'Pack size', value: '' },
+];
+const renderDialog = (node) => typeof document !== 'undefined' && document.body ? createPortal(node, document.body) : node;
+
 const Catalogue = ({ user = {} }) => {
   const permissions = Array.isArray(user.permissions) ? user.permissions : [];
   const isPlatformAdmin = Boolean(user.is_superuser);
@@ -56,6 +63,35 @@ const Catalogue = ({ user = {} }) => {
   const [showModal, setShowModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [formData, setFormData] = useState(emptyForm);
+  const [specRows, setSpecRows] = useState(defaultSpecifications);
+  const [masters, setMasters] = useState({ category: [], brand: [], tax_rate: [] });
+  const [masterError, setMasterError] = useState('');
+  const [importRequest, setImportRequest] = useState(0);
+  const importArea = useRef(null);
+
+  useEffect(() => {
+    if (!showModal) return undefined;
+    let live = true;
+    setMasterError('');
+    async function loadAll(path) {
+      const rows = [];
+      let page = 1, more = true;
+      while (more && live) {
+        const { data } = await api.get(path, { params: { page, page_size: 100 } });
+        rows.push(...(Array.isArray(data) ? data : data?.results || []));
+        more = Boolean(data?.next);
+        page += 1;
+      }
+      return rows;
+    }
+    Promise.allSettled(['/categories/', '/brands/', '/tax-rates/'].map(loadAll)).then(results => {
+      if (!live) return;
+      setMasters(Object.fromEntries(['category','brand','tax_rate'].map((key, i) =>
+        [key, results[i].status === 'fulfilled' ? results[i].value : []])));
+      if (results.some(row => row.status === 'rejected')) setMasterError('Some catalogue options could not be loaded. Existing selections will be preserved.');
+    });
+    return () => { live = false; };
+  }, [showModal]);
   const [units, setUnits] = useState([]);
   const [unitError, setUnitError] = useState('');
   const [unitsLoading, setUnitsLoading] = useState(false);
@@ -186,12 +222,14 @@ const Catalogue = ({ user = {} }) => {
     setRegistrationCode(prefill.barcode || '');
     setEditingProduct(product);
     setNewUnit(null); setStockEdited(false);
+    setSpecRows(product && Object.keys(product.specifications || {}).length ? Object.entries(product.specifications).map(([name, value]) => ({ name, value })) : defaultSpecifications());
     openingReference.current = newReference();
     setFormData(product ? {
       barcode: product.barcodes?.find((code) => code.is_primary)?.barcode || '',
       name: product.name || '', sku: product.sku || '', price: product.price || '',
       cost_price: product.cost_price || '', stock_level: product.stock_level || 0,
-      unit: product.unit || '',
+      unit: product.unit || '', product_type: product.product_type || '',
+      category: product.category || '', brand: product.brand || '', tax_rate: product.tax_rate || '',
       low_stock_threshold: product.low_stock_threshold ?? 10,
       track_inventory: product.track_inventory ?? true, is_active: product.is_active ?? true,
       sale_by_weight: product.sale_by_weight ?? false,
@@ -205,6 +243,18 @@ const Catalogue = ({ user = {} }) => {
     if (saving || unitSaving || newUnit) return;
     setSaving(true);
     try {
+      const specifications = {};
+      const seen = new Set();
+      for (const row of specRows) {
+        const name = row.name.trim(), value = row.value.trim();
+        if (!value) continue;
+        if (!name || seen.has(name.toLowerCase())) return toast.error('Give each specification a unique name.');
+        if (name.toLowerCase() === 'pages' && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 100000)) {
+          return toast.error('Pages must be a whole number between 1 and 100000.');
+        }
+        seen.add(name.toLowerCase());
+        Object.defineProperty(specifications, name, { value, enumerable: true });
+      }
       const payload = {
         name: formData.name.trim(), sku: formData.sku.trim(), barcode: registrationCode || formData.barcode.trim(),
         price: Number(formData.price), cost_price: Number(formData.cost_price),
@@ -213,6 +263,8 @@ const Catalogue = ({ user = {} }) => {
         sale_by_weight: formData.sale_by_weight,
         weighted_barcode_code: formData.weighted_barcode_code.trim(),
         unit: formData.unit || null,
+        product_type: formData.product_type.trim(), specifications,
+        category: formData.category || null, brand: formData.brand || null, tax_rate: formData.tax_rate || null,
       };
       if (!payload.name || payload.price <= 0 || payload.cost_price < 0) {
         return toast.error('Enter a name, valid selling price and cost price.');
@@ -333,6 +385,10 @@ const Catalogue = ({ user = {} }) => {
           <p className="text-slate-500 text-sm">{canManageProducts ? 'Manage products, pricing and stock levels.' : 'View product names, selling prices and available stock.'}</p></div>
         <div className="flex items-center gap-2 flex-wrap">
           <a href="/scan-workspace?tab=lookup" className="btn-secondary flex items-center">Scan workspace</a>
+          {canCreateProducts && <button className="btn-secondary flex items-center gap-2" onClick={() => {
+            setImportRequest(value => value + 1);
+            importArea.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}><Upload size={17}/> Import products</button>}
           {canCreateProducts && <button disabled={scanBusy} onClick={() => handleOpenModal()} className="btn-primary flex items-center">
             <Plus size={18} className="mr-2" /> Add product
           </button>}
@@ -409,8 +465,8 @@ const Catalogue = ({ user = {} }) => {
         {branchError && <p role="alert" className="mt-3 text-sm text-red-700">{branchError}</p>}
       </section>
 
-      <CatalogueTools user={user} canCreate={canCreateProducts} canUpdate={canUpdateProducts}
-        onImported={() => { if (page !== 1) setPage(1); else fetchProducts(); }} />
+      <div ref={importArea}><CatalogueTools user={user} canCreate={canCreateProducts} canUpdate={canUpdateProducts} importRequest={importRequest}
+        onImported={() => { if (page !== 1) setPage(1); else fetchProducts(); }} /></div>
       <div className="mb-6 relative"><Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={20} />
         <input className="w-full rounded-xl border border-[#E4DED3] bg-white p-4 pl-12 text-[#171715] outline-none transition focus:border-[#FF5938]"
           placeholder="Search product name or SKU..." value={searchTerm} onChange={(e) => { setPage(1); setSearchTerm(e.target.value); }} /></div>
@@ -420,7 +476,7 @@ const Catalogue = ({ user = {} }) => {
           <th className="p-5">Product Details</th><th className="p-5 text-right">Unit Price</th><th className="p-5 text-right">Stock</th>{canManageProducts && <th className="p-5 text-center">Manage</th>}
         </tr></thead><tbody className="divide-y divide-slate-800">
           {products.map((p) => <tr key={p.id} className="group border-t border-[#EEE9DF] transition-colors hover:bg-[#FFFCF7]">
-            <td className="p-5"><div className="font-bold text-[#171715] group-hover:text-blue-600">{p.name}</div><div className="text-[10px] text-slate-500 font-mono mt-1 uppercase tracking-wider">{p.sku || 'NO SKU'}</div></td>
+            <td className="p-5"><div className="font-bold text-[#171715] group-hover:text-blue-600">{p.name}</div><div className="text-[10px] text-slate-500 font-mono mt-1 uppercase tracking-wider">{p.sku || 'NO SKU'}</div>{(p.product_type || Object.keys(p.specifications || {}).length > 0) && <div className="mt-1 text-xs text-slate-600">{[p.product_type, ...Object.entries(p.specifications || {}).map(([name,value]) => name + ': ' + value)].filter(Boolean).join(' · ')}</div>}</td>
             <td className="p-5 text-right font-black text-[#171715]">KES {Number(p.price).toLocaleString()}{p.unit_abbreviation ? <span className="ml-1 text-xs font-medium text-slate-500">/ {p.unit_abbreviation}</span> : null}</td>
             <td className="p-5 text-right"><span className={`inline-flex rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-wider ${Number(p.stock_level || 0) <= Number(p.low_stock_threshold || 0) ? "border-amber-200 bg-amber-50 text-amber-700" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>{p.stock_level} {p.unit_abbreviation || 'units'}</span></td>
             {canManageProducts && <td className="p-5 text-center"><div className="flex justify-center space-x-2">
@@ -439,23 +495,74 @@ const Catalogue = ({ user = {} }) => {
         </div>
       </div>
 
-      {showModal && <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm"><div className="my-auto w-full max-w-lg rounded-2xl border border-[#E4DED3] bg-[#F7F4ED] p-5 shadow-2xl sm:p-8">
-        <h3 className="text-2xl font-black mb-8 text-white tracking-tighter uppercase italic">{editingProduct ? 'Update Stock Item' : 'New Inventory Record'}</h3>
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {[
-            ['name','Product name','text'], ['sku','SKU','text'], ['barcode','Primary barcode','text'], ['price','Selling Price','number'],
-            ...(canUpdateProducts || canCreateProducts ? [['cost_price','Cost Price','number']] : []),
-            ...(canAdjustInventory && !editingProduct ? [['stock_level','Opening Stock','number']] : []),
-            ['low_stock_threshold','Low Stock Alert','number'],
-          ].map(([key,label,type]) => <div key={key}><label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">{label}</label>
-            {key === 'barcode' && registrationCode && <p className="text-sm">Linked to this scan. Verify the product details before saving.</p>}
-            <input readOnly={key === 'barcode' && Boolean(registrationCode)} aria-label={label} required={['name','price','cost_price'].includes(key)} type={type} min={type === 'number' ? '0' : undefined}
-              step={['price','cost_price'].includes(key) ? '0.01' : undefined} disabled={saving || unitSaving}
-              className="w-full rounded-xl border border-[#E4DED3] bg-white p-3.5 text-[#171715] outline-none focus:border-[#FF5938]"
-              value={formData[key]} onChange={(e) => {
-                if (key === 'stock_level') setStockEdited(true);
-                setFormData((prev) => ({ ...prev, [key]: e.target.value }));
-              }} /></div>)}
+      {showModal && renderDialog(<div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-3 sm:p-5">
+        <form role="dialog" aria-modal="true" aria-labelledby="product-form-title" onSubmit={handleSubmit}
+          className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#E4DED3] bg-[#F7F4ED] text-[#171715] shadow-2xl">
+          <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[#E4DED3] bg-white px-5 py-4 sm:px-7">
+            <div><h3 id="product-form-title" className="text-2xl font-black">{editingProduct ? 'Edit product' : 'Add product'}</h3>
+              <p className="mt-1 text-sm text-slate-600">{registrationCode ? 'Barcode linked to this product. Verify details before saving.' : 'Register an item for checkout and inventory.'}</p></div>
+            <button type="button" aria-label="Close product form" className="btn-secondary" disabled={saving || unitSaving} onClick={() => setShowModal(false)}><X size={18}/></button>
+          </header>
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 sm:p-7">
+          <section className="rounded-xl border border-[#E4DED3] bg-white p-4 sm:p-5">
+            <h4 className="mb-4 text-base font-bold">Product identity</h4>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {[
+                ['name','Product name','text'], ['product_type','Product type','text'], ['sku','SKU','text'], ['barcode','Primary barcode','text'],
+              ].map(([key,label,type]) => <label key={key} className="block text-xs font-bold text-slate-600">{label}
+                <input readOnly={key === 'barcode' && Boolean(registrationCode)} aria-label={label} required={key === 'name'} type={type}
+                  maxLength={key === 'name' ? 255 : key === 'product_type' ? 80 : 64}
+                  placeholder={key === 'product_type' ? 'e.g. Exercise book' : key === 'name' ? 'e.g. Kasuku 48-page exercise book' : undefined}
+                  disabled={saving || unitSaving} className="input mt-2 w-full" value={formData[key]}
+                  onChange={e => setFormData(prev => ({ ...prev, [key]: e.target.value }))} />
+              </label>)}
+              {['category','brand','tax_rate'].map(key => <label key={key} className="block text-xs font-bold text-slate-600">
+                {{ category:'Category', brand:'Brand', tax_rate:'Tax rate' }[key]}
+                <select className="input mt-2 w-full" aria-label={{ category:'Category', brand:'Brand', tax_rate:'Tax rate' }[key]} value={formData[key]} disabled={saving}
+                  onChange={e => setFormData(prev => ({ ...prev, [key]: e.target.value }))}>
+                  <option value="">Not specified</option>
+                  {formData[key] && !masters[key].some(row => row.id === formData[key]) && <option value={formData[key]}>{editingProduct?.[key + '_name'] || 'Current selection'}</option>}
+                  {masters[key].map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+                </select>
+              </label>)}
+            </div>
+            {masterError && <p className="mt-2 text-xs text-amber-800" role="status">{masterError}</p>}
+          </section>
+          <section className="rounded-xl border border-[#E4DED3] bg-white p-4 sm:p-5">
+            <h4 className="font-bold">Product specifications</h4>
+            <p className="mb-4 text-xs text-slate-500">Enter only attributes that apply, such as pages, ruling, paper size, weight, colour or pack quantity. Different sellable variants should have their own barcodes.</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {specRows.map((row, i) => <div key={i} className="flex items-end gap-2">
+                <div className="min-w-0 flex-1"><label className="text-xs font-bold text-slate-600">Specification
+                  <input aria-label={'Specification name ' + (i+1)} maxLength={60} className="input mt-1 w-full" value={row.name} disabled={saving}
+                    onChange={e => setSpecRows(prev => prev.map((item, j) => j === i ? { ...item, name: e.target.value } : item))}/>
+                </label><input aria-label={row.name || 'Specification value ' + (i+1)} maxLength={200} className="input mt-1 w-full"
+                  placeholder={row.name === 'Pages' ? '48' : row.name === 'Size' ? 'A4 / 500 ml' : 'Value'} value={row.value} disabled={saving}
+                  onChange={e => setSpecRows(prev => prev.map((item, j) => j === i ? { ...item, value: e.target.value } : item))}/></div>
+                <button type="button" className="btn-secondary" disabled={saving} aria-label={'Remove specification ' + (i+1)} onClick={() => setSpecRows(prev => prev.filter((_, j) => j !== i))}><X size={15}/></button>
+              </div>)}
+            </div>
+            <button type="button" className="btn-secondary mt-3" disabled={saving || specRows.length >= 20} onClick={() => setSpecRows(prev => [...prev, { name: '', value: '' }])}>Add specification</button>
+          </section>
+          <section className="rounded-xl border border-[#E4DED3] bg-white p-4 sm:p-5">
+            <h4 className="mb-4 font-bold">Pricing and stock</h4>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {[
+                ['price','Selling Price','number'], ['cost_price','Cost Price','number'],
+                ...(canAdjustInventory && !editingProduct ? [['stock_level','Opening Stock','number']] : []),
+                ['low_stock_threshold','Low Stock Alert','number'],
+              ].map(([key,label,type]) => <label key={key} className="block text-xs font-bold text-slate-600">{label}
+                <input aria-label={label} required={['price','cost_price'].includes(key)} type={type} min="0"
+                  step={['price','cost_price'].includes(key) ? '0.01' : key === 'stock_level' && selectedUnitAllowsFraction ? '0.001' : '1'} disabled={saving || unitSaving}
+                  className="input mt-2 w-full" value={formData[key]} onChange={e => {
+                    if (key === 'stock_level') setStockEdited(true);
+                    setFormData(prev => ({ ...prev, [key]: e.target.value }));
+                  }}/></label>)}
+            </div>
+            {formData.price !== '' && formData.cost_price !== '' && <p className={'mt-3 text-sm font-semibold ' + (Number(formData.price) < Number(formData.cost_price) ? 'text-red-700' : 'text-slate-600')}>
+              {Number(formData.price) < Number(formData.cost_price) ? 'Warning: selling below cost. ' : ''}Gross profit per unit: KES {(Number(formData.price)-Number(formData.cost_price)).toFixed(2)}
+            </p>}
+          </section>
 
           {canAdjustInventory && !editingProduct && <div className="space-y-2 rounded-xl border border-[#E4DED3] bg-white p-4">
             <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">Opening stock branch</label>
@@ -525,14 +632,19 @@ const Catalogue = ({ user = {} }) => {
               <span className="mt-1 block font-normal">Use the product code embedded in the configured scale label format.</span>
             </label>}
           </div>}
-          <div className="flex space-x-3 pt-4"><button type="button" disabled={saving || unitSaving} onClick={() => setShowModal(false)} className="flex-1 bg-slate-800 text-slate-400 py-4 rounded-2xl font-bold uppercase">Discard</button>
-            <button type="submit" disabled={saving || unitSaving || Boolean(newUnit)} className="flex-1 bg-blue-600 text-white py-4 rounded-2xl font-black uppercase">{saving ? 'Saving…' : 'Save Item'}</button></div>
-          {(canUpdateProducts || canCreateProducts) && <label className="flex items-center gap-3 text-sm text-slate-300">
-            <input type="checkbox" disabled={saving || unitSaving} checked={formData.track_inventory} onChange={(e) => setFormData((prev) => ({ ...prev, track_inventory: e.target.checked }))} />
-            Track inventory for this product
-          </label>}
+          <div className="flex flex-wrap gap-4 rounded-xl border border-[#E4DED3] bg-white p-4">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={saving || unitSaving} checked={formData.track_inventory}
+              onChange={e => setFormData(prev => ({ ...prev, track_inventory: e.target.checked }))}/> Track inventory</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={saving || unitSaving} checked={formData.is_active}
+              onChange={e => setFormData(prev => ({ ...prev, is_active: e.target.checked }))}/> Active for sale</label>
+          </div>
+          </div>
+          <footer className="flex shrink-0 justify-end gap-3 border-t border-[#E4DED3] bg-white px-5 py-4 sm:px-7">
+            <button type="button" disabled={saving || unitSaving} onClick={() => setShowModal(false)} className="btn-secondary">Discard</button>
+            <button type="submit" disabled={saving || unitSaving || Boolean(newUnit)} className="btn-primary">{saving ? 'Saving…' : 'Save Item'}</button>
+          </footer>
         </form>
-      </div></div>}
+      </div>)}
     </div>
   );
 };

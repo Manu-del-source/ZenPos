@@ -128,6 +128,8 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             "organization",
             "name",
             "sku",
+            "product_type",
+            "specifications",
             "category",
             "category_name",
             "brand",
@@ -218,6 +220,8 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
         for field in (
             "name",
             "sku",
+            "product_type",
+            "specifications",
             "category",
             "brand",
             "unit",
@@ -325,6 +329,31 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             )
         attrs["opening_stock_reference"] = reference
         return attrs
+
+    def validate_specifications(self, value):
+        if not isinstance(value, dict) or len(value) > 20:
+            raise serializers.ValidationError("Enter at most 20 named specifications.")
+        clean = {}
+        seen = set()
+        for key, item in value.items():
+            if not isinstance(key, str) or not isinstance(item, str):
+                raise serializers.ValidationError("Specification names and values must be text.")
+            key, item = key.strip(), item.strip()
+            if not key or not item or len(key) > 60 or len(item) > 200:
+                raise serializers.ValidationError(
+                    "Use non-empty names up to 60 and values up to 200 characters."
+                )
+            if key.casefold() in seen:
+                raise serializers.ValidationError("Specification names must be unique.")
+            if key.casefold() == "pages" and (
+                not item.isascii() or not item.isdecimal() or not 1 <= int(item) <= 100000
+            ):
+                raise serializers.ValidationError(
+                    "Pages must be a whole number from 1 to 100000."
+                )
+            seen.add(key.casefold())
+            clean[key] = item
+        return clean
 
     def validate_sku(self, value):
         """Reject case-insensitive duplicates without rewriting legacy SKUs."""

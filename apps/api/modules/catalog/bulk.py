@@ -1,6 +1,7 @@
 """Bounded, create-only CSV catalogue imports and spreadsheet-safe exports."""
 
 import csv
+import json
 from io import StringIO
 
 from django.db import IntegrityError, transaction
@@ -25,8 +26,27 @@ COLUMNS = (
     "is_active",
     "sale_by_weight",
     "weighted_barcode_code",
+    "product_type",
+    "specifications",
+    "pages",
+    "size",
+    "variant",
+    "pack_size",
 )
 REQUIRED_COLUMNS = {"name", "barcode", "price", "cost_price"}
+HEADER_ALIASES = {
+    "product name": "name",
+    "item name": "name",
+    "primary barcode": "barcode",
+    "selling price": "price",
+    "retail price": "price",
+    "cost price": "cost_price",
+    "product type": "product_type",
+    "number of pages": "pages",
+    "pack size": "pack_size",
+    "unit abbreviation": "unit_abbreviation",
+    "low stock alert": "low_stock_threshold",
+}
 MAX_ROWS = 500
 MAX_CSV_CHARS = 500_000
 
@@ -42,7 +62,11 @@ def parse_csv(source):
         raise ValidationError({"csv": "Null characters are not supported."})
     try:
         reader = csv.DictReader(StringIO(source.lstrip("\ufeff"), newline=""), strict=True)
-        headers = reader.fieldnames or []
+        headers = [
+            HEADER_ALIASES.get(header.strip().lower(), header.strip().lower())
+            for header in (reader.fieldnames or [])
+        ]
+        reader.fieldnames = headers
         if (
             not REQUIRED_COLUMNS.issubset(headers)
             or len(headers) != len(set(headers))
@@ -76,11 +100,42 @@ def validate_rows(rows, organization, request):
     valid = []
     seen = set()
     for number, row in rows:
-        data = {key: value for key, value in row.items() if key != "unit_abbreviation"}
-        for key in ("low_stock_threshold", "track_inventory", "is_active"):
+        extra_columns = {
+            "unit_abbreviation",
+            "specifications",
+            "pages",
+            "size",
+            "variant",
+            "pack_size",
+        }
+        data = {key: value for key, value in row.items() if key not in extra_columns}
+        problems = {}
+        specs = {}
+        if row.get("specifications"):
+            try:
+                specs = json.loads(row["specifications"])
+                if not isinstance(specs, dict):
+                    raise ValueError
+            except ValueError:
+                problems["specifications"] = [
+                    "Use a JSON object of specification names and text values."
+                ]
+                specs = {}
+        for column, label in (
+            ("pages", "Pages"),
+            ("size", "Size"),
+            ("variant", "Variant"),
+            ("pack_size", "Pack size"),
+        ):
+            if row.get(column):
+                if label in specs and specs[label] != row[column]:
+                    problems[column] = ["Conflicts with the specifications column."]
+                else:
+                    specs[label] = row[column]
+        data["specifications"] = specs
+        for key in ("low_stock_threshold", "track_inventory", "is_active", "sale_by_weight"):
             if not data.get(key):
                 data.pop(key, None)
-        problems = {}
         barcode = row["barcode"]
         if not barcode:
             problems["barcode"] = ["A unique primary barcode is required for bulk creation."]
@@ -175,5 +230,11 @@ def export_rows(organization):
                 str(product.is_active).lower(),
                 str(product.sale_by_weight).lower(),
                 safe_cell(product.weighted_barcode_code),
+                safe_cell(product.product_type),
+                safe_cell(json.dumps(product.specifications, ensure_ascii=False)),
+                "",
+                "",
+                "",
+                "",
             ]
         )
