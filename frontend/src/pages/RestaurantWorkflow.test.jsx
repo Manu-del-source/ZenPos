@@ -217,8 +217,15 @@ it('cashier settles served order from the saved bill and can recover the paid re
   expect(api.post).toHaveBeenCalledWith('/restaurant-orders/order-1/checkout/', {
     cash_received: '150.00', payment_method: 'CASH', till: 'till-1', revision: 5,
   });
-  expect(JSON.stringify(view.toJSON())).toContain('Paid');
+  expect(JSON.stringify(view.toJSON())).toContain('Sale completed');
+  expect(checkoutButton()).toBeUndefined();
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(view.root.findByProps({ 'aria-label': 'Bill number' }).props.value).toBe('');
+  // A historical rescan must still expose the paid receipt, never another checkout.
+  await scan();
+  expect(JSON.stringify(view.toJSON())).toContain('Already paid');
   expect(view.root.findAllByType('button').some((button) => button.children.includes('View receipt'))).toBe(true);
+  expect(api.post).toHaveBeenCalledTimes(1);
 });
 
 it('cashier sends STK only for an existing unpaid bill and cannot repeat while pending', async () => {

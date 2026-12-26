@@ -138,7 +138,8 @@ function ScannedBill({ slip, workspace, user, reset }) {
   const observedUnpaid = useRef(false);
   const [confirmation, setConfirmation] = useState(false);
   useEffect(() => {
-    if (!matches || problem || feed.loading) return undefined;
+    if (feed.loading) return undefined;
+    if (!matches || problem) { observedUnpaid.current = false; return undefined; }
     if (!paid) { observedUnpaid.current = true; return undefined; }
     if (!observedUnpaid.current) return undefined; // historical paid bills must not auto-print
     observedUnpaid.current = false;
