@@ -202,7 +202,7 @@ export default function IntelligentScanWorkspace({ user }) {
               <IntelBulkRegistrationPanel key={`bulk-${branch}`} branch={branch} branches={branches} /></div>}
           </div>
           <aside className="intel-scanner-aside">
-            <InventoryScannerPanel branchId={branch} employee={employee} mode={scannerMode} operation={operation}
+            <InventoryScannerPanel activeTab={activeTab} branchId={branch} employee={employee} mode={scannerMode} operation={operation}
               onModeChange={(mode) => { setScannerMode(mode); setActiveTab(tabForMode(mode)); }}
               onOperationChange={setOperation} onLoadEvent={loadScannerEvent} onAcknowledge={acknowledge}
               refreshToken={refreshToken} />
