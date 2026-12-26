@@ -129,8 +129,10 @@ def post_goods_received_note(*, grn_id, actor, request=None, organization=None, 
     repeated *idempotent* scan confirmation returns the already-posted note;
     the original endpoint keeps its historical 400 response for duplicate post.
     """
+    # Lock the note only: PostgreSQL rejects FOR UPDATE on the nullable PO or
+    # supplier outer joins. The PO, lines and products are locked separately below.
     queryset = (
-        GoodsReceivedNote.objects.select_for_update()
+        GoodsReceivedNote.objects.select_for_update(of=("self",))
         .select_related("purchase_order", "branch", "organization", "supplier")
         .prefetch_related("lines__product", "lines__purchase_order_line")
     )

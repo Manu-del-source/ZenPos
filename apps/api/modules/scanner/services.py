@@ -339,8 +339,10 @@ def claim_pairing(*, raw_token, device_label="", user_agent="", request=None):
     raw_scanner_token = None
     refused = False
     with transaction.atomic():
+        # Lock the token row only; nullable till/session/employee joins are
+        # validity-checked below but are not PostgreSQL FOR UPDATE targets.
         pairing = (
-            ScannerPairing.objects.select_for_update()
+            ScannerPairing.objects.select_for_update(of=("self",))
             .select_related("organization", "branch", "till", "cash_session", "cashier", "employee")
             .filter(token_hash=hash_token(cleaned))
             .first()

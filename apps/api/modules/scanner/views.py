@@ -307,9 +307,10 @@ class ScanCreateView(_ScannerPhoneView):
             with transaction.atomic():
                 # Serialize submissions from one phone. Besides making the
                 # check-then-insert retry safe, this re-checks revocation and
-                # the complete binding after waiting for the row lock.
+                # the complete binding after waiting for the row lock. Only the
+                # session is locked; its nullable relations are outer joins.
                 session = (
-                    ScannerSession.objects.select_for_update()
+                    ScannerSession.objects.select_for_update(of=("self",))
                     .select_related(
                         "cashier", "till", "branch", "cash_session", "organization", "employee"
                     )
@@ -474,7 +475,8 @@ class EventAckView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         user = request.user
-        queryset = ScannerEvent.objects.select_for_update().select_related(
+        # Lock the event itself, not its nullable product/session/employee joins.
+        queryset = ScannerEvent.objects.select_for_update(of=("self",)).select_related(
             "scanner_session", "product", "cash_session", "branch", "employee"
         )
         if not getattr(user, "is_superuser", False):

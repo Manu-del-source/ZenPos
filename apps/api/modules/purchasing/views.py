@@ -528,8 +528,9 @@ class GoodsReceivedNoteViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         with transaction.atomic():
+            # The nullable PO join is read for context, not a lock target.
             grn = (
-                GoodsReceivedNote.objects.select_for_update()
+                GoodsReceivedNote.objects.select_for_update(of=("self",))
                 .select_related("purchase_order", "branch")
                 .get(pk=self.get_object().pk)
             )

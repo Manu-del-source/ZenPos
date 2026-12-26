@@ -114,8 +114,9 @@ def confirm_batch(*, batch, actor, request=None):
     if not getattr(actor, "is_superuser", False) and actor.organization_id != batch.organization_id:
         raise PermissionDenied("This registration draft belongs to another organization.")
     Organization.objects.select_for_update().get(pk=batch.organization_id)
+    # Branch is nullable; lock the batch row, not its outer-joined relations.
     batch = (
-        RegistrationBatch.objects.select_for_update()
+        RegistrationBatch.objects.select_for_update(of=("self",))
         .select_related("branch", "organization")
         .get(pk=batch.pk)
     )

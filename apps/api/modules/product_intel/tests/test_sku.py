@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 import pytest
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, connection, connections, transaction
 
 from modules.catalog.models import Product
 from modules.product_intel.sku import allocate_sku, register_product_sku, sku_prefix
@@ -83,6 +83,10 @@ def test_concurrent_allocations_do_not_issue_duplicate_skus(organization):
                 results.append(allocate_sku(organization=organization, name="Race product"))
         except Exception as exc:  # pragma: no cover - reported below
             errors.append(exc)
+        finally:
+            # Each worker has thread-local Django connections. Close them so
+            # pytest-django can drop the test database after the race.
+            connections.close_all()
 
     threads = [threading.Thread(target=allocate) for _ in range(2)]
     for thread in threads:
