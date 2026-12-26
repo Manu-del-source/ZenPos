@@ -30,7 +30,7 @@ def _emit_ci_failure(report) -> None:
     """Temporary CI diagnostic: expose failures through check annotations."""
     if os.environ.get("GITHUB_ACTIONS") != "true" or not report.failed:
         return
-    details = str(report.longrepr)[-6000:]
+    details = str(report.longrepr)[-3500:]
     message = f"{report.nodeid}\n{details}"
     message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print(f"::error title=Pytest diagnostic::{message}", file=sys.stderr, flush=True)

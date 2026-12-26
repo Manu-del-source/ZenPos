@@ -463,6 +463,61 @@ class TestOpeningStock:
         assert opening_balance_rows(product).count() == 1
         assert BranchStock.objects.get(product=product, branch=branch).quantity == Decimal("7.000")
 
+    def test_registration_replay_allows_the_same_sku_and_barcode(self, organization, branch):
+        manager = make_inventory_manager(
+            username="im-replay-barcode", organization=organization, granted_branches=[branch]
+        )
+        client = client_for(manager)
+        payload = product_payload(
+            name="Barcode Yoghurt",
+            opening_stock="7",
+            branch=branch,
+            reference="reg-barcode-yoghurt-1",
+        )
+        payload["barcode"] = "4006381333931"
+
+        first = client.post(PRODUCTS_URL, payload, format="json")
+        second = client.post(PRODUCTS_URL, payload, format="json")
+
+        assert first.status_code == 201, first.data
+        assert second.status_code == 201, second.data
+        assert second.data["id"] == first.data["id"]
+        product = Product.objects.get(pk=first.data["id"])
+        assert product.barcodes.count() == 1
+        assert opening_balance_rows(product).count() == 1
+
+    def test_registration_reference_rejects_a_changed_payload(self, organization, branch):
+        manager = make_inventory_manager(
+            username="im-replay-mismatch", organization=organization, granted_branches=[branch]
+        )
+        client = client_for(manager)
+        first = client.post(
+            PRODUCTS_URL,
+            product_payload(
+                name="Original Yoghurt",
+                opening_stock="7",
+                branch=branch,
+                reference="reg-yoghurt-mismatch",
+            ),
+            format="json",
+        )
+        second = client.post(
+            PRODUCTS_URL,
+            product_payload(
+                name="Changed Yoghurt",
+                opening_stock="7",
+                branch=branch,
+                reference="reg-yoghurt-mismatch",
+            ),
+            format="json",
+        )
+
+        assert first.status_code == 201, first.data
+        assert second.status_code == 400
+        assert "different registration" in str(second.data)
+        assert Product.objects.filter(name__endswith="Yoghurt").count() == 1
+        assert InventoryMovement.objects.count() == 1
+
     def test_a_second_opening_balance_is_refused_with_next_step_guidance(
         self, organization, branch
     ):
