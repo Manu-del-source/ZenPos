@@ -10,6 +10,9 @@ string with real tables), so fixtures grant roles and branch postings through
 the test database is created — grant a role by name, not by hand-building it.
 """
 
+import os
+import sys
+
 import pytest
 from django.core.cache import cache
 from rest_framework.test import APIClient
@@ -21,6 +24,24 @@ from modules.customers.models import Customer
 from modules.organizations.models import Organization
 
 TEST_PASSWORD = "test-password-1"
+
+
+def _emit_ci_failure(report) -> None:
+    """Temporary CI diagnostic: expose failures through check annotations."""
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not report.failed:
+        return
+    details = str(report.longrepr)[-6000:]
+    message = f"{report.nodeid}\n{details}"
+    message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title=Pytest diagnostic::{message}", file=sys.stderr, flush=True)
+
+
+def pytest_runtest_logreport(report):
+    _emit_ci_failure(report)
+
+
+def pytest_collectreport(report):
+    _emit_ci_failure(report)
 
 
 @pytest.fixture(autouse=True)
