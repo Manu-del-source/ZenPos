@@ -1,22 +1,23 @@
-# ZenPOS USB thermal receipt printing
+# ZenPOS thermal receipt printing
 
-ZenPOS uses QZ Tray as a local bridge between the web POS and a printer installed on the till. The browser print dialog is not used.
+ZenPOS uses QZ Tray on the workstation to send HTML receipts to an installed OS printer queue. This is not a raw USB/serial/ESC-POS driver or a native printing bridge. Configure the OS driver and test the actual hardware before rollout.
 
-## Local till setup
+## Configure each till
 
-1. Connect the USB thermal printer to the same computer running ZenPOS.
-2. Install the printer's operating-system driver and confirm that it appears in the OS printer list. Printer model and ESC/POS compatibility are not yet known, so confirm this with a real device before production rollout.
-3. Install and open [QZ Tray](https://qz.io/download/) on that computer. It must be running on every workstation that prints.
-4. Open ZenPOS over HTTPS, complete a test sale in staging, select **Find printers**, and choose the installed thermal printer.
-5. Print a low-value test receipt. Verify text alignment, KES amounts, line wrapping, paper width (58 mm vs 80 mm), and cutter behavior before using it for real sales.
+1. Connect the printer, install its OS driver and verify that the OS can print.
+2. Install and run [QZ Tray](https://qz.io/download/) on the workstation.
+3. An authorized branch manager opens Settings → Receipt printer settings, selects branch and till, selects Find printers and chooses the real installed printer.
+4. Choose 58 or 80 mm paper, copies and automatic printing. Save, then run Test print.
+5. Complete a test sale and verify the printed receipt, amounts, wrapping, paper feed and checkout reset. Paper cutting and cash drawer behavior depend on the OS printer driver; ZenPOS does not send raw cutter/drawer commands here.
 
-## Security and prompts
+Settings are stored in the workstation's browser profile, partitioned by organization, branch and till. Repeat setup on each workstation or browser profile. QZ Tray may display its own trust prompt; fully silent printing needs correctly configured signing and trust, which this change does not implement. Do not embed private keys in frontend code.
 
-QZ Tray uses a local secure WebSocket. Unsigned print requests may trigger QZ Tray's own trust/security prompt. This is separate from the browser print dialog. Fully silent printing requires correctly configured digital signing and trusted certificate setup; do not embed a private signing key in frontend code. This change does not configure signing.
+## Checkout
 
-## Troubleshooting
+After a confirmed sale, a print attempt uses the saved server receipt. The supermarket register displays a short completion confirmation and returns to scanning after three seconds or Enter. The active till, shift and phone scanner are retained. Offline cash sales are marked saved locally; printing is attempted only after the server confirms synchronization. Restaurant bill checkout returns to bill lookup when the observed bill changes from unpaid to paid; previously paid bills are not automatically reprinted.
 
-- If no printers appear, confirm QZ Tray is running and the USB printer is installed in the OS.
-- If the print fails, check QZ Tray's logs, the selected printer name, and driver status.
-- Receipt HTML currently uses an 80 mm print configuration. A 58 mm printer may require adjusting the print width and testing the backend receipt markup.
-- Production remains unchanged while this branch and pull request are tested.
+## Failure and recovery
+
+Print attempts are recorded in browser local storage by till and sale. Pending, sending and unknown outcomes are not retried automatically, to avoid printing twice after a crash or lost response. A failure before submission can be retried explicitly in printer settings. A submitted job means accepted by QZ, not proof that paper actually exited the printer. A failed printer does not undo a sale. Use sales history for deliberate reprints after checking the physical printer.
+
+Browser-local records are not a server-side audit or shared print queue. Clearing browser storage removes them; use one configured workstation per till and do not retry uncertain outcomes from a second workstation. A crash between sale confirmation and recording a print attempt requires a deliberate reprint from sales history. Test actual printer and QZ trust setup on Windows/Fedora before production use.

@@ -78,6 +78,26 @@ describe('supermarket register', () => {
     return baskets;
   }
 
+  it('automatically submits a saved cash receipt to the configured printer', async () => {
+    await assignedRegister();
+    const previousGet = localStorage.getItem;
+    const stored = new Map([['zenpos.receipt.config:o1:b1:t1', JSON.stringify({ printer: 'Till printer', paper: '58mm', autoPrint: true, copies: 1 })]]);
+    localStorage.getItem = key => stored.get(key) ?? previousGet(key);
+    localStorage.setItem = (key, value) => stored.set(key, value);
+    const get = api.get.getMockImplementation();
+    api.get.mockImplementation(async (url, ...args) => url === '/sales/print1/receipt/' ? { data: '<html>Receipt</html>' } : get(url, ...args));
+    await scan('001');
+    press('F8');
+    act(() => view.root.findByProps({ id: 'cash-received' }).props.onChange({ target: { value: '150' } }));
+    api.post.mockResolvedValueOnce({ data: { id: 'print1', sale_number: 'PRINT1', total_amount: '100.00' } });
+    await act(async () => button('Complete cash sale').props.onClick());
+    expect(qz.print).toHaveBeenCalledWith('Till printer', [expect.objectContaining({ data: '<html>Receipt</html>' })]);
+    expect(qz.configs.create).toHaveBeenCalledWith('Till printer', expect.objectContaining({ size: expect.objectContaining({ width: 58 }) }));
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(scanInput().props.value).toBe('');
+    expect(qz.print).toHaveBeenCalledTimes(1);
+  });
+
   it('locks the hybrid branch assignment and uses it for cash checkout', async () => {
     await assignedRegister();
     expect(view.root.findAllByType('select')).toHaveLength(0);
@@ -331,38 +351,30 @@ describe('cashier workflow', () => {
     api.post.mockResolvedValueOnce({ data: { id: 'sale1', sale_number: 'SALE-1', total_amount: '100.00' } });
     await act(async () => button('Complete cash sale').props.onClick());
     expect(api.post).toHaveBeenCalledWith('/sales/', expect.objectContaining({ payment_method: 'CASH', cash_received: '150.00' }));
-    expect(view.root.findByProps({ 'data-receipt': 'sale1' })).toBeTruthy();
     expect(nodeText(view.root)).toContain('Cash receivedKES 150.00');
     expect(nodeText(view.root)).toContain('Change dueKES 50.00');
     expect(nodeText(view.root)).not.toContain('Receipt printer ready');
-    expect(button('Print receipt directly').props.disabled).toBe(true);
     act(() => button('New sale').props.onClick());
     expect(scanInput().props.value).toBe('');
   });
 
-  it('respects focused buttons and uses the selected USB printer for F8', async () => {
-    vi.stubGlobal('HTMLElement', class {});
+  it('automatically returns to checkout and starts a fresh transaction after payment', async () => {
     await scan('123456');
     act(() => button('Checkout').props.onClick());
     act(() => button('Cash').props.onClick());
     act(() => view.root.findByProps({ id: 'cash-received' }).props.onChange({ target: { value: '150' } }));
-    api.post.mockResolvedValueOnce({ data: { id: 'sale2', total_amount: '100.00' } });
+    api.post.mockResolvedValueOnce({ data: { id: 'auto1', sale_number: 'AUTO1', total_amount: '100.00' } });
     await act(async () => button('Complete cash sale').props.onClick());
-    const keydown = () => window.addEventListener.mock.calls.filter(([name]) => name === 'keydown').at(-1)[1];
-    const preventDefault = vi.fn();
-    act(() => keydown()({ key: 'Enter', target: { closest: () => button('Find printers') }, preventDefault }));
-    expect(preventDefault).not.toHaveBeenCalled();
-    qz.printers.find.mockResolvedValueOnce(['Office', 'Till 1']);
-    await act(async () => button('Find printers').props.onClick());
-    act(() => view.root.findByProps({ id: 'receipt-printer-select' }).props.onChange({ target: { value: 'Till 1' } }));
-    act(() => view.root.findByType(SaleReceipt).props.onPaperChange('58mm'));
-    api.get.mockResolvedValueOnce({ data: '<html>Saved receipt</html>' });
-    await act(async () => keydown()({ key: 'F8', preventDefault }));
-    expect(api.get).toHaveBeenCalledWith('/sales/sale2/receipt/?paper=58mm', { responseType: 'text' });
-    expect(qz.configs.create).toHaveBeenCalledWith('Till 1', expect.objectContaining({ size: expect.objectContaining({ width: 58 }) }));
-    expect(qz.print).toHaveBeenCalledWith('Till 1', [expect.objectContaining({ data: '<html>Saved receipt</html>' })]);
-    expect(api.post).toHaveBeenCalledOnce();
+    expect(nodeText(view.root)).toContain('Sale completed');
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(scanInput().props.value).toBe('');
+    expect(nodeText(view.root)).toContain('Last change due: KES 50.00');
+    expect(usePOSStore.getState().cart).toEqual([]);
+    await scan('123456');
+    expect(usePOSStore.getState().cart).toHaveLength(1);
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
+
   it('sends an STK request but does not complete until backend confirmation', async () => {
     await scan('123456');
     act(() => scanInput().props.onKeyDown({ key: 'Enter', preventDefault() {} }));
@@ -391,7 +403,7 @@ describe('cashier workflow', () => {
       { results: [] }
     }));
     await act(async () => { view = create(<POS />); });
-    expect(view.root.findByProps({ 'data-receipt': 'saved-sale' })).toBeTruthy();
+    expect(nodeText(view.root)).toContain('Sale completed');
     expect(api.post).not.toHaveBeenCalled();
     expect(JSON.stringify(sessionStorage.setItem.mock.calls)).not.toContain('0722000000');
   });
@@ -437,7 +449,7 @@ describe('cashier workflow', () => {
     await act(async () => { view = create(<POS />); });
     offline = false;
     await act(async () => button('Check again').props.onClick());
-    expect(view.root.findByProps({ 'data-receipt': 'saved-sale' })).toBeTruthy();
+    expect(nodeText(view.root)).toContain('Sale completed');
     expect(api.post).not.toHaveBeenCalled();
   });
 

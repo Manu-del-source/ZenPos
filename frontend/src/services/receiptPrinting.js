@@ -1,0 +1,102 @@
+import qz from 'qz-tray';
+import api from './api';
+
+// Settings and print attempts belong to a particular till on this browser.
+// A submitted job means accepted by the local bridge, not proof of paper output.
+export function printerScope(user, branch, till) {
+  const org = user?.organization?.id ?? user?.organization_id ?? (typeof user?.organization === 'string' || typeof user?.organization === 'number' ? user.organization : null);
+  return org && branch && till ? [org, branch, till].map(encodeURIComponent).join(':') : null;
+}
+const configKey = scope => 'zenpos.receipt.config:' + scope;
+const jobKey = (scope, saleId) => 'zenpos.receipt.job:' + scope + ':' + encodeURIComponent(saleId);
+export function readPrinterSettings(scope) {
+  const defaults = { printer: '', paper: '80mm', autoPrint: true, copies: 1 };
+  if (!scope) return defaults;
+  try { return { ...defaults, ...JSON.parse(localStorage.getItem(configKey(scope)) || '{}') }; }
+  catch { return defaults; }
+}
+export function savePrinterSettings(scope, settings) {
+  if (!scope) throw new Error('Select a branch and till first.');
+  localStorage.setItem(configKey(scope), JSON.stringify(settings));
+}
+let connecting;
+async function connect() {
+  if (qz.websocket.isActive()) return;
+  if (!connecting) connecting = Promise.resolve().then(() => qz.websocket.connect()).finally(() => { connecting = null; });
+  return connecting;
+}
+export async function discoverPrinters() {
+  await connect();
+  const names = await qz.printers.find();
+  return Array.isArray(names) ? names : names ? [names] : [];
+}
+function printConfig(settings) {
+  if (!settings.printer) throw new Error('No receipt printer configured for this till.');
+  return qz.configs.create(settings.printer, {
+    units: 'mm', size: { width: settings.paper === '58mm' ? 58 : 80, height: 200 },
+    margins: 0, copies: Math.max(1, Math.min(3, Number(settings.copies) || 1)),
+  });
+}
+export async function testReceiptPrinter(settings) {
+  await connect();
+  await qz.print(printConfig(settings), [{ type: 'pixel', format: 'html', flavor: 'plain',
+    data: '<html><body><h3>ZenPOS</h3><p>Receipt printer test</p></body></html>' }]);
+}
+export function receiptJobs(scope) {
+  if (!scope) return [];
+  const prefix = 'zenpos.receipt.job:' + scope + ':';
+  const jobs = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(prefix)) continue;
+    try { jobs.push(JSON.parse(localStorage.getItem(key))); } catch { /* ignore corrupt record */ }
+  }
+  return jobs.sort((a, b) => b.at - a.at);
+}
+const active = new Set();
+export async function printSaleReceipt(scope, saleId, { retry = false } = {}) {
+  if (!scope || !saleId) return { status: 'skipped' };
+  const settings = readPrinterSettings(scope);
+  if (!retry && (!settings.autoPrint || !settings.printer)) return { status: 'skipped' };
+  const key = jobKey(scope, saleId);
+  const execute = async () => {
+    if (active.has(key)) return { status: 'duplicate' };
+    active.add(key);
+    let sending = false;
+    let job;
+    const write = (status, error = '') => {
+      job = { saleId, status, error, at: Date.now() };
+      localStorage.setItem(key, JSON.stringify(job));
+      return job;
+    };
+    try {
+      let previous;
+      try { previous = JSON.parse(localStorage.getItem(key) || 'null'); }
+      catch { return { status: 'unknown', error: 'Print record is unreadable; check physical receipt before reprinting.' }; }
+      // Never repeat an uncertain job. A persisted pending/sending attempt
+      // may have reached the bridge before the browser crashed.
+      if (previous && !(retry && previous.status === 'failed')) return { status: 'duplicate' };
+      write('pending');
+      const { data } = await api.get('/sales/' + encodeURIComponent(saleId) + '/receipt/', {
+        params: { paper: settings.paper }, responseType: 'text',
+      });
+      if (typeof data !== 'string' || !data.trim()) throw new Error('Empty receipt returned by server.');
+      await connect();
+      const config = printConfig(settings);
+      write('sending');
+      sending = true;
+      await qz.print(config, [{type: 'pixel', format: 'html', flavor: 'plain', data}]);
+      return write('submitted');
+    } catch (error) {
+      const status = sending ? 'unknown' : 'failed';
+      const message = error?.message || 'Receipt printer unavailable.';
+      // If storage failed before recording intent, do not send a print.
+      try { return write(status, message); } catch { return { status, error: message }; }
+    } finally { active.delete(key); }
+  };
+  // Chromium and modern browsers can serialize the same job across tabs.
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    return navigator.locks.request(key, execute);
+  }
+  return execute();
+}

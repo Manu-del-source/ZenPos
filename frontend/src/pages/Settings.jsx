@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Building2, Gift, LogOut, Pencil, Plus, ShieldCheck, Store, UserRound, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError, logout } from '../services/api';
+import ReceiptPrinterSettings from '../components/ReceiptPrinterSettings';
 
 const returnsExample = 'Please bring your receipt for returns within 7 days of purchase.';
 
@@ -343,6 +344,8 @@ export default function Settings() {
         </div>
       </section>
 
+      {canManage && <ReceiptPrinterSettings user={user} branches={branches} />}
+
       {form && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4">
           <form onSubmit={saveBranch} className="panel w-full max-w-lg">
@@ -374,3 +377,4 @@ export default function Settings() {
     </div>
   );
 }
+

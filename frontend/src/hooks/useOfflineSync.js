@@ -2,6 +2,7 @@ import { canTryApi, isLocalTill } from '../services/localTill';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import api, { apiError } from '../services/api';
+import toast from 'react-hot-toast';
 import {
   conflictEntries,
   clearConflict,
@@ -132,6 +133,15 @@ const useOfflineSync = () => {
           });
           saveQueue(storage, after);
           saveHistory(storage, [...loadHistory(storage), record]);
+          // Printing is independent of the successfully committed sale.
+          try {
+            const user = JSON.parse(storage.getItem('user') || '{}');
+            void import('../services/receiptPrinting').then(({ printerScope, printSaleReceipt }) =>
+              printSaleReceipt(printerScope(user, entry.payload.branch, entry.payload.till), data?.id)
+            ).then(job => {
+              if (['failed', 'unknown'].includes(job.status)) toast.error('Synced sale saved; receipt not confirmed. Check sales history.');
+            }).catch(() => toast.error('Synced sale saved; receipt printing unavailable.'));
+          } catch { /* storage/printing must never requeue a committed sale */ }
           notifyQueueChanged();
           refresh();
         } catch (error) {
