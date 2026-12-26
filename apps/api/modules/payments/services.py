@@ -402,7 +402,8 @@ def handle_mpesa_callback(*, provider: PaymentProvider, payload, request=None) -
         elif callback.success and not mismatch:
             payment.status = Payment.Status.COMPLETED
             payment.provider_reference = str(callback.provider_reference).strip().upper()
-            payment.save(update_fields=["status", "provider_reference", "updated_at"])
+            payment.source = Payment.Source.API
+            payment.save(update_fields=["status", "provider_reference", "source", "updated_at"])
             audit_action = "payment.completed"
         elif mismatch:
             # Money may have moved. Preserve the reservation and block retries
@@ -522,7 +523,8 @@ def reconcile_pending_payment(*, payment, provider, request=None) -> Payment:
                 return payment
             payment.status = Payment.Status.COMPLETED
             payment.provider_reference = reference
-            payment.save(update_fields=["status", "provider_reference", "updated_at"])
+            payment.source = Payment.Source.API
+            payment.save(update_fields=["status", "provider_reference", "source", "updated_at"])
             audit_action = "payment.completed"
         else:
             payment.status = Payment.Status.FAILED

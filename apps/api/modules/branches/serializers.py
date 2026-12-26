@@ -5,6 +5,7 @@ from rest_framework import serializers
 from modules.core.serializers import OrganizationScopedSerializerMixin
 
 from .models import Branch, CashMovement, CashSession, Till
+from .services import session_mpesa_total
 
 
 class BranchSerializer(serializers.ModelSerializer):
@@ -72,6 +73,7 @@ class TillSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             "id": str(session.pk),
             "status": session.status,
             "opening_cash": str(session.opening_cash),
+            "mpesa_total": str(session_mpesa_total(session)),
             "opened_by": session.opened_by.get_username(),
             "opened_at": session.created_at,
         }
@@ -127,6 +129,10 @@ class CashSessionSerializer(serializers.ModelSerializer):
     opened_by_name = serializers.ReadOnlyField(source="opened_by.username")
     closed_by_name = serializers.ReadOnlyField(source="closed_by.username")
     reviewed_by_name = serializers.ReadOnlyField(source="reviewed_by.username")
+    mpesa_total = serializers.SerializerMethodField()
+
+    def get_mpesa_total(self, obj):
+        return str(session_mpesa_total(obj))
 
     class Meta:
         model = CashSession
@@ -140,6 +146,7 @@ class CashSessionSerializer(serializers.ModelSerializer):
             "opened_by_name",
             "status",
             "opening_cash",
+            "mpesa_total",
             "counted_cash",
             "expected_cash",
             "cash_variance",

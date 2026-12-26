@@ -240,7 +240,9 @@ it('cashier sends STK only for an existing unpaid bill and cannot repeat while p
   await act(async () => { view = create(<RestaurantOrders user={cashier} />); });
   await scan();
   await act(async () => { view.root.findByProps({ 'aria-label': 'Restaurant M-Pesa phone' }).props.onChange({ target: { value: '0722000000' } }); });
-  await act(async () => { await view.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
+  const stkForm = view.root.findAllByType('form').find((form) => form.findAllByType('button')
+    .some((button) => button.children.includes('Send M-Pesa prompt')));
+  await act(async () => { await stkForm.props.onSubmit({ preventDefault() {} }); });
   expect(api.post).toHaveBeenCalledWith('/payments/', { sale: 'sale-1', method: 'MPESA', phone: '0722000000' });
   expect(JSON.stringify(view.toJSON())).not.toContain('0722000000');
   expect(view.root.findAllByType('form')).toHaveLength(0);
@@ -249,6 +251,47 @@ it('cashier sends STK only for an existing unpaid bill and cannot repeat while p
   await act(async () => { await check.props.onClick(); });
   expect(api.get).toHaveBeenCalledWith('/payments/pay-1/');
   expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+it('restaurant cashier completes a fractional manual M-Pesa bill without a prompt or reference', async () => {
+  const cashier = { ...user, username: 'cashier', permissions: ['restaurant.orders.view', 'sales.create', 'sales.view'] };
+  let billing = { status: 'UNBILLED' };
+  const order = { ...served, id: 'order-1', total_amount: '100.50', items: [] };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/tills/') return paginated([{ id: 'till-1', branch: branch.id, name: 'Restaurant till', is_active: true, open_session: { opened_by: 'cashier' } }]);
+    if (path === '/restaurant-orders/') return paginated([{ ...order, billing }]);
+    return paginated([]);
+  });
+  api.post.mockImplementation(async (path) => {
+    if (path === '/restaurant-orders/order-1/checkout/') {
+      billing = { status: 'UNPAID', sale_id: 'sale-1', payment_method: 'MPESA' };
+      return { data: { billing }, status: 201 };
+    }
+    if (path === '/payments/manual-confirm/') {
+      billing = { ...billing, status: 'PAID' };
+      return { data: { sale: 'sale-1', method: 'MPESA', source: 'MANUAL', manual_confirmation: true, status: 'COMPLETED', amount: '100.50', provider_reference: '' } };
+    }
+    throw new Error(`Unexpected payment: ${path}`);
+  });
+  await act(async () => { view = create(<RestaurantOrders user={cashier} />); });
+  await scan();
+  await act(async () => checkoutButton().props.onClick());
+  await act(async () => view.root.findByProps({ 'aria-label': 'Billing payment method' }).props.onChange({ target: { value: 'MANUAL_MPESA' } }));
+  const checkoutForm = view.root.findAllByType('form').find((form) => form.findAllByType('button')
+    .some((button) => button.children.includes('Prepare manual M-Pesa')));
+  await act(async () => checkoutForm.props.onSubmit({ preventDefault() {} }));
+  expect(api.post).toHaveBeenNthCalledWith(1, '/restaurant-orders/order-1/checkout/', {
+    till: 'till-1', payment_method: 'MPESA', manual_confirmation: true, revision: 5,
+  });
+  expect(view.root.findByProps({ 'aria-label': 'Amount received (KES)' }).props.value).toBe('100.50');
+  expect(view.root.findAllByProps({ 'aria-label': 'Restaurant M-Pesa phone' })).toHaveLength(0);
+  const manualForm = view.root.findAllByType('form').find((form) => form.findAllByType('button')
+    .some((button) => button.children.includes('Complete Payment')));
+  await act(async () => manualForm.props.onKeyDown({ key: 'Enter', target: { tagName: 'INPUT' }, preventDefault() {} }));
+  expect(api.post).toHaveBeenNthCalledWith(2, '/payments/manual-confirm/', { sale: 'sale-1', amount: '100.50' });
+  expect(api.post).toHaveBeenCalledTimes(2);
 });
 
 it('waiter can see payment status but never checkout or send a payment prompt', async () => {
@@ -564,6 +607,36 @@ it('records a split-tender cash leg and sends the M-Pesa prompt for a bill remai
     .some((button) => button.children.join('').includes('Send M-Pesa prompt')));
   await act(async () => { await mpesaForm.props.onSubmit({ preventDefault() {} }); });
   expect(api.post).toHaveBeenCalledWith('/payments/', { sale: 'sale-a', method: 'MPESA', phone: '0722000000' });
+});
+
+it('restaurant split tender prefills only the outstanding M-Pesa portion', async () => {
+  const cashier = { ...user, username: 'cashier', permissions: ['restaurant.orders.view', 'sales.create', 'sales.view'] };
+  let legs = [{ id: 'cash', method: 'CASH', status: 'COMPLETED', amount: '50.00' }];
+  const bill = { id: 'bill-a', position: 1, customer_name: 'Alice', amount: '150.50', lines: [],
+    billing: { status: 'PARTIAL', sale_id: 'sale-a', payment_method: 'SPLIT' } };
+  const order = { ...served, id: 'order-1', total_amount: '150.50', items: [], revision: 6,
+    billing: { status: 'PARTIAL', split: true, bills: [bill] } };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/branches/') return paginated([branch]);
+    if (path === '/business-units/') return paginated([unit]);
+    if (path === '/restaurant-orders/') return paginated([order]);
+    if (path === '/payments/') return paginated(legs);
+    return paginated([]);
+  });
+  api.post.mockImplementation(async (path, data) => {
+    if (path !== '/payments/manual-confirm/') throw new Error(`Unexpected: ${path}`);
+    legs = [...legs, { id: 'manual', method: 'MPESA', status: 'COMPLETED', manual_confirmation: true, amount: data.amount }];
+    return { data: { sale: 'sale-a', method: 'MPESA', source: 'MANUAL', manual_confirmation: true, status: 'COMPLETED', amount: data.amount } };
+  });
+  await act(async () => { view = create(<RestaurantOrders user={cashier} />); });
+  await scan();
+  const amount = view.root.findByProps({ 'aria-label': 'Amount received (KES)' });
+  expect(amount.props.value).toBe('100.50');
+  expect(view.root.findAllByType('button').find((button) => button.children.join('').includes('Send M-Pesa prompt')).props.disabled).toBe(true);
+  const manualForm = view.root.findAllByType('form').find((form) => form.findAllByType('button')
+    .some((button) => button.children.includes('Complete Payment')));
+  await act(async () => manualForm.props.onSubmit({ preventDefault() {} }));
+  expect(api.post).toHaveBeenCalledWith('/payments/manual-confirm/', { sale: 'sale-a', amount: '100.50' });
 });
 
 it('waiter sees a redacted split bill summary without per-bill amounts or controls', async () => {

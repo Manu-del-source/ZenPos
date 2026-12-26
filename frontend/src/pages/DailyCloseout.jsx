@@ -16,7 +16,7 @@ const money = (value, currency) => value === '' || value == null
 
 const totalsFields = [
   ['opening_cash', 'Opening floats'], ['cash_sales', 'Cash sales after cards'],
-  ['card_total', 'Card payments declared'],
+  ['card_total', 'Card payments declared'], ['mpesa_total', 'M-Pesa received (not drawer cash)'],
   ['cash_refunds', 'Cash refunds'], ['manual_in', 'Other cash in'],
   ['manual_out', 'Other cash out'], ['cash_drops', 'Cash drops'],
   ['expected_cash', 'Expected cash'], ['counted_cash', 'Counted cash'],
@@ -157,11 +157,12 @@ export default function DailyCloseout() {
           {totalsFields.map(([key, label]) => <div className="rounded-lg border border-[#E4DED3] p-3" key={key}><div className="text-xs text-slate-600">{label}</div><div className="font-bold">{money(report.totals[key], report.currency)}</div></div>)}
         </div>
         <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-sm">
-          <thead><tr>{['Till', 'Cashier', 'Closed at', 'Card', 'Expected', 'Counted', 'Variance', 'Reviewed'].map((head) => <th className="p-2" key={head}>{head}</th>)}</tr></thead>
+          <thead><tr>{['Till', 'Cashier', 'Closed at', 'Card', 'M-Pesa (not cash)', 'Expected', 'Counted', 'Variance', 'Reviewed'].map((head) => <th className="p-2" key={head}>{head}</th>)}</tr></thead>
           <tbody>{report.results.map((row) => <tr key={row.session_id} className="border-t">
             <td className="p-2">{row.till}</td><td className="p-2">{row.opened_by}</td>
             <td className="p-2">{row.closed_at.slice(0, 16).replace('T', ' ')}</td>
             <td className="p-2">{money(row.card_total, row.currency)}</td>
+            <td className="p-2">{money(row.mpesa_total, row.currency)}</td>
             <td className="p-2">{money(row.expected_cash, row.currency)}</td><td className="p-2">{money(row.counted_cash, row.currency)}</td>
             <td className="p-2">{money(row.cash_variance, row.currency)}</td><td className="p-2">{row.reviewed_by || 'Not reviewed'}</td>
           </tr>)}</tbody>
@@ -193,10 +194,10 @@ export default function DailyCloseout() {
             ].map(([label, value]) => <div className="rounded-lg border border-slate-200 bg-white p-3" key={label}><div className="text-xs text-slate-600">{label}</div><div className="font-bold">{value === '' ? 'Open session' : money(value, snapshot.currency)}</div></div>)}
           </div>
           <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-sm">
-            <thead><tr>{['Till', 'Cashier', 'Opened', 'Closed', 'Opening cash', 'Card', 'Expected', 'Counted', 'Variance'].map((label) => <th className="p-2" key={label}>{label}</th>)}</tr></thead>
+            <thead><tr>{['Till', 'Cashier', 'Opened', 'Closed', 'Opening cash', 'Card', 'M-Pesa (not cash)', 'Expected', 'Counted', 'Variance'].map((label) => <th className="p-2" key={label}>{label}</th>)}</tr></thead>
             <tbody>{snapshot.sessions.map((session) => <tr className="border-t border-slate-200" key={session.session_id}>
               <td className="p-2">{session.till}</td><td className="p-2">{session.opened_by}</td><td className="p-2">{session.opened_at}</td><td className="p-2">{session.closed_at}</td>
-              {[session.opening_cash, session.card_total ?? '', session.expected_cash, session.counted_cash, session.cash_variance].map((value, index) => <td className="p-2" key={index}>{value === '' ? '—' : money(value, session.currency)}</td>)}
+              {[session.opening_cash, session.card_total ?? '', session.mpesa_total, session.expected_cash, session.counted_cash, session.cash_variance].map((value, index) => <td className="p-2" key={index}>{value === '' ? '—' : money(value, session.currency)}</td>)}
             </tr>)}</tbody>
           </table></div>
           <div><h4 className="font-semibold">Tax breakdown</h4><ul className="text-sm">{snapshot.tax_breakdown.map((row) => <li key={`${row.name}-${row.rate}`}>{row.name} {row.rate ? `${row.rate}%` : ''}: taxable {money(row.taxable_sales, snapshot.currency)}, tax {money(row.tax, snapshot.currency)}</li>)}</ul></div>

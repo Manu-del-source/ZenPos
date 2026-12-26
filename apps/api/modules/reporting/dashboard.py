@@ -129,7 +129,7 @@ def overview(view, request):
             amount=Sum("amount"),
         ).order_by().values_list("method", "amount")),
         "unreviewed": payments.filter(
-            manual_mpesa_account__isnull=False, manual_reconciled_at__isnull=True,
+            Payment.manual_confirmation_filter(), manual_reconciled_at__isnull=True,
         ).count(),
         "voids": sales.filter(
             status=Sale.Status.VOIDED, voided_at__gte=start, voided_at__lt=end,
