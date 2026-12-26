@@ -512,7 +512,7 @@ const Catalogue = ({ user = {} }) => {
               ].map(([key,label,type]) => <label key={key} className="block text-xs font-bold text-slate-600">{label}
                 <input readOnly={key === 'barcode' && Boolean(registrationCode)} aria-label={label} required={key === 'name'} type={type}
                   maxLength={key === 'name' ? 255 : key === 'product_type' ? 80 : 64}
-                  placeholder={key === 'product_type' ? 'e.g. Exercise book' : key === 'name' ? 'e.g. Kasuku 48-page exercise book' : undefined}
+                  placeholder={key === 'sku' ? 'Auto-generated if left blank' : key === 'product_type' ? 'e.g. Exercise book' : key === 'name' ? 'e.g. Kasuku 48-page exercise book' : undefined}
                   disabled={saving || unitSaving} className="input mt-2 w-full" value={formData[key]}
                   onChange={e => setFormData(prev => ({ ...prev, [key]: e.target.value }))} />
               </label>)}
@@ -526,6 +526,7 @@ const Catalogue = ({ user = {} }) => {
                 </select>
               </label>)}
             </div>
+            <p className="mt-2 text-xs text-slate-500">Leave SKU blank to generate a unique code when saving. A barcode is separate from the SKU.</p>
             {masterError && <p className="mt-2 text-xs text-amber-800" role="status">{masterError}</p>}
           </section>
           <section className="rounded-xl border border-[#E4DED3] bg-white p-4 sm:p-5">

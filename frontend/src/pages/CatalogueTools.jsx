@@ -70,7 +70,7 @@ export function CatalogueImport({ canExport, onImported }) {
   return (
     <section className="mb-6 space-y-3 rounded-2xl border border-[#E4DED3] bg-white p-4">
       <h2 className="text-lg font-bold">Bulk catalogue import</h2>
-      <p className="text-sm text-slate-600">Import products exported from an existing supermarket system. Save Excel files as CSV UTF-8 and match the downloadable template headers. Validate up to 500 new products per file before creating them; existing products and stock balances are never overwritten.</p>
+      <p className="text-sm text-slate-600">Import products exported from an existing supermarket system. Save Excel files as CSV UTF-8 and match the downloadable template headers. Validate up to 500 new products per file before creating them; existing products and stock balances are never overwritten. Existing SKU codes are preserved; blank SKUs are generated automatically.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => downloadCsv(TEMPLATE, 'zenpos-product-template.csv')}>Download template</button>
         {canExport && <button type="button" className="btn-secondary" disabled={busy} onClick={exportCatalogue}>Export catalogue</button>}

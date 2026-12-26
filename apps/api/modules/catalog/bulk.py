@@ -99,6 +99,7 @@ def validate_rows(rows, organization, request):
     errors = []
     valid = []
     seen = set()
+    seen_skus = set()
     for number, row in rows:
         extra_columns = {
             "unit_abbreviation",
@@ -110,6 +111,11 @@ def validate_rows(rows, organization, request):
         }
         data = {key: value for key, value in row.items() if key not in extra_columns}
         problems = {}
+        sku = row.get("sku", "").casefold()
+        if sku:
+            if sku in seen_skus:
+                problems["sku"] = ["Duplicate SKU in this CSV."]
+            seen_skus.add(sku)
         specs = {}
         if row.get("specifications"):
             try:
@@ -175,7 +181,9 @@ def import_catalogue(source, *, organization, request, dry_run):
             valid, errors = validate_rows(rows, organization, request)
             if errors:
                 return {"dry_run": False, "valid": len(valid), "created": 0, "errors": errors}
-            for serializer in valid:
+            # Reserve explicit legacy codes first, so automatic allocation cannot
+            # take a code supplied by a later CSV row.
+            for serializer in sorted(valid, key=lambda item: not item.validated_data.get("sku")):
                 serializer.save(organization=organization)
             record_audit(
                 action="catalog.csv_imported",

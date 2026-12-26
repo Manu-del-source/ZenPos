@@ -193,3 +193,57 @@ def test_import_invalid_pages_rejected_without_stock_writes(manager_client, orga
     )
     assert response.status_code == 400
     assert not Product.objects.filter(organization=organization).exists()
+
+
+def test_catalogue_generates_sku_and_preserves_it_on_edit(manager_client, organization):
+    payload = {
+        "name": "Kasuku exercise book",
+        "barcode": "00125",
+        "price": "60",
+        "cost_price": "35",
+        "specifications": {"Pages": "48"},
+    }
+    first = manager_client.post("/api/v2/products/", payload, format="json")
+    assert first.status_code == 201, first.data
+    assert first.data["sku"] == "KAS-48P-0001"
+    second = manager_client.post(
+        "/api/v2/products/", {**payload, "barcode": "00126", "sku": ""}, format="json"
+    )
+    assert second.status_code == 201, second.data
+    assert second.data["sku"] == "KAS-48P-0002"
+    url = f"/api/v2/products/{first.data['id']}/"
+    edited = manager_client.patch(url, {"name": "Renamed book", "sku": ""}, format="json")
+    assert edited.status_code == 200, edited.data
+    assert edited.data["sku"] == first.data["sku"]
+    product = Product.objects.get(pk=first.data["id"], organization=organization)
+    assert product.sku_registry_entry.sku == product.sku
+
+
+def test_import_generates_blanks_but_preserves_existing_codes(manager_client, organization):
+    header = "name,barcode,price,cost_price,sku,pages\n"
+    source = header + "Book,001,60,35,,48\nBook,002,60,35,BOO-48P-0001,48\n"
+    preview = submit(manager_client, source)
+    assert preview.status_code == 200, preview.data
+    assert not Product.objects.filter(organization=organization).exists()
+    created = submit(manager_client, source, dry_run=False)
+    assert created.status_code == 200, created.data
+    assert set(Product.objects.filter(organization=organization).values_list("sku", flat=True)) == {
+        "BOO-48P-0001",
+        "BOO-48P-0002",
+    }
+    legacy = submit(manager_client, header + "Pen,003,40,10,legacy-03,\n", dry_run=False)
+    assert legacy.status_code == 200, legacy.data
+    assert Product.objects.get(organization=organization, name="Pen").sku == "legacy-03"
+
+
+def test_import_rejects_duplicate_manual_sku_case_insensitively(manager_client, organization):
+    source = (
+        "name,barcode,price,cost_price,sku\n"
+        "Book,001,60,35,EXISTING-1\n"
+        "Pen,002,30,10,existing-1\n"
+    )
+    for dry_run in (True, False):
+        response = submit(manager_client, source, dry_run=dry_run)
+        assert response.status_code == 400, response.data
+        assert "sku" in response.data["errors"][0]["errors"]
+        assert not Product.objects.filter(organization=organization).exists()

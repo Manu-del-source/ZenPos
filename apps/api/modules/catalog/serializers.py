@@ -9,6 +9,8 @@ from modules.inventory.services import (
     initialize_opening_stock,
 )
 from modules.organizations.models import Organization
+from modules.product_intel.models import ProductSkuRegistry
+from modules.product_intel.sku import allocate_sku, register_product_sku, sku_exists
 
 from .models import (
     Brand,
@@ -237,6 +239,9 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             if field not in attrs:
                 continue
             value = attrs[field]
+            # Blank SKU means the server chooses the code, including on retries.
+            if field == "sku" and not value:
+                continue
             current = getattr(product, field)
             if hasattr(value, "pk") or hasattr(current, "pk"):
                 matches = getattr(value, "pk", value) == getattr(current, "pk", current)
@@ -356,22 +361,43 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
         return clean
 
     def validate_sku(self, value):
-        """Reject case-insensitive duplicates without rewriting legacy SKUs."""
+        """Preserve supplied codes and reject case-insensitive duplicates."""
         value = (value or "").strip()
-        organization_id = getattr(self.request_user, "organization_id", None)
-        if value and organization_id is not None:
-            matches = Product.all_objects.filter(organization_id=organization_id, sku__iexact=value)
-            if self.instance is not None:
-                matches = matches.exclude(pk=self.instance.pk)
+        organization = getattr(self.request_user, "organization", None)
+        if value and organization is not None:
             replay = self._opening_stock_replay(
                 reference=self.initial_data.get("opening_stock_reference"),
-                organization_id=organization_id,
+                organization_id=organization.pk,
             )
+            exclude_id = self.instance.pk if self.instance is not None else None
             if replay is not None:
-                matches = matches.exclude(pk=replay.product_id)
-            if matches.exists():
+                exclude_id = replay.product_id
+            if sku_exists(organization, value, exclude_product_id=exclude_id):
                 raise serializers.ValidationError("This SKU is already used in this organization.")
         return value
+
+    @staticmethod
+    def _allocate_catalogue_sku(organization, attrs, *, instance=None):
+        """Use the scan workspace's sequence, preserving explicitly supplied SKUs."""
+        requested = (attrs.get("sku") or "").strip()
+        if not requested and instance is not None:
+            requested = instance.sku
+        if requested:
+            if sku_exists(
+                organization, requested, exclude_product_id=instance.pk if instance else None
+            ):
+                raise serializers.ValidationError({"sku": "This SKU is already used."})
+            return requested
+        specs = attrs.get("specifications", getattr(instance, "specifications", {}))
+        specs = {key.casefold(): value for key, value in specs.items()}
+        pack = specs.get("pack size") or (
+            f"{specs['pages']}P" if specs.get("pages") else specs.get("size", "")
+        )
+        return allocate_sku(
+            organization=organization,
+            name=attrs.get("name", getattr(instance, "name", "")),
+            pack_size=pack,
+        )
 
     def validate_barcode(self, value):
         organization_id = getattr(self.request_user, "organization_id", None)
@@ -420,11 +446,10 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
         """
         opening_reference = (validated_data.get("opening_stock_reference", "") or "").strip()[:64]
         organization = validated_data.get("organization")
+        # Share the tenant lock with scan registration and bulk import so manual
+        # and generated codes cannot race each other.
+        Organization.objects.select_for_update().get(pk=organization.pk)
         if opening_reference:
-            # Serialize retries before checking for the original movement. The
-            # loser of a concurrent retry therefore sees the committed product
-            # instead of creating a second catalogue row.
-            Organization.objects.select_for_update().get(pk=organization.pk)
             replay = self._opening_stock_replay(
                 reference=opening_reference, organization_id=organization.pk
             )
@@ -438,7 +463,9 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
         opening_reason = validated_data.pop("opening_stock_reason", "") or ""
         validated_data.pop("opening_stock_reference", None)
 
+        validated_data["sku"] = self._allocate_catalogue_sku(organization, validated_data)
         product = super().create(validated_data)
+        register_product_sku(product=product, sku=product.sku)
         self._save_barcode(product, barcode)
 
         if opening_stock is not None and opening_branch is not None:
@@ -464,7 +491,17 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
         """Apply the update and, if the selling price moved, record why."""
         barcode = validated_data.pop("barcode", None)
         old_price = instance.price
+        sync_sku = "sku" in validated_data
+        if sync_sku:
+            Organization.objects.select_for_update().get(pk=instance.organization_id)
+            validated_data["sku"] = self._allocate_catalogue_sku(
+                instance.organization, validated_data, instance=instance
+            )
         product = super().update(instance, validated_data)
+        if sync_sku:
+            ProductSkuRegistry.objects.update_or_create(
+                product=product, defaults={"organization": product.organization, "sku": product.sku}
+            )
         self._save_barcode(product, barcode)
 
         if old_price != product.price:
