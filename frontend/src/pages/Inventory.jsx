@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import api, { apiError } from '../services/api';
 import toast from 'react-hot-toast';
+import { lookupProduct } from '../services/productIntelApi';
 import CatalogueTools from './CatalogueTools';
 import { MapPin, Package, Plus, Pencil, Trash2, ScanLine, Search } from 'lucide-react';
 
@@ -74,6 +75,7 @@ const Catalogue = ({ user = {} }) => {
 
   // Scan-to-inventory: resolve a barcode, then either register the product
   // with its opening stock or record an authorised stock addition.
+  const [registrationCode, setRegistrationCode] = useState('');
   const [scanCode, setScanCode] = useState('');
   const [scanBusy, setScanBusy] = useState(false);
   const [scanResult, setScanResult] = useState(null);
@@ -181,6 +183,7 @@ const Catalogue = ({ user = {} }) => {
   useEffect(() => { fetchProducts(); return () => { productRequest.current += 1; }; }, [searchTerm, page]);
 
   const handleOpenModal = (product = null, prefill = {}) => {
+    setRegistrationCode(prefill.barcode || '');
     setEditingProduct(product);
     setNewUnit(null); setStockEdited(false);
     openingReference.current = newReference();
@@ -203,7 +206,7 @@ const Catalogue = ({ user = {} }) => {
     setSaving(true);
     try {
       const payload = {
-        name: formData.name.trim(), sku: formData.sku.trim(), barcode: formData.barcode.trim(),
+        name: formData.name.trim(), sku: formData.sku.trim(), barcode: registrationCode || formData.barcode.trim(),
         price: Number(formData.price), cost_price: Number(formData.cost_price),
         low_stock_threshold: Number(formData.low_stock_threshold),
         track_inventory: formData.track_inventory, is_active: formData.is_active,
@@ -236,6 +239,7 @@ const Catalogue = ({ user = {} }) => {
       }
 
       toast.success(editingProduct ? 'Product updated' : (payload.opening_stock ? 'Product and opening stock recorded' : 'Product created'));
+      if (registrationCode) { setScanCode(''); setScanResult(null); }
       setShowModal(false);
       if (page !== 1 && !editingProduct) setPage(1); else await fetchProducts();
     } catch (err) {
@@ -257,7 +261,7 @@ const Catalogue = ({ user = {} }) => {
   const handleScan = async (event) => {
     event?.preventDefault?.();
     const code = scanCode.trim();
-    if (!code || scanBusy) return;
+    if (!code || scanBusy || addBusy) return;
     setScanBusy(true); setScanResult(null); setAddQuantity(''); setAddReason('');
     try {
       const { data } = await api.get('/products/search/', {
@@ -270,10 +274,31 @@ const Catalogue = ({ user = {} }) => {
     } finally { setScanBusy(false); }
   };
 
-  const registerScannedProduct = () => {
-    const code = scanResult?.missing || scanCode.trim();
-    setScanResult(null);
-    handleOpenModal(null, { barcode: code });
+  const registerScannedProduct = async (useLookup) => {
+    const code = scanResult?.missing;
+    if (!code || scanBusy || !canCreateProducts) return;
+    if (!useLookup) {
+      handleOpenModal(null, { barcode: code });
+      return;
+    }
+    setScanBusy(true);
+    try {
+      const { data } = await lookupProduct({ barcode: code, barcode_format: '', branch: stockBranch || null });
+      if (data.status === 'existing') {
+        // Recheck the local record for branch-specific stock before receiving.
+        await handleScan();
+        return;
+      }
+      if (data.status !== 'new') {
+        toast.error('Could not confirm this barcode. Scan again.');
+        return;
+      }
+      const name = data.suggestion?.name || '';
+      if (!name) toast('No product name found. Enter the details manually.');
+      handleOpenModal(null, { barcode: code, name });
+    } catch (err) {
+      toast.error(apiError(err, 'Lookup failed. Retry or enter details manually.'));
+    } finally { setScanBusy(false); }
   };
 
   const recordScannedStock = async () => {
@@ -308,7 +333,7 @@ const Catalogue = ({ user = {} }) => {
           <p className="text-slate-500 text-sm">{canManageProducts ? 'Manage products, pricing and stock levels.' : 'View product names, selling prices and available stock.'}</p></div>
         <div className="flex items-center gap-2 flex-wrap">
           <a href="/scan-workspace?tab=lookup" className="btn-secondary flex items-center">Scan workspace</a>
-          {canCreateProducts && <button onClick={() => handleOpenModal()} className="btn-primary flex items-center">
+          {canCreateProducts && <button disabled={scanBusy} onClick={() => handleOpenModal()} className="btn-primary flex items-center">
             <Plus size={18} className="mr-2" /> Add product
           </button>}
         </div>
@@ -319,7 +344,7 @@ const Catalogue = ({ user = {} }) => {
           <div>
             <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider"><ScanLine size={16} /> Scan to inventory</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Scan a barcode to register the product with opening stock, or to record stock received at a branch.
+              Scan or type a barcode and press Enter. For new items, type the details or look them up.
               Stock added after registration is recorded with Goods Receiving or an authorised stock adjustment.
             </p>
           </div>
@@ -330,7 +355,7 @@ const Catalogue = ({ user = {} }) => {
         </div>
         {branches.length > 1 && <label className="mt-3 block text-xs font-bold text-slate-600">
           Stock branch
-          <select aria-label="Stock branch" className="input mt-1 w-full" value={stockBranch}
+          <select aria-label="Stock branch" disabled={scanBusy || addBusy} className="input mt-1 w-full" value={stockBranch}
             onChange={(e) => { setStockBranch(e.target.value); setScanResult(null); }}>
             <option value="">Choose the branch</option>
             {branches.map((row) => <option key={row.id} value={row.id}>{row.name} ({row.code})</option>)}
@@ -339,23 +364,27 @@ const Catalogue = ({ user = {} }) => {
         {/* Not a <form>: the product modal owns the page's form, and a nested
             form would make Enter ambiguous. Enter in the scan box is handled here. */}
         <div className="mt-3 flex flex-wrap gap-2">
-          <input aria-label="Scan barcode" className="input min-w-[220px] flex-1" value={scanCode}
+          <input aria-label="Scan barcode" disabled={scanBusy || addBusy} className="input min-w-[220px] flex-1" value={scanCode}
             placeholder="Scan or type a barcode"
             onChange={(e) => { setScanCode(e.target.value); setScanResult(null); }}
             onKeyDown={(e) => { if (e.key === 'Enter') handleScan(e); }} />
-          <button type="button" className="btn-primary" disabled={scanBusy || !scanCode.trim()} onClick={handleScan}>
+          <button type="button" className="btn-primary" disabled={scanBusy || addBusy || !scanCode.trim()} onClick={handleScan}>
             {scanBusy ? 'Looking up…' : 'Scan'}
           </button>
         </div>
         {scanResult?.missing && <div role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
           <p className="font-bold">Not in the catalogue: {scanResult.missing}</p>
-          <p className="mt-1 text-slate-600">Register it once, with its opening stock at a branch.</p>
-          {canCreateProducts && <button type="button" className="btn-secondary mt-2" onClick={registerScannedProduct}>
-            Register with opening stock
-          </button>}
+          {canCreateProducts && <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className="btn-primary" disabled={scanBusy} onClick={() => registerScannedProduct(false)}>
+              Enter details manually
+            </button>
+            <button type="button" className="btn-secondary" disabled={scanBusy} onClick={() => registerScannedProduct(true)}>
+              Look up product details
+            </button>
+          </div>}
         </div>}
         {scanResult?.product && <div role="status" className="mt-3 rounded-xl border border-[#E4DED3] p-3 text-sm">
-          <p className="font-bold">{scanResult.product.name}</p>
+          <p className="font-bold">{scanResult.product.name} · {scanResult.barcode}</p>
           <p className="mt-1 text-slate-600">
             {scanResult.product.stock_level} {scanResult.product.unit_abbreviation || 'units'} on hand
             {stockBranchName ? ` · ${stockBranchName}` : ''}
@@ -414,12 +443,13 @@ const Catalogue = ({ user = {} }) => {
         <h3 className="text-2xl font-black mb-8 text-white tracking-tighter uppercase italic">{editingProduct ? 'Update Stock Item' : 'New Inventory Record'}</h3>
         <form onSubmit={handleSubmit} className="space-y-5">
           {[
-            ['name','Part Name','text'], ['sku','SKU','text'], ['barcode','Primary barcode','text'], ['price','Selling Price','number'],
+            ['name','Product name','text'], ['sku','SKU','text'], ['barcode','Primary barcode','text'], ['price','Selling Price','number'],
             ...(canUpdateProducts || canCreateProducts ? [['cost_price','Cost Price','number']] : []),
             ...(canAdjustInventory && !editingProduct ? [['stock_level','Opening Stock','number']] : []),
             ['low_stock_threshold','Low Stock Alert','number'],
           ].map(([key,label,type]) => <div key={key}><label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">{label}</label>
-            <input aria-label={label} required={['name','price','cost_price'].includes(key)} type={type} min={type === 'number' ? '0' : undefined}
+            {key === 'barcode' && registrationCode && <p className="text-sm">Linked to this scan. Verify the product details before saving.</p>}
+            <input readOnly={key === 'barcode' && Boolean(registrationCode)} aria-label={label} required={['name','price','cost_price'].includes(key)} type={type} min={type === 'number' ? '0' : undefined}
               step={['price','cost_price'].includes(key) ? '0.01' : undefined} disabled={saving || unitSaving}
               className="w-full rounded-xl border border-[#E4DED3] bg-white p-3.5 text-[#171715] outline-none focus:border-[#FF5938]"
               value={formData[key]} onChange={(e) => {
