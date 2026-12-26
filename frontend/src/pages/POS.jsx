@@ -2,17 +2,15 @@ import { isLocalTill } from '../services/localTill';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, Banknote, CheckCircle2, ChevronLeft, CloudOff, Keyboard, Minus,
-  Package, Plus, Printer, RefreshCw, ScanBarcode, ShoppingBag, Smartphone, Store, Trash2, Wallet, X,
+  Package, Plus, RefreshCw, ScanBarcode, ShoppingBag, Smartphone, Store, Trash2, Wallet, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import qz from 'qz-tray';
+import { printerScope, printSaleReceipt } from '../services/receiptPrinting';
 import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
 import RegisterActions, { RegisterDialog } from '../components/RegisterActions';
 import { heldKey } from '../lib/heldSales';
 import './Register.css';
-import ReceiptPrinter from '../components/ReceiptPrinter';
-import SaleReceipt from '../components/SaleReceipt';
 import ManualMpesaPayment from '../components/ManualMpesaPayment';
 import PhoneScannerModal from '../components/PhoneScannerModal';
 import { ackScanEvent, fetchPendingScans, listScannerSessions, rowsOf } from '../services/scannerApi';
@@ -43,7 +41,7 @@ const Shortcuts = ({ open, onClose }) => {
     ['Enter', 'Add barcode or review sale if empty'],
     ['F3', 'Take cash payment'],
     ['F4', 'Open M-Pesa payment'],
-    ['F8', 'Open checkout, confirm payment or print a saved receipt'],
+    ['F8', 'Open checkout or confirm payment'],
     ['Esc', 'Go back one step'],
   ];
   return (
@@ -179,17 +177,11 @@ export default function POS({ registerBar } = {}) {
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [outcome, setOutcome] = useState(null);
-  const [receiptStage, setReceiptStage] = useState('idle');
-  const [receiptError, setReceiptError] = useState('');
-  const [printerNames, setPrinterNames] = useState([]);
-  const [selectedPrinter, setSelectedPrinter] = useState('');
-  const [paper, setPaper] = useState('80mm');
-  const [printerDiscoveryBusy, setPrinterDiscoveryBusy] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showPhoneScanner, setShowPhoneScanner] = useState(false);
   const [phoneSession, setPhoneSession] = useState(null);
   const [lastChangeDue, setLastChangeDue] = useState(null);
-  const [confirmationDuration, setConfirmationDuration] = useState(3000);
+  const confirmationDuration = 3000;
   const [confirmationVisible, setConfirmationVisible] = useState(false);
 
   const searchRef = useRef(null);
@@ -246,25 +238,6 @@ export default function POS({ registerBar } = {}) {
     }
   }, []);
 
-  const triggerPrint = useCallback((saleId) => {
-    // Automatic printing is best-effort: failures never reverse the sale.
-    if (!saleId) return;
-    try {
-      if (!qz.websocket.isActive()) qz.websocket.connect().catch(() => {});
-    } catch {}
-  }, []);
-
-  const dismissConfirmation = useCallback(() => {
-    if (confirmationTimer.current) {
-      clearTimeout(confirmationTimer.current);
-      confirmationTimer.current = null;
-    }
-    setConfirmationVisible(false);
-    setOutcome(null);
-    setStep('sale');
-    searchRef.current?.focus();
-  }, []);
-
   const resetSale = useCallback(() => {
     stopPolling();
     if (confirmationTimer.current) {
@@ -285,12 +258,42 @@ export default function POS({ registerBar } = {}) {
     setPhone('');
     setMethod('');
     setOutcome(null);
-    setReceiptStage('idle');
-    setReceiptError('');
     setStatusMessage('');
+    setConfirmationVisible(false);
+    paymentOrigin.current = 'sale';
     setStep('sale');
     searchRef.current?.focus();
   }, [clearCart, stopPolling]);
+
+  const dismissConfirmation = resetSale;
+  const completeSale = useCallback((result) => {
+    stopPolling();
+    writeDraft(null);
+    clientRef.current = null;
+    saleRef.current = null;
+    setLastChangeDue(result.method === 'CASH' ? result.change : null);
+    setOutcome(result);
+    setConfirmationVisible(true);
+    setStep('done');
+    clearCart();
+    setStatusMessage('');
+    if (confirmationTimer.current) clearTimeout(confirmationTimer.current);
+    confirmationTimer.current = setTimeout(() => {
+      if (mounted.current) resetSale();
+    }, confirmationDuration);
+  }, [clearCart, resetSale, stopPolling, confirmationDuration]);
+
+  // Use the authenticated profile and current till, including recovered sales.
+  useEffect(() => {
+    if (outcome?.status !== 'paid' || !outcome.saleId || !me) return;
+    const scope = printerScope(me, branchId, till);
+    if (!scope) return;
+    void printSaleReceipt(scope, outcome.saleId).then(job => {
+      if (job.status === 'failed' || job.status === 'unknown') {
+        toast.error('Receipt not confirmed. Check the printer or sales history. Do not charge again.');
+      }
+    }).catch(() => toast.error('Receipt printing unavailable. Sale remains saved.'));
+  }, [outcome, me, branchId, till]);
 
   // --- initial data ------------------------------------------------------
   useEffect(() => {
@@ -313,6 +316,7 @@ export default function POS({ registerBar } = {}) {
     return () => {
       mounted.current = false;
       stopPolling();
+      clearTimeout(confirmationTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -396,15 +400,7 @@ export default function POS({ registerBar } = {}) {
           method: data.manual_confirmation ? 'MANUAL_MPESA' : 'MPESA',
           reference: data.provider_reference,
         };
-        setLastChangeDue(null);
-        setConfirmationVisible(true);
-        setOutcome(mpesaOutcome);
-        triggerPrint(mpesaOutcome.saleId);
-        clearCart();
-        if (confirmationTimer.current) clearTimeout(confirmationTimer.current);
-        confirmationTimer.current = setTimeout(() => {
-          if (mounted.current) { setConfirmationVisible(false); setOutcome(null); searchRef.current?.focus(); }
-        }, confirmationDuration);
+        completeSale(mpesaOutcome);
         return;
       }
 
@@ -442,7 +438,7 @@ export default function POS({ registerBar } = {}) {
         message: apiError(error, 'Could not read the payment status. Check the connection and try again.'),
       });
     }
-  }, [clearCart]);
+  }, [completeSale]);
 
   // Resume an unfinished sale after a refresh: the sale and its payment exist
   // on the server, so the till must pick the thread back up rather than start
@@ -764,16 +760,7 @@ export default function POS({ registerBar } = {}) {
     clientRef.current = null;
     saleRef.current = null;
     const queuedOutcome = { status: 'queued', total, method: 'CASH', cashReceived: cash, change, reference };
-    setLastChangeDue(change);
-    setConfirmationVisible(true);
-    setOutcome(queuedOutcome);
-    triggerPrint('');
-    clearCart();
-    setStatusMessage('');
-    if (confirmationTimer.current) clearTimeout(confirmationTimer.current);
-    confirmationTimer.current = setTimeout(() => {
-      if (mounted.current) { setConfirmationVisible(false); setOutcome(null); searchRef.current?.focus(); }
-    }, confirmationDuration);
+    completeSale(queuedOutcome);
   };
 
   const payCash = async () => {
@@ -798,16 +785,7 @@ export default function POS({ registerBar } = {}) {
         cashReceived: cash,
         change: Math.max(0, cash - Number(sale.total_amount || total)),
       };
-      setLastChangeDue(cashOutcome.change);
-      setConfirmationVisible(true);
-      setOutcome(cashOutcome);
-      triggerPrint(cashOutcome.saleId);
-      clearCart();
-      setStatusMessage('');
-      if (confirmationTimer.current) clearTimeout(confirmationTimer.current);
-      confirmationTimer.current = setTimeout(() => {
-        if (mounted.current) { setConfirmationVisible(false); setOutcome(null); searchRef.current?.focus(); }
-      }, confirmationDuration);
+      completeSale(cashOutcome);
     } catch (error) {
       if (!error?.response) {
         // No answer from the server at all: queue it, and if the connection
@@ -973,52 +951,6 @@ export default function POS({ registerBar } = {}) {
     }
   };
 
-  const discoverReceiptPrinters = async () => {
-    setPrinterDiscoveryBusy(true);
-    setReceiptStage('idle');
-    setReceiptError('');
-    try {
-      if (!qz.websocket.isActive()) await qz.websocket.connect();
-      const printers = await qz.printers.find();
-      setPrinterNames(printers);
-      setSelectedPrinter((current) => current && printers.includes(current) ? current : (printers[0] || ''));
-      if (!printers.length) toast.error('No printers found. Connect the USB printer, install its OS driver, then try again.');
-      else toast.success(`Found ${printers.length} printer${printers.length === 1 ? '' : 's'}.`);
-    } catch (error) {
-      const message = error?.message || 'Could not connect to the local print service. Install and open QZ Tray on this till, then retry.';
-      setReceiptError(message);
-      setReceiptStage('error');
-      toast.error(message);
-    } finally {
-      setPrinterDiscoveryBusy(false);
-    }
-  };
-
-  const printReceipt = async () => {
-    if (!outcome?.saleId || printerDiscoveryBusy || receiptStage === 'processing' || receiptStage === 'printing') return;
-    if (!selectedPrinter) {
-      toast.error('Connect the local print service and select a printer first.');
-      return;
-    }
-    setReceiptError('');
-    setReceiptStage('processing');
-    try {
-      const { data: receiptHtml } = await api.get(`/sales/${outcome.saleId}/receipt/?paper=${paper}`, { responseType: 'text' });
-      if (typeof receiptHtml !== 'string' || !receiptHtml.trim()) throw new Error('The receipt service returned an empty receipt.');
-      if (!qz.websocket.isActive()) await qz.websocket.connect();
-      const config = qz.configs.create(selectedPrinter, { units: 'mm', size: { width: paper === '58mm' ? 58 : 80, height: 200 }, margins: 0 });
-      setReceiptStage('printing');
-      await qz.print(config, [{ type: 'pixel', format: 'html', flavor: 'plain', data: receiptHtml }]);
-      setReceiptStage('ready');
-      toast.success(`Receipt sent to ${selectedPrinter}.`);
-    } catch (error) {
-      const message = error?.message || apiError(error, 'Direct printing failed. Check QZ Tray, the selected printer and its driver.');
-      setReceiptError(message);
-      setReceiptStage('error');
-      toast.error(message);
-    }
-  };
-
   const showPayment = () => {
     if (step !== 'payment') paymentOrigin.current = step;
     setStep('payment');
@@ -1105,16 +1037,7 @@ export default function POS({ registerBar } = {}) {
       status: 'paid', saleId: payment.sale, saleNumber: payment.sale_number,
       total: Number(payment.amount), method: 'MANUAL_MPESA', reference: payment.provider_reference,
     };
-    setLastChangeDue(null);
-    setConfirmationVisible(true);
-    setOutcome(manualOutcome);
-    triggerPrint(manualOutcome.saleId);
-    setStatusMessage('');
-    clearCart();
-    if (confirmationTimer.current) clearTimeout(confirmationTimer.current);
-    confirmationTimer.current = setTimeout(() => {
-      if (mounted.current) { setConfirmationVisible(false); setOutcome(null); searchRef.current?.focus(); }
-    }, confirmationDuration);
+    completeSale(manualOutcome);
   };
 
   const beginCheckout = () => {
@@ -1142,6 +1065,18 @@ export default function POS({ registerBar } = {}) {
         event.preventDefault();
         return;
       }
+      if (confirmationVisible) {
+        if (event.key === 'Enter' && !event.target?.closest?.('button, a, summary')) {
+          event.preventDefault();
+          dismissConfirmation();
+        } else if (event.key === 'F2') {
+          event.preventDefault();
+          dismissConfirmation();
+        } else if (['F3', 'F4', 'F8', 'Escape'].includes(event.key)) {
+          event.preventDefault();
+        }
+        return;
+      }
       if (event.key === 'F1') {
         event.preventDefault();
         setShowShortcuts((open) => !open);
@@ -1150,7 +1085,6 @@ export default function POS({ registerBar } = {}) {
       if (event.key === 'F2') {
         event.preventDefault();
         if (saleRef.current) { toast.error('Resolve or void the saved M-Pesa sale before scanning again.'); return; }
-        if (confirmationVisible) { dismissConfirmation(); return; }
         setStep('sale');
         searchRef.current?.focus();
         searchRef.current?.select();
@@ -1183,8 +1117,6 @@ export default function POS({ registerBar } = {}) {
         }
         if (event.key === 'F3' && method !== 'CASH') { event.preventDefault(); enterCash(); }
         if (event.key === 'F4' && method !== 'MPESA') { event.preventDefault(); enterMpesa(); }
-      } else if (confirmationVisible) {
-        if (event.key === 'Enter' && !event.target?.closest?.('button, a, summary')) { event.preventDefault(); dismissConfirmation(); }
       }
     };
 
@@ -1193,7 +1125,7 @@ export default function POS({ registerBar } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, cart, choice, searchTerm, method, outcome, showShortcuts, cashReceived, cash, total, busy, phone,
     me, branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError, needsShift,
-    selectedPrinter, paper, receiptStage, printerDiscoveryBusy]);
+    confirmationVisible, dismissConfirmation]);
 
   useEffect(() => {
     if (step === 'sale' && branchId && me) searchRef.current?.focus();

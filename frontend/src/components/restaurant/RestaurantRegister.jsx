@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { ArrowRight, ReceiptText, ScanBarcode, Store, Utensils } from 'lucide-react';
 import api from '../../services/api';
+import toast from 'react-hot-toast';
+import { printerScope, printSaleReceipt } from '../../services/receiptPrinting';
 import { hasPermission, orderName } from '../../lib/restaurantAccess';
 import { checkoutTills } from '../../lib/station';
 import RestaurantBilling from './RestaurantBilling';
@@ -133,6 +135,35 @@ function ScannedBill({ slip, workspace, user, reset }) {
   const problem = feed.error || (!matches ? 'Bill unavailable. Check the number and confirm the order was served here.' :
     changed ? 'This order changed. Ask the waiter for a new bill.' : '');
   const paid = matches && order.billing.status === 'PAID';
+  const observedUnpaid = useRef(false);
+  const [confirmation, setConfirmation] = useState(false);
+  useEffect(() => {
+    if (!matches || problem || feed.loading) return undefined;
+    if (!paid) { observedUnpaid.current = true; return undefined; }
+    if (!observedUnpaid.current) return undefined; // historical paid bills must not auto-print
+    observedUnpaid.current = false;
+    setConfirmation(true);
+    const saleIds = order.billing.split ? (order.billing.bills || []).map(bill => bill.billing?.sale_id) : [order.billing.sale_id];
+    for (const id of saleIds.filter(Boolean)) {
+      // Use the saved sale's actual till, not an assumed workstation.
+      void api.get('/sales/' + id + '/').then(({ data }) =>
+        printSaleReceipt(printerScope(user, data.branch, data.till), id)
+      ).then(job => {
+        if (['failed', 'unknown'].includes(job.status)) toast.error('Receipt not confirmed. Sale remains saved.');
+      }).catch(() => toast.error('Receipt printing unavailable. Sale remains saved.'));
+    }
+    return undefined;
+  }, [matches, paid, problem, feed.loading, order, user]);
+  useEffect(() => {
+    if (!confirmation) return undefined;
+    const timer = setTimeout(reset, 3000);
+    return () => clearTimeout(timer);
+  }, [confirmation]);
+  if (confirmation) return <section className="panel p-5 text-center" role="status">
+    <h2 className="text-xl font-bold">Sale completed</h2>
+    <p>KES {amount(order?.total_amount)}</p>
+    <button className="btn-primary mt-3" type="button" onClick={reset}>Next bill</button>
+  </section>;
 
   return <>
     <div className="rt-controls">
