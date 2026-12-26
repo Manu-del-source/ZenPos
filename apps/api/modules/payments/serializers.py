@@ -30,12 +30,19 @@ class PaymentSerializer(serializers.ModelSerializer):
     attempts = PaymentAttemptSerializer(many=True, read_only=True)
     sale_number = serializers.ReadOnlyField(source="sale.sale_number")
     manual_confirmation = serializers.SerializerMethodField()
-    manual_shortcode = serializers.ReadOnlyField(source="manual_mpesa_account.shortcode")
+    manual_shortcode = serializers.ReadOnlyField(
+        source="manual_mpesa_account.shortcode", allow_null=True,
+    )
+    transaction_reference = serializers.ReadOnlyField(source="provider_reference")
     received_by_name = serializers.ReadOnlyField(source="received_by.username")
+    branch = serializers.ReadOnlyField(source="sale.branch_id")
     branch_name = serializers.ReadOnlyField(source="sale.branch.name")
+    till = serializers.ReadOnlyField(source="sale.till_id")
+    shift = serializers.ReadOnlyField(source="sale.cash_session_id")
+    cash_session = serializers.ReadOnlyField(source="sale.cash_session_id")
 
     def get_manual_confirmation(self, payment):
-        return payment.manual_mpesa_account_id is not None
+        return payment.is_manual_confirmation
 
     class Meta:
         model = Payment
@@ -47,10 +54,16 @@ class PaymentSerializer(serializers.ModelSerializer):
             "amount",
             "currency",
             "status",
+            "source",
             "provider_reference",
+            "transaction_reference",
             "received_by",
             "received_by_name",
+            "branch",
             "branch_name",
+            "till",
+            "shift",
+            "cash_session",
             "manual_confirmation",
             "manual_shortcode",
             "manual_reconciled_at",
@@ -158,6 +171,14 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
         outstanding = outstanding_for(sale)
         if outstanding <= 0:
             raise serializers.ValidationError({"sale": "This sale is already fully paid."})
+        if (
+            method == Payment.Method.MPESA and is_restaurant_bill
+            and sale.payment_method == Sale.PaymentMethod.MPESA
+            and outstanding != outstanding.to_integral_value()
+        ):
+            raise serializers.ValidationError(
+                {"sale": "STK requires a whole-shilling restaurant bill. Use manual M-Pesa."}
+            )
 
         leg_amount = attrs.get("amount") or outstanding
         if leg_amount > outstanding:
@@ -211,33 +232,67 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
             amount=amount,
             status=validated_data.get("status", Payment.Status.PENDING),
             received_by=validated_data.get("received_by"),
+            source=Payment.Source.API if validated_data["method"] == Payment.Method.MPESA else "",
         )
 
+
+def normalize_manual_reference(value):
+    reference = (value or "").strip().upper()
+    if reference and not re.fullmatch(r"(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{8,20}", reference):
+        raise serializers.ValidationError("Enter the M-Pesa receipt code, not a phone number.")
+    return reference
 
 
 class ManualMpesaSerializer(serializers.Serializer):
     sale = serializers.IntegerField(min_value=1)
-    account = serializers.IntegerField(min_value=1)
-    receipt = serializers.CharField(max_length=20)
+    account = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    receipt = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, allow_null=True,
+    )
+    transaction_reference = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, allow_null=True, write_only=True,
+    )
+    reference = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, allow_null=True, write_only=True,
+    )
     amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0.01"))
-    confirmed = serializers.BooleanField()
+    confirmed = serializers.BooleanField(required=False)
 
     def validate_receipt(self, value):
-        receipt = value.strip().upper()
-        if not re.fullmatch(r"(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{8,20}", receipt):
-            raise serializers.ValidationError("Enter the M-Pesa receipt code, not a phone number.")
-        return receipt
+        return normalize_manual_reference(value)
+
+    def validate_transaction_reference(self, value):
+        return normalize_manual_reference(value)
+
+    def validate_reference(self, value):
+        return normalize_manual_reference(value)
+
+    def validate(self, attrs):
+        references = {
+            attrs.get(key) for key in ("receipt", "transaction_reference", "reference")
+            if attrs.get(key)
+        }
+        if len(references) > 1:
+            raise serializers.ValidationError({"receipt": "Use one M-Pesa transaction reference."})
+        attrs["receipt"] = next(iter(references), "")
+        return attrs
 
     def validate_confirmed(self, value):
+        # Old clients can still send true; checkout no longer requires this field.
         if not value:
-            raise serializers.ValidationError("Confirm the merchant-side transaction first.")
+            raise serializers.ValidationError("Do not submit a payment marked unconfirmed.")
         return value
 
 
 class ManualMpesaReviewSerializer(serializers.Serializer):
-    receipt = serializers.CharField(max_length=20)
+    receipt = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, allow_null=True,
+    )
     amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0.01"))
     confirmed = serializers.BooleanField()
+
+    def validate_receipt(self, value):
+        return normalize_manual_reference(value)
 
     def validate_confirmed(self, value):
         if not value:

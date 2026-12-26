@@ -5,9 +5,12 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from django.db.models import DecimalField, Q, Sum, Value
+from django.db.models import DecimalField, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from rest_framework.exceptions import ValidationError
+
+from modules.payments.models import Payment
+from modules.sales.models import Sale
 
 from .models import CashMovement
 
@@ -24,9 +27,10 @@ MOVEMENT_FILTERS = {
     ),
     "cash_drops": Q(movements__movement_type=CashMovement.Type.CASH_DROP),
 }
+MPESA_FIELDS = ("mpesa_total",)
 COLUMNS = (
     "session_id", "branch", "till", "opened_by", "closed_by", "opened_at", "closed_at",
-    "currency", *MONEY_FIELDS, *MOVEMENT_FILTERS, "reviewed_by", "reviewed_at",
+    "currency", *MONEY_FIELDS, *MOVEMENT_FILTERS, *MPESA_FIELDS, "reviewed_by", "reviewed_at",
 )
 
 
@@ -46,6 +50,12 @@ def day_bounds(day, zone):
 
 
 def annotate_movements(sessions):
+    mpesa = (
+        Payment.objects.filter(
+            sale__cash_session_id=OuterRef("pk"), sale__status=Sale.Status.COMPLETED,
+            method=Payment.Method.MPESA, status=Payment.Status.COMPLETED,
+        ).order_by().values("sale__cash_session_id").annotate(total=Sum("amount")).values("total")
+    )
     return sessions.annotate(
         **{
             key: Coalesce(
@@ -54,14 +64,22 @@ def annotate_movements(sessions):
                 output_field=DecimalField(max_digits=18, decimal_places=2),
             )
             for key, condition in MOVEMENT_FILTERS.items()
-        }
+        },
+        mpesa_total=Coalesce(
+            Subquery(mpesa), Value(Decimal("0.00")),
+            output_field=DecimalField(max_digits=18, decimal_places=2),
+        ),
     )
 
 
 def session_row(session):
     zone = organization_zone(session.organization)
-    fields = {key: getattr(session, key) for key in (*MONEY_FIELDS, *MOVEMENT_FILTERS)}
+    fields = {
+        key: getattr(session, key) for key in (*MONEY_FIELDS, *MOVEMENT_FILTERS, *MPESA_FIELDS)
+    }
     fields["cash_sales"] -= fields["card_total"]
+    for key in (*MOVEMENT_FILTERS, *MPESA_FIELDS):
+        fields[key] = fields[key].quantize(Decimal("0.01"))
     return {
         "session_id": str(session.pk),
         "branch": session.branch.name,
@@ -79,11 +97,11 @@ def session_row(session):
 
 
 def report_summary(sessions):
-    keys = (*MONEY_FIELDS, *MOVEMENT_FILTERS)
+    keys = (*MONEY_FIELDS, *MOVEMENT_FILTERS, *MPESA_FIELDS)
     totals = sessions.aggregate(**{f"total_{key}": Sum(key) for key in keys})
     values = {key: totals[f"total_{key}"] or Decimal("0.00") for key in keys}
     values["cash_sales"] -= values["card_total"]
-    return {key: str(value) for key, value in values.items()}
+    return {key: str(value.quantize(Decimal("0.01"))) for key, value in values.items()}
 
 
 def spreadsheet_text(value):

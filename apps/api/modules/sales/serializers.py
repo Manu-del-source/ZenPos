@@ -945,6 +945,7 @@ class RestaurantCheckoutSerializer(serializers.Serializer):
     payment_method = serializers.ChoiceField(
         choices=(Sale.PaymentMethod.CASH, Sale.PaymentMethod.MPESA, Sale.PaymentMethod.SPLIT)
     )
+    manual_confirmation = serializers.BooleanField(required=False, default=False)
     cash_received = serializers.DecimalField(
         max_digits=14, decimal_places=2, min_value=Decimal("0"), required=False
     )
@@ -961,6 +962,10 @@ class RestaurantCheckoutSerializer(serializers.Serializer):
             or not till.is_active
         ):
             raise serializers.ValidationError({"till": "Choose an active till at this branch."})
+        if attrs["manual_confirmation"] and attrs["payment_method"] != Sale.PaymentMethod.MPESA:
+            raise serializers.ValidationError(
+                {"manual_confirmation": "Manual confirmation is only available for M-Pesa."}
+            )
         if attrs["payment_method"] == Sale.PaymentMethod.CASH:
             if attrs.get("cash_received", Decimal("-1")) < total:
                 raise serializers.ValidationError(
@@ -973,9 +978,9 @@ class RestaurantCheckoutSerializer(serializers.Serializer):
                 )
         elif "cash_received" in attrs:
             raise serializers.ValidationError({"cash_received": "Do not enter cash for M-Pesa."})
-        elif total != total.to_integral_value():
+        elif not attrs["manual_confirmation"] and total != total.to_integral_value():
             raise serializers.ValidationError(
-                {"payment_method": "M-Pesa requires a whole-shilling total. Use cash."}
+                {"payment_method": "STK requires whole shillings. Use cash or manual M-Pesa."}
             )
         return attrs
 

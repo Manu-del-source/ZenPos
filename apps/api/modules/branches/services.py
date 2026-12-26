@@ -29,6 +29,18 @@ def _money(value: Decimal) -> Decimal:
     return Decimal(value).quantize(MONEY_QUANTUM)
 
 
+def session_mpesa_total(session: CashSession) -> Decimal:
+    """Completed M-Pesa for this shift, separate from physical drawer cash."""
+    from modules.payments.models import Payment
+    from modules.sales.models import Sale
+
+    total = Payment.objects.filter(
+        sale__cash_session=session, sale__status=Sale.Status.COMPLETED,
+        method=Payment.Method.MPESA, status=Payment.Status.COMPLETED,
+    ).aggregate(total=Sum("amount"))["total"]
+    return _money(total or Decimal("0"))
+
+
 @transaction.atomic
 def open_cash_session(*, till: Till, actor, opening_cash: Decimal, request=None) -> CashSession:
     """Open a cash session at ``till`` for ``actor``.
@@ -317,6 +329,7 @@ def reconciliation_for(session: CashSession) -> dict:
         "opened_by": session.opened_by.get_username(),
         "opening_cash": str(session.opening_cash),
         **{key: str(value) for key, value in totals.items() if key != "expected_cash"},
+        "mpesa_total": str(session_mpesa_total(session)),
         "expected_cash": str(totals["expected_cash"]),
         "movement_counts": movement_counts,
         "created_at": session.created_at,

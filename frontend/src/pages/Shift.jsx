@@ -279,9 +279,15 @@ export default function Shift({ user = {} }) {
               <h2 className="text-xl font-bold text-[#171715]">{selectedTill.branch_name} · {selectedTill.name}</h2>
               <p className="mt-1 text-sm text-slate-600">Opened {ownOpenSession.opened_at ? new Date(ownOpenSession.opened_at).toLocaleString() : ''}</p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-              <p className="text-xs text-slate-600">Opening float</p>
-              <p className="mt-1 text-xl font-black text-[#171715]">KES {money(ownOpenSession.opening_cash)}</p>
+            <div className="flex flex-wrap gap-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <p className="text-xs text-slate-600">Opening float</p>
+                <p className="mt-1 text-xl font-black text-[#171715]">KES {money(ownOpenSession.opening_cash)}</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <p className="text-xs text-slate-600">M-Pesa received (not drawer cash)</p>
+                <p className="mt-1 text-xl font-black text-emerald-800">KES {money(ownOpenSession.mpesa_total)}</p>
+              </div>
             </div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
@@ -355,6 +361,7 @@ export default function Shift({ user = {} }) {
           <div className="flex items-center gap-3"><CheckCircle2 size={22} className="text-emerald-800" /><h2 className="text-xl font-bold text-[#171715]">Shift reconciliation</h2></div>
           <p className="text-sm">{lastClosed.branch_name} · {lastClosed.till_name} · {lastClosed.opened_by_name} · {new Date(lastClosed.closed_at).toLocaleString('en-KE')}</p>
           <p className="font-semibold">Card payments declared · KES {money(lastClosed.card_total)}</p>
+          <p className="font-semibold text-emerald-800">M-Pesa received (not drawer cash) · KES {money(lastClosed.mpesa_total)}</p>
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Expected cash</p><p className="mt-1 text-lg font-bold text-[#171715]">KES {money(lastClosed.expected_cash)}</p></div>
             <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Counted cash</p><p className="mt-1 text-lg font-bold text-[#171715]">KES {money(lastClosed.counted_cash)}</p></div>

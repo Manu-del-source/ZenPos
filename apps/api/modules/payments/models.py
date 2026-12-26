@@ -31,6 +31,10 @@ class Payment(BaseModel):
         FAILED = "FAILED", "Failed"
         REFUNDED = "REFUNDED", "Refunded"
 
+    class Source(models.TextChoices):
+        MANUAL = "MANUAL", "Manually confirmed"
+        API = "API", "API verified"
+
     sale = models.ForeignKey(
         Sale,
         related_name="payments",
@@ -45,9 +49,10 @@ class Payment(BaseModel):
         default=Status.PENDING,
         db_index=True,
     )
-    # The provider's receipt number, e.g. the M-Pesa TransactionID. Empty for
-    # cash and for M-Pesa payments still awaiting the callback.
+    # The provider's receipt number, e.g. the M-Pesa TransactionID. It is
+    # optional for staff-confirmed M-Pesa and empty for cash/pending STK.
     provider_reference = models.CharField(max_length=64, blank=True, default="")
+    source = models.CharField(max_length=10, choices=Source.choices, blank=True, default="")
     received_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -72,18 +77,34 @@ class Payment(BaseModel):
         constraints = [
             models.UniqueConstraint(
                 Lower("provider_reference"),
-                condition=models.Q(manual_mpesa_account__isnull=False),
+                condition=(
+                    models.Q(source="MANUAL") | models.Q(manual_mpesa_account__isnull=False)
+                ) & ~models.Q(provider_reference=""),
                 name="uniq_manual_mpesa_reference",
             ),
+            models.UniqueConstraint(
+                fields=["sale"],
+                condition=models.Q(source="MANUAL", status="COMPLETED"),
+                name="uniq_manual_mpesa_sale",
+            ),
             models.CheckConstraint(
-                condition=models.Q(manual_mpesa_account__isnull=True) | (
-                    models.Q(method="MPESA", received_by__isnull=False)
-                    & ~models.Q(provider_reference="")
+                condition=(
+                    ~models.Q(source="MANUAL") & models.Q(manual_mpesa_account__isnull=True)
+                ) | (
+                    ~models.Q(source="API") & models.Q(method="MPESA", received_by__isnull=False)
                     & models.Q(status__in=["COMPLETED", "REFUNDED"])
                 ),
                 name="manual_mpesa_is_confirmed_payment",
             ),
         ]
+
+    @classmethod
+    def manual_confirmation_filter(cls):
+        return models.Q(source=cls.Source.MANUAL) | models.Q(manual_mpesa_account__isnull=False)
+
+    @property
+    def is_manual_confirmation(self):
+        return self.source == self.Source.MANUAL or self.manual_mpesa_account_id is not None
 
     def __str__(self):
         return f"{self.method} {self.amount} {self.currency} ({self.status})"

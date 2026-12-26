@@ -21,9 +21,9 @@ afterEach(() => {
 it('runs the selected business date and downloads all shifts from the same query', async () => {
   const report = {
     branch: 'Westlands', date: '2026-12-16', timezone: 'Africa/Nairobi', count: 1,
-    currency: 'KES', totals: { expected_cash: '100', counted_cash: '95', cash_variance: '-5' },
+    currency: 'KES', totals: { expected_cash: '100', counted_cash: '95', cash_variance: '-5', mpesa_total: '350.50' },
     results: [{ session_id: 's', till: 'Till 1', opened_by: 'cashier', closed_at: '2026-12-16T08:00:00+03:00',
-      expected_cash: '100', counted_cash: '95', cash_variance: '-5', currency: 'KES' }],
+      expected_cash: '100', counted_cash: '95', cash_variance: '-5', mpesa_total: '350.50', currency: 'KES' }],
   };
   api.get.mockImplementation(async (path, options) => {
     if (path === '/branches/') return { data: { results: [{ id: 'w', name: 'Westlands' }] } };
@@ -46,6 +46,9 @@ it('runs the selected business date and downloads all shifts from the same query
     params: { branch: 'w', date: '2026-12-16', page: 1, page_size: 50 },
   });
   expect(JSON.stringify(view.toJSON())).toContain('Till 1');
+  expect(JSON.stringify(view.toJSON())).toContain('M-Pesa received (not drawer cash)');
+  expect(JSON.stringify(view.toJSON())).toContain('M-Pesa (not cash)');
+  expect(JSON.stringify(view.toJSON()).match(/350\.50/g)).toHaveLength(2);
   const button = view.root.findAllByType('button').find((item) => item.children.includes('Download closeout CSV'));
   await act(async () => { await button.props.onClick(); });
   expect(api.get).toHaveBeenCalledWith('/cash-sessions/daily-closeout/', {

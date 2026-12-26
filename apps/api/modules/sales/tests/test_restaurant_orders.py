@@ -492,6 +492,32 @@ def test_fractional_mpesa_bill_rejected_before_sale_creation(
     assert Sale.objects.count() == 0
 
 
+def test_fractional_restaurant_bill_can_be_manually_confirmed_without_stk(
+    manager_client, cashier, open_till, restaurant_units, make_product,
+):
+    from modules.payments.models import Payment
+    from modules.sales.models import Sale
+
+    product = make_product(price="100.25")
+    RestaurantMenuEntry.objects.create(business_unit=restaurant_units[0], product=product)
+    order_url, _ = served_order(manager_client, restaurant_units[0], product)
+    manager_client.force_authenticate(user=cashier)
+    checkout = manager_client.post(f"{order_url}checkout/", {
+        "payment_method": "MPESA", "manual_confirmation": True, "till": str(open_till.pk),
+    }, format="json")
+    assert checkout.status_code == 201, checkout.data
+    sale = Sale.objects.get(pk=checkout.data["billing"]["sale_id"])
+    assert sale.total_amount == 200.50
+    payment = manager_client.post("/api/v2/payments/manual-confirm/", {
+        "sale": sale.pk, "amount": "200.50",
+    }, format="json")
+    assert payment.status_code == 201, payment.data
+    assert payment.data["source"] == "MANUAL"
+    assert payment.data["provider_reference"] == ""
+    assert not Payment.objects.get(pk=payment.data["id"]).attempts.exists()
+    assert manager_client.get(order_url).data["billing"]["status"] == "PAID"
+
+
 TABLES = "/api/v2/restaurant-tables/"
 MENU = "/api/v2/restaurant-menu/"
 
