@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("inventory", "0006_kitchenstock")]
+    dependencies = [("inventory", "0007_branch_scoped_opening_stock")]
 
     operations = [
         migrations.AddField(

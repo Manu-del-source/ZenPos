@@ -27,11 +27,14 @@ class TestLedgerIsAppendOnly:
     def test_create_is_not_allowed(self, supervisor_client):
         assert supervisor_client.post(MOVEMENTS_URL, {}, format="json").status_code == 405
 
-    def test_adjustment_writes_a_movement(self, supervisor_client, product, supervisor):
+    def test_adjustment_writes_a_movement(
+        self, supervisor_client, product, supervisor, branch
+    ):
         response = supervisor_client.post(
             ADJUSTMENTS_URL,
             {
                 "product": product.id,
+                "branch": branch.id,
                 "quantity": 25,
                 "type": "RESTOCK",
                 "notes": "Delivery",

@@ -1,7 +1,13 @@
 from django.db import transaction
 from rest_framework import serializers
 
+from modules.branches.models import Branch
 from modules.core.serializers import OrganizationScopedSerializerMixin
+from modules.inventory.models import InventoryMovement
+from modules.inventory.services import (
+    OPENING_STOCK_REFERENCE_TYPE,
+    initialize_opening_stock,
+)
 
 from .models import (
     Brand,
@@ -81,6 +87,24 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
     barcode = serializers.CharField(
         required=False, allow_blank=True, max_length=64, write_only=True
     )
+
+    # Opening stock is not a catalogue column: it is a branch stock movement.
+    # These fields accept it together with the product so registration and the
+    # first balance commit as one transaction. Stock cannot be set on an
+    # existing product this way — that is a Goods Receiving receipt or an
+    # authorised adjustment.
+    opening_stock = serializers.DecimalField(
+        max_digits=12, decimal_places=3, required=False, write_only=True
+    )
+    opening_stock_branch = serializers.PrimaryKeyRelatedField(
+        queryset=Branch.objects.all(), required=False, allow_null=True, write_only=True
+    )
+    opening_stock_reason = serializers.CharField(
+        required=False, allow_blank=True, max_length=255, write_only=True
+    )
+    opening_stock_reference = serializers.CharField(
+        required=False, allow_blank=True, max_length=64, write_only=True
+    )
     barcodes = ProductBarcodeSerializer(many=True, read_only=True)
     category_name = serializers.ReadOnlyField(source="category.name")
     brand_name = serializers.ReadOnlyField(source="brand.name")
@@ -124,6 +148,10 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             "stock_level",
             "barcodes",
             "barcode",
+            "opening_stock",
+            "opening_stock_branch",
+            "opening_stock_reason",
+            "opening_stock_reference",
             "created_at",
             "updated_at",
         )
@@ -158,6 +186,70 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
             raise serializers.ValidationError(
                 {"weighted_barcode_code": "Use digits only for the scale product code."}
             )
+        return self._validate_opening_stock(attrs)
+
+    def _validate_opening_stock(self, attrs):
+        """Opening stock is a create-time, branch-scoped event.
+
+        The branch is required rather than defaulted: an opening balance that
+        lands at the wrong shop is a stock discrepancy before anyone notices.
+        The client is expected to preselect the only branch an employee can
+        work in, but the server still insists on being told which one.
+        """
+        quantity = attrs.get("opening_stock")
+        branch = attrs.get("opening_stock_branch")
+        reference = (attrs.get("opening_stock_reference") or "").strip()
+
+        if quantity is None and branch is None and not reference:
+            return attrs
+
+        if self.instance is not None:
+            raise serializers.ValidationError(
+                {
+                    "opening_stock": (
+                        "Opening stock is recorded only when a product is registered. "
+                        "Add stock with Goods Receiving or an authorised stock adjustment."
+                    )
+                }
+            )
+        if quantity is None:
+            raise serializers.ValidationError(
+                {"opening_stock": "Enter the quantity of opening stock, or leave it blank."}
+            )
+        if quantity == 0:
+            # Nothing to open: register the product alone rather than send the
+            # client chasing a "must be greater than zero" error for a blank
+            # opening quantity.
+            attrs["opening_stock"] = None
+            attrs["opening_stock_branch"] = None
+            return attrs
+        if quantity < 0:
+            raise serializers.ValidationError(
+                {"opening_stock": "Opening stock cannot be negative."}
+            )
+        if branch is None:
+            raise serializers.ValidationError(
+                {
+                    "opening_stock_branch": (
+                        "Choose the branch that receives this opening stock. If you "
+                        "are assigned to one branch it is selected for you."
+                    )
+                }
+            )
+        if not attrs.get("track_inventory", getattr(self.instance, "track_inventory", True)):
+            raise serializers.ValidationError(
+                {
+                    "opening_stock": (
+                        "Turn on stock tracking to record opening stock for this product."
+                    )
+                }
+            )
+        organization_id = getattr(self.request_user, "organization_id", None)
+        if organization_id is not None and branch.organization_id != organization_id:
+            raise serializers.ValidationError(
+                {"opening_stock_branch": "That branch belongs to a different organization."}
+            )
+        attrs["opening_stock_reference"] = reference
         return attrs
 
     def validate_sku(self, value):
@@ -208,9 +300,57 @@ class ProductSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeri
 
     @transaction.atomic
     def create(self, validated_data):
+        """Register the product and its opening stock as one unit of work.
+
+        A retried registration that carries the same ``opening_stock_reference``
+        returns the product the first attempt created: the opening balance is
+        already in the ledger, and creating a second product for it would leave
+        two rows describing one delivery.
+        """
         barcode = validated_data.pop("barcode", None)
+        opening_stock = validated_data.pop("opening_stock", None)
+        opening_branch = validated_data.pop("opening_stock_branch", None)
+        opening_reason = validated_data.pop("opening_stock_reason", "") or ""
+        opening_reference = (validated_data.pop("opening_stock_reference", "") or "").strip()[:64]
+
+        if opening_reference:
+            organization = validated_data.get("organization")
+            replay = (
+                InventoryMovement.objects.filter(
+                    organization=organization,
+                    reference_type=OPENING_STOCK_REFERENCE_TYPE,
+                    reference_id=opening_reference,
+                )
+                .select_related("product", "branch")
+                .first()
+            )
+            if replay is not None:
+                if opening_branch is not None and replay.branch_id != opening_branch.pk:
+                    raise serializers.ValidationError(
+                        {
+                            "opening_stock_reference": (
+                                "This registration reference already recorded opening "
+                                "stock at another branch. Start a new registration."
+                            )
+                        }
+                    )
+                return replay.product
+
         product = super().create(validated_data)
         self._save_barcode(product, barcode)
+
+        if opening_stock is not None and opening_branch is not None:
+            request = self.context.get("request")
+            user = getattr(request, "user", None)
+            initialize_opening_stock(
+                product=product,
+                branch=opening_branch,
+                quantity=opening_stock,
+                actor=user if getattr(user, "is_authenticated", False) else None,
+                reason=opening_reason or "Opening stock",
+                reference_id=opening_reference,
+                request=request,
+            )
         return product
 
     @transaction.atomic
