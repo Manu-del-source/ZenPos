@@ -10,6 +10,8 @@ the product (and the branch balance when a branch is named) so two cashiers
 cannot both sell the last unit.
 """
 
+import hashlib
+import json
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -19,6 +21,7 @@ from rest_framework.exceptions import ValidationError
 
 from modules.catalog.models import Product
 from modules.core.audit import record_audit
+from modules.organizations.models import Organization
 
 from .models import (
     BranchStock,
@@ -392,31 +395,53 @@ def post_stock_count(
     actor=None,
     request=None,
     notes: str = "",
+    client_key=None,
 ) -> StockCount:
-    """Post a physical stock count at one branch.
+    """Post one physical count, optionally idempotent on ``client_key``.
 
-    ``counts`` is an iterable of ``(product, counted_quantity)``. Each
-    product's variance against the branch book is posted as a
-    ``STOCK_COUNT`` movement; a zero variance still records its line,
-    because the count happening is itself a fact even when the shelf
-    agreed with the books.
-
-    The products are locked in primary-key order before any movement is
-    written: two concurrent counts of the same branch may take the same
-    shelf in different orders, and a fixed lock order is what keeps that
-    from deadlocking. While the product lock is held, no other workflow can
-    move that product's stock, so the book quantity snapshotted on the line
-    is exactly the balance the correcting movement adjusts.
+    Rows may be legacy ``(product, counted_quantity)`` pairs or scanner rows
+    ``(product, counted_quantity, variance_reason)``. New keyed workflows must
+    explain every non-zero variance; legacy unkeyed submissions remain valid.
+    The organization lock serializes retry lookup and number allocation, then
+    products are locked in primary-key order before any stock movement.
     """
-    pairs = sorted(
-        ((product, _as_decimal(counted)) for product, counted in counts),
-        key=lambda p: p[0].pk,
-    )
-    for _product, counted in pairs:
+    normalized = []
+    for row in counts:
+        product, counted = row[:2]
+        reason = str(row[2]).strip() if len(row) > 2 and row[2] is not None else ""
+        normalized.append((product, _as_decimal(counted), reason))
+    pairs = sorted(normalized, key=lambda row: row[0].pk)
+    for _product, counted, _reason in pairs:
         if counted < 0:
             raise ValidationError({"counts": "A counted quantity cannot be negative."})
+    fingerprint = hashlib.sha256(
+        json.dumps(
+            {
+                "branch": str(branch.pk),
+                "notes": notes or "",
+                "counts": [
+                    [str(product.pk), str(counted), reason]
+                    for product, counted, reason in pairs
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
 
     with transaction.atomic():
+        organization = Organization.objects.select_for_update().get(pk=organization.pk)
+        if client_key is not None:
+            existing = StockCount.objects.filter(
+                organization=organization, client_key=client_key
+            ).first()
+            if existing is not None:
+                if existing.payload_hash != fingerprint:
+                    raise ValidationError(
+                        {"client_key": "This count key was already used for different data."}
+                    )
+                return existing
+
         count = StockCount.objects.create(
             organization=organization,
             branch=branch,
@@ -424,12 +449,18 @@ def post_stock_count(
             counted_at=timezone.now(),
             counted_by=actor if getattr(actor, "is_authenticated", False) else None,
             notes=notes or "",
+            client_key=client_key,
+            payload_hash=fingerprint if client_key is not None else "",
         )
         corrected = 0
-        for product, counted in pairs:
+        for product, counted, reason in pairs:
             product = Product.objects.select_for_update().get(pk=product.pk)
             book = branch_on_hand(product, branch)
             variance = counted - book
+            if variance != 0 and client_key is not None and not reason:
+                raise ValidationError(
+                    {"counts": f"Explain the variance for {product.name} before posting."}
+                )
             if variance != 0:
                 apply_stock_movement(
                     product=product,
@@ -443,6 +474,7 @@ def post_stock_count(
                     notes=(
                         f"Stock count {count.number} at {branch.name}: "
                         f"counted {counted}, book {book}"
+                        + (f"; reason: {reason}" if reason else "")
                     ),
                     request=request,
                 )
@@ -453,6 +485,7 @@ def post_stock_count(
                 book_quantity=book,
                 counted_quantity=counted,
                 variance=variance,
+                variance_reason=reason,
             )
 
         record_audit(
@@ -467,6 +500,7 @@ def post_stock_count(
                 "branch": branch.name,
                 "lines": len(pairs),
                 "corrected": corrected,
+                "idempotent": client_key is not None,
             },
         )
     return count

@@ -68,6 +68,7 @@ def _ensure_system_roles_seeded() -> None:
         ("0020_restaurant_permissions", "seed_restaurant_permissions"),
         ("0021_restaurant_setup_permission", "seed_restaurant_setup"),
         ("0023_cashier_scan_access", "restrict_cashier"),
+        ("0025_scan_inventory_rbac", "seed_scan_inventory_rbac"),
     )
     for module_name, function_name in seed_steps:
         module = importlib.import_module(f"modules.accounts.migrations.{module_name}")

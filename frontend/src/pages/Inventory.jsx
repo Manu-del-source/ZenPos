@@ -306,9 +306,12 @@ const Catalogue = ({ user = {} }) => {
       <div className="flex justify-between items-center mb-8">
         <div><h1 className="text-3xl font-black tracking-tight">Inventory</h1>
           <p className="text-slate-500 text-sm">{canManageProducts ? 'Manage products, pricing and stock levels.' : 'View product names, selling prices and available stock.'}</p></div>
-        {canCreateProducts && <button onClick={() => handleOpenModal()} className="btn-primary flex items-center">
-          <Plus size={18} className="mr-2" /> Add product
-        </button>}
+        <div className="flex items-center gap-2 flex-wrap">
+          <a href="/scan-workspace?tab=lookup" className="btn-secondary flex items-center">Scan workspace</a>
+          {canCreateProducts && <button onClick={() => handleOpenModal()} className="btn-primary flex items-center">
+            <Plus size={18} className="mr-2" /> Add product
+          </button>}
+        </div>
       </div>
 
       <section aria-label="Scan to inventory" className="mb-6 rounded-2xl border border-[#E4DED3] bg-white p-5 shadow-sm">

@@ -10,6 +10,7 @@ Two trust zones, kept apart deliberately:
 URLs are mounted under ``/api/v2/scanner/…`` (see urls.py).
 """
 
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -19,14 +20,18 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from modules.accounts.models import Employee
+from modules.accounts.permissions import user_has_permission_at_branch
 from modules.branches.models import Branch, CashSession, Till
 from modules.catalog.models import Product
 from modules.core.audit import record_audit
 
 from .authentication import IsScannerSession, ScannerTokenAuthentication
-from .models import ScannerEvent, ScannerPairing, ScannerSession
+from .models import ScannerEvent, ScannerMode, ScannerPairing, ScannerSession
 from .serializers import (
     EventAckSerializer,
+    InventoryEventQuerySerializer,
+    InventoryPairingCreateSerializer,
     PairingClaimSerializer,
     PairingCreateSerializer,
     ScanCreateSerializer,
@@ -35,14 +40,31 @@ from .serializers import (
 )
 from .services import (
     EVENT_TTL,
+    INVENTORY_EVENT_TTL,
+    MODE_ANY_PERMISSIONS,
+    MODE_OUTCOMES,
     claim_pairing,
+    create_inventory_pairing,
     create_pairing,
     expire_event,
+    expire_stale_inventory_pending,
     expire_stale_pending,
     revoke_pairing,
     revoke_session,
+    scanner_session_is_usable,
     validate_barcode,
 )
+
+
+def _can_manage_binding(user, binding) -> bool:
+    if getattr(user, "is_superuser", False):
+        return True
+    if binding.mode == ScannerMode.CHECKOUT:
+        return user_has_permission_at_branch(user, "sales.create", binding.branch_id)
+    return any(
+        user_has_permission_at_branch(user, code, binding.branch_id)
+        for code in MODE_ANY_PERMISSIONS.get(binding.mode, ())
+    )
 
 
 class PairingCreateView(APIView):
@@ -95,6 +117,58 @@ class PairingCreateView(APIView):
         )
 
 
+class InventoryPairingCreateView(APIView):
+    """Mint a phone pairing for an inventory employee and operation.
+
+    The service performs the mode-specific branch permission check; declaring a
+    single static permission here would incorrectly require every inventory
+    capability from every role.
+    """
+
+    required_permissions = ()
+    throttle_scope = "scanner_pairing"
+    throttle_classes = [ScopedRateThrottle]
+
+    def post(self, request):
+        serializer = InventoryPairingCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = request.user
+        employee_qs = Employee.objects.select_related("user", "branch", "organization")
+        branch_qs = Branch.objects.all()
+        if not getattr(user, "is_superuser", False):
+            employee_qs = employee_qs.filter(organization=getattr(user, "organization", None))
+            branch_qs = branch_qs.filter(organization=getattr(user, "organization", None))
+        employee = get_object_or_404(employee_qs, pk=data["employee"])
+        branch = get_object_or_404(branch_qs, pk=data["branch"])
+        if employee.user_id != user.pk and not getattr(user, "is_superuser", False):
+            raise PermissionDenied(
+                "An inventory scanner must be paired to your own employee record."
+            )
+        pairing, raw_token = create_inventory_pairing(
+            employee=employee,
+            branch=branch,
+            mode=data["mode"],
+            operation=data["operation"],
+            request=request,
+        )
+        return Response(
+            {
+                "id": str(pairing.pk),
+                "pairing_token": raw_token,
+                "pairing_path": f"/scanner?pair={raw_token}",
+                "expires_at": pairing.expires_at.isoformat(),
+                "branch": str(branch.pk),
+                "employee": str(employee.pk),
+                "mode": pairing.mode,
+                "operation": pairing.operation,
+                "till": None,
+                "cash_session": None,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class PairingClaimView(APIView):
     """Phone side: exchange a pairing token for a scanner session (once)."""
 
@@ -118,14 +192,16 @@ class PairingClaimView(APIView):
 
 
 class PairingRevokeView(APIView):
-    required_permissions = ("sales.create",)
+    required_permissions = ()
 
     def post(self, request, pk):
         user = request.user
         queryset = ScannerPairing.objects.filter(cashier=user)
         if not getattr(user, "is_superuser", False):
             queryset = queryset.filter(organization=getattr(user, "organization", None))
-        pairing = get_object_or_404(queryset, pk=pk)
+        pairing = get_object_or_404(queryset.select_related("branch"), pk=pk)
+        if not _can_manage_binding(user, pairing):
+            raise PermissionDenied("You cannot revoke this scanner binding.")
         revoke_pairing(pairing, actor=user, request=request)
         return Response({"id": str(pairing.pk), "status": pairing.status})
 
@@ -133,12 +209,12 @@ class PairingRevokeView(APIView):
 class ScannerSessionListView(APIView):
     """The terminal's view of its bound phone session(s)."""
 
-    required_permissions = ("sales.create",)
+    required_permissions = ()
 
     def get(self, request):
         user = request.user
         queryset = (
-            ScannerSession.objects.select_related("branch", "till", "cashier")
+            ScannerSession.objects.select_related("branch", "till", "cashier", "employee")
             .filter(cashier=user)
             .order_by("-created_at", "-id")
         )
@@ -150,11 +226,24 @@ class ScannerSessionListView(APIView):
             queryset = queryset.filter(till_id=till_id)
         if cash_session_id:
             queryset = queryset.filter(cash_session_id=cash_session_id)
-        return Response([session_payload(session) for session in queryset[:10]])
+        branch_id = request.query_params.get("branch")
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
+        mode = request.query_params.get("mode")
+        if mode:
+            queryset = queryset.filter(mode=mode)
+        operation = request.query_params.get("operation")
+        if operation:
+            queryset = queryset.filter(operation=operation)
+        employee_id = request.query_params.get("employee")
+        if employee_id:
+            queryset = queryset.filter(employee_id=employee_id)
+        sessions = [session for session in queryset[:50] if _can_manage_binding(user, session)]
+        return Response([session_payload(session) for session in sessions[:10]])
 
 
 class ScannerSessionRevokeView(APIView):
-    required_permissions = ("sales.create",)
+    required_permissions = ()
 
     def delete(self, request, pk):
         return self._revoke(request, pk)
@@ -168,7 +257,9 @@ class ScannerSessionRevokeView(APIView):
         if not getattr(user, "is_superuser", False):
             queryset = queryset.filter(organization=getattr(user, "organization", None))
         session = get_object_or_404(queryset.select_related("branch"), pk=pk)
-        revoke_session(session, reason="cashier_disconnect", actor=user, request=request)
+        if not _can_manage_binding(user, session):
+            raise PermissionDenied("You cannot revoke this scanner binding.")
+        revoke_session(session, reason="operator_disconnect", actor=user, request=request)
         return Response(session_payload(session))
 
 
@@ -210,46 +301,79 @@ class ScanCreateView(_ScannerPhoneView):
         serializer = ScanCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        barcode, fmt = validate_barcode(
-            data["barcode"], data.get("barcode_format", "")
-        )
-        session = request.auth
-        existing = ScannerEvent.objects.filter(
-            scanner_session=session, client_event_id=data["client_event_id"]
-        ).first()
-        if existing is not None:
-            if existing.barcode != barcode:
+        barcode, fmt = validate_barcode(data["barcode"], data.get("barcode_format", ""))
+        session_id = request.auth.pk
+        try:
+            with transaction.atomic():
+                # Serialize submissions from one phone. Besides making the
+                # check-then-insert retry safe, this re-checks revocation and
+                # the complete binding after waiting for the row lock. Only the
+                # session is locked; its nullable relations are outer joins.
+                session = (
+                    ScannerSession.objects.select_for_update(of=("self",))
+                    .select_related(
+                        "cashier", "till", "branch", "cash_session", "organization", "employee"
+                    )
+                    .get(pk=session_id)
+                )
+                if not scanner_session_is_usable(session):
+                    raise PermissionDenied("The phone scanner session is no longer active.")
+                existing = ScannerEvent.objects.filter(
+                    scanner_session=session, client_event_id=data["client_event_id"]
+                ).first()
+                if existing is not None:
+                    if existing.barcode != barcode or existing.barcode_format != fmt:
+                        raise ValidationError(
+                            {
+                                "detail": (
+                                    "This scan event id was already used for a different barcode."
+                                )
+                            }
+                        )
+                    expire_event(existing)
+                    return Response(
+                        event_payload(existing, duplicate=True),
+                        status=status.HTTP_200_OK,
+                    )
+                now = timezone.now()
+                event = ScannerEvent.objects.create(
+                    organization=session.organization,
+                    branch=session.branch,
+                    till=session.till,
+                    cash_session=session.cash_session,
+                    cashier=session.cashier,
+                    employee=session.employee,
+                    mode=session.mode,
+                    operation=session.operation,
+                    scanner_session=session,
+                    client_event_id=data["client_event_id"],
+                    barcode=barcode,
+                    barcode_format=fmt,
+                    expires_at=now
+                    + (EVENT_TTL if session.mode == ScannerMode.CHECKOUT else INVENTORY_EVENT_TTL),
+                )
+                return Response(event_payload(event), status=status.HTTP_202_ACCEPTED)
+        except IntegrityError as exc:
+            # The database constraint is the final guard if another writer
+            # did not use the same session lock. Translate only a real retry;
+            # unrelated integrity failures remain visible to the server log.
+            existing = ScannerEvent.objects.filter(
+                scanner_session_id=session_id, client_event_id=data["client_event_id"]
+            ).first()
+            if existing is None:
+                raise
+            if existing.barcode != barcode or existing.barcode_format != fmt:
                 raise ValidationError(
                     {"detail": "This scan event id was already used for a different barcode."}
-                )
-            expire_event(existing)
-            return Response(
-                event_payload(existing, duplicate=True),
-                status=status.HTTP_200_OK,
-            )
-        now = timezone.now()
-        event = ScannerEvent.objects.create(
-            organization=session.organization,
-            branch=session.branch,
-            till=session.till,
-            cash_session=session.cash_session,
-            cashier=session.cashier,
-            scanner_session=session,
-            client_event_id=data["client_event_id"],
-            barcode=barcode,
-            barcode_format=fmt,
-            expires_at=now + EVENT_TTL,
-        )
-        return Response(event_payload(event), status=status.HTTP_202_ACCEPTED)
+                ) from exc
+            return Response(event_payload(existing, duplicate=True), status=status.HTTP_200_OK)
 
 
 class ScannerEventStatusView(_ScannerPhoneView):
     throttle_scope = "scanner_poll"
 
     def get(self, request, pk):
-        event = get_object_or_404(
-            ScannerEvent.objects.filter(scanner_session=request.auth), pk=pk
-        )
+        event = get_object_or_404(ScannerEvent.objects.filter(scanner_session=request.auth), pk=pk)
         expire_event(event)
         return Response(event_payload(event))
 
@@ -269,22 +393,22 @@ class PendingEventsView(APIView):
             cashier=user,
             till_id=till_id,
             cash_session_id=cash_session_id,
+            mode=ScannerMode.CHECKOUT,
             status=ScannerSession.Status.ACTIVE,
         )
         if not getattr(user, "is_superuser", False):
             active = active.filter(organization=getattr(user, "organization", None))
         if not active.exists():
             return Response([])
-        expire_stale_pending(
-            till_id=till_id, cash_session_id=cash_session_id, cashier_id=user.pk
-        )
+        expire_stale_pending(till_id=till_id, cash_session_id=cash_session_id, cashier_id=user.pk)
         events = (
             ScannerEvent.objects.filter(
                 till_id=till_id,
                 cash_session_id=cash_session_id,
                 cashier=user,
+                mode=ScannerMode.CHECKOUT,
                 status=ScannerEvent.Status.PENDING,
-                scanner_session__status=ScannerSession.Status.ACTIVE,
+                scanner_session__in=active,
             )
             .select_related("scanner_session")
             .order_by("created_at", "id")[:20]
@@ -292,51 +416,150 @@ class PendingEventsView(APIView):
         return Response([event_payload(event) for event in events])
 
 
+class InventoryPendingEventsView(APIView):
+    """Poll scans for exactly one inventory employee/branch/operation."""
+
+    required_permissions = ()
+
+    def get(self, request):
+        serializer = InventoryEventQuerySerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = request.user
+        active = ScannerSession.objects.filter(
+            cashier=user,
+            employee_id=data["employee"],
+            branch_id=data["branch"],
+            mode=data["mode"],
+            operation=data["operation"],
+            status=ScannerSession.Status.ACTIVE,
+        )
+        if not getattr(user, "is_superuser", False):
+            active = active.filter(organization=getattr(user, "organization", None))
+        active = [session for session in active if _can_manage_binding(user, session)]
+        if not active:
+            return Response([])
+        expire_stale_inventory_pending(
+            branch_id=data["branch"],
+            cashier_id=user.pk,
+            employee_id=data["employee"],
+            mode=data["mode"],
+            operation=data["operation"],
+        )
+        active_ids = [session.pk for session in active]
+        events = (
+            ScannerEvent.objects.filter(
+                organization__in=[session.organization_id for session in active],
+                branch_id=data["branch"],
+                cashier=user,
+                employee_id=data["employee"],
+                mode=data["mode"],
+                operation=data["operation"],
+                status=ScannerEvent.Status.PENDING,
+                scanner_session_id__in=active_ids,
+            )
+            .select_related("scanner_session", "product")
+            .order_by("created_at", "id")[:50]
+        )
+        return Response([event_payload(event) for event in events])
+
+
 class EventAckView(APIView):
-    """Terminal acknowledges one event, exactly once."""
+    """Acknowledge one event only inside its original scanner binding."""
 
-    required_permissions = ("sales.create",)
+    required_permissions = ()
 
+    @transaction.atomic
     def post(self, request, pk):
         serializer = EventAckSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         user = request.user
-        queryset = ScannerEvent.objects.select_related("scanner_session", "product")
+        # Lock the event itself, not its nullable product/session/employee joins.
+        queryset = ScannerEvent.objects.select_for_update(of=("self",)).select_related(
+            "scanner_session", "product", "cash_session", "branch", "employee"
+        )
         if not getattr(user, "is_superuser", False):
             queryset = queryset.filter(organization=getattr(user, "organization", None))
         event = get_object_or_404(queryset.filter(cashier=user), pk=pk)
+        session = event.scanner_session
 
-        now = timezone.now()
+        # The event is a copy of the session binding. Checking both sides
+        # prevents a copied/event-row mixup from crossing workflows.
+        if (
+            event.mode != session.mode
+            or event.operation != session.operation
+            or event.employee_id != session.employee_id
+            or event.branch_id != session.branch_id
+        ):
+            return Response(
+                {"detail": "The scan binding does not match its scanner session."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if not _can_manage_binding(user, event) or not _can_manage_binding(user, session):
+            raise PermissionDenied("You cannot acknowledge this scanner event.")
+        if event.mode != ScannerMode.CHECKOUT and (
+            data.get("mode") != event.mode or data.get("operation") != event.operation
+        ):
+            raise PermissionDenied("Mode and operation must match the inventory scan binding.")
+        if data.get("mode") and data["mode"] != event.mode:
+            raise PermissionDenied("The acknowledgement mode does not match the event.")
+        if data.get("operation") and data["operation"] != event.operation:
+            raise PermissionDenied("The acknowledgement operation does not match the event.")
+
         if event.status == ScannerEvent.Status.ACKED:
-            # A retried ack (lost response) returns the recorded outcome
-            # instead of applying a second, possibly different, one.
+            # A retried ack returns the recorded outcome, never a second one.
             return Response(event_payload(event))
+        now = timezone.now()
         if event.status == ScannerEvent.Status.EXPIRED or event.expires_at <= now:
             if event.status == ScannerEvent.Status.PENDING:
                 event.status = ScannerEvent.Status.EXPIRED
                 event.save(update_fields=["status", "updated_at"])
             return Response(
-                {"detail": "This scan has expired and was not added to the sale."},
+                {"detail": "This scan has expired and was not processed."},
                 status=status.HTTP_410_GONE,
             )
-        if event.scanner_session.status != ScannerSession.Status.ACTIVE:
+        if not scanner_session_is_usable(session):
             return Response(
                 {"detail": "The phone scanner session is no longer active."},
                 status=status.HTTP_409_CONFLICT,
             )
-        if event.cash_session.status != CashSession.Status.OPEN:
-            return Response(
-                {"detail": "The shift for this scan has closed."},
-                status=status.HTTP_409_CONFLICT,
-            )
 
         outcome = data["outcome"]
+        if event.mode == ScannerMode.CHECKOUT:
+            if outcome not in {
+                ScannerEvent.Outcome.ADDED,
+                ScannerEvent.Outcome.NOT_FOUND,
+                ScannerEvent.Outcome.REJECTED,
+            }:
+                raise ValidationError({"outcome": "That outcome is not valid for checkout."})
+            if event.cash_session is None or event.cash_session.status != CashSession.Status.OPEN:
+                return Response(
+                    {"detail": "The shift for this scan has closed."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+        else:
+            if outcome not in MODE_OUTCOMES.get(event.mode, frozenset()):
+                raise ValidationError(
+                    {"outcome": "That outcome is not valid for this inventory mode."}
+                )
+            if event.till_id is not None or event.cash_session_id is not None:
+                return Response(
+                    {"detail": "Inventory events cannot be bound to a cashier shift."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
         product = None
-        if outcome == ScannerEvent.Outcome.ADDED:
+        if outcome in {
+            ScannerEvent.Outcome.ADDED,
+            ScannerEvent.Outcome.REGISTERED,
+            ScannerEvent.Outcome.RECEIVED,
+            ScannerEvent.Outcome.COUNTED,
+            ScannerEvent.Outcome.LOOKED_UP,
+        }:
             product_id = data.get("product")
             if not product_id:
-                raise ValidationError({"product": "A product is required for an ADDED outcome."})
+                raise ValidationError({"product": "A product is required for this outcome."})
             product = get_object_or_404(
                 Product.objects.filter(
                     organization=event.organization, is_active=True, deleted_at__isnull=True
@@ -367,6 +590,11 @@ class EventAckView(APIView):
             actor=user,
             request=request,
             branch=event.branch,
-            after={"outcome": outcome, "reason": event.outcome_reason},
+            after={
+                "outcome": outcome,
+                "reason": event.outcome_reason,
+                "mode": event.mode,
+                "operation": event.operation,
+            },
         )
         return Response(event_payload(event))

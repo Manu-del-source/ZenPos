@@ -395,12 +395,21 @@ class StockCount(BaseModel):
         on_delete=models.SET_NULL,
     )
     notes = models.TextField(blank=True, default="")
+    # Scanner count retries use an operator-generated UUID. Legacy count
+    # submissions may leave it null and keep their original behavior.
+    client_key = models.UUIDField(null=True, blank=True)
+    payload_hash = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
         ordering = ["-created_at", "-id"]
         constraints = [
             models.UniqueConstraint(
                 fields=["organization", "number"], name="uniq_stock_count_org_number"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "client_key"],
+                condition=models.Q(client_key__isnull=False),
+                name="uniq_stock_count_org_client_key",
             ),
         ]
         indexes = [
@@ -435,6 +444,7 @@ class StockCountLine(BaseModel):
     book_quantity = models.DecimalField(**QTY)
     counted_quantity = models.DecimalField(**QTY)
     variance = models.DecimalField(**QTY)
+    variance_reason = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         ordering = ["id"]

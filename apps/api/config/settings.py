@@ -73,6 +73,7 @@ INSTALLED_APPS = [
     "modules.scanner",
     "modules.inventory",
     "modules.purchasing",
+    "modules.product_intel",
     "modules.customers",
     "modules.sales",
     "modules.payments",

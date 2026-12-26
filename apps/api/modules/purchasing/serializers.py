@@ -340,6 +340,12 @@ class GoodsReceivedLineSerializer(serializers.ModelSerializer):
             "line_total",
             "batch_number",
             "expiry_date",
+            "pack_type",
+            "scanned_quantity",
+            "units_per_pack",
+            "quantity_damaged",
+            "quantity_rejected",
+            "source_barcode",
         )
         read_only_fields = (
             "id",
@@ -352,6 +358,12 @@ class GoodsReceivedLineSerializer(serializers.ModelSerializer):
             "previously_received",
             "quantity_outstanding",
             "line_total",
+            "pack_type",
+            "scanned_quantity",
+            "units_per_pack",
+            "quantity_damaged",
+            "quantity_rejected",
+            "source_barcode",
         )
         extra_kwargs = {"unit_cost": {"required": False}}
 
@@ -395,6 +407,8 @@ class GoodsReceivedNoteSerializer(
             "purchase_order",
             "purchase_order_number",
             "delivery_note",
+            "invoice_reference",
+            "idempotency_key",
             "received_date",
             "status",
             "notes",
@@ -418,6 +432,7 @@ class GoodsReceivedNoteSerializer(
             "supplier",
             "supplier_name",
             "purchase_order_number",
+            "idempotency_key",
             "status",
             "total_cost",
             "received_by",
@@ -436,6 +451,8 @@ class GoodsReceivedNoteSerializer(
         )
 
     def validate_purchase_order(self, order):
+        if order is None:
+            return None
         receivable = {
             PurchaseOrder.Status.APPROVED,
             PurchaseOrder.Status.PARTIALLY_RECEIVED,

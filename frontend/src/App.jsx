@@ -3,12 +3,13 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 // The phone scanner page (and its ZXing camera code) loads only on a phone
 // that opens /scanner — never on the cashier terminal's POS bundle path.
 const MobileScanner = lazy(() => import('./pages/MobileScanner'));
+const IntelligentScanWorkspace = lazy(() => import('./pages/IntelligentScanWorkspace'));
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, ShoppingCart, Package, ReceiptText, Users, Settings,
   LogOut, ShieldAlert, Truck, ClipboardList,
   PackageCheck, ScrollText, ArrowLeftRight, Contact, BarChart3, ShieldCheck,
-  ClipboardCheck, FileText, Wallet, Utensils, ChefHat,
+  ClipboardCheck, FileText, Wallet, Utensils, ChefHat, ScanBarcode,
 } from 'lucide-react';
 import WorkspaceHeader from './components/WorkspaceHeader';
 import POS from './pages/POS';
@@ -64,6 +65,8 @@ const NAV_ITEMS = [
   { to: '/restaurant-setup', label: 'Restaurant setup', icon: Settings, permission: 'restaurant.setup.manage', restaurantOnly: true },
   { to: '/kitchen', label: 'Kitchen display', icon: ChefHat, permission: 'restaurant.kitchen.view', restaurantOnly: true },
   { to: '/inventory', label: 'Inventory', icon: Package, permission: ['inventory.view', 'products.view'] },
+  { to: '/scan-workspace', label: 'Scan workspace', icon: ScanBarcode, tenantOnly: true,
+    permission: ['inventory.view', 'products.view', 'products.create', 'purchases.create', 'purchases.receive', 'inventory.adjust'] },
   { to: '/suppliers', label: 'Suppliers', icon: Truck, permission: ['purchases.view', 'purchases.create'] },
   { to: '/purchase-orders', label: 'Purchase Orders', icon: ClipboardList, permission: ['purchases.view', 'purchases.create'] },
   { to: '/goods-receiving', label: 'Goods Receiving', icon: PackageCheck, permission: ['purchases.view', 'purchases.create'] },
@@ -203,6 +206,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
             <Route path="/pos" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.create">{station ? <Navigate to={station} replace /> : <POS registerBar={registerBar} />}</PermissionRoute></ProtectedRoute>} />
             <Route path="/shift" element={<ProtectedRoute><PermissionRoute user={user} permission="cash.open"><Shift user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/inventory" element={<ProtectedRoute><PermissionRoute user={user} permission={['inventory.view', 'products.view']}><Inventory user={user} /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/scan-workspace" element={<ProtectedRoute><PermissionRoute user={user} permission={['inventory.view', 'products.view', 'products.create', 'purchases.create', 'purchases.receive', 'inventory.adjust']}><Suspense fallback={<p role="status">Opening the intelligent scan workspace…</p>}><IntelligentScanWorkspace user={user} /></Suspense></PermissionRoute></ProtectedRoute>} />
             <Route path="/suppliers" element={<ProtectedRoute><PermissionRoute user={user} permission={["purchases.view", "purchases.create"]}><Suppliers /></PermissionRoute></ProtectedRoute>} />
             <Route path="/purchase-orders" element={<ProtectedRoute><PermissionRoute user={user} permission={["purchases.view", "purchases.create"]}><PurchaseOrders /></PermissionRoute></ProtectedRoute>} />
             <Route path="/goods-receiving" element={<ProtectedRoute><PermissionRoute user={user} permission={["purchases.view", "purchases.create"]}><GoodsReceiving /></PermissionRoute></ProtectedRoute>} />

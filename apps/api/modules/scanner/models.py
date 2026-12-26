@@ -21,7 +21,31 @@ from django.db import models
 from modules.core.models import BaseModel
 
 
+class ScannerMode(models.TextChoices):
+    CHECKOUT = "CHECKOUT", "Checkout"
+    PRODUCT_REGISTRATION = "PRODUCT_REGISTRATION", "Product registration"
+    GOODS_RECEIVING = "GOODS_RECEIVING", "Goods receiving"
+    STOCK_TAKE = "STOCK_TAKE", "Stock take"
+    PRICE_CHECKER = "PRICE_CHECKER", "Price checker"
+    STOCK_LOOKUP = "STOCK_LOOKUP", "Stock lookup"
+
+
+INVENTORY_SCANNER_MODES = tuple(mode for mode in ScannerMode.values if mode != ScannerMode.CHECKOUT)
+
+
 class ScannerPairing(BaseModel):
+    mode = models.CharField(
+        max_length=32, choices=ScannerMode.choices, default=ScannerMode.CHECKOUT, db_index=True
+    )
+    operation = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    employee = models.ForeignKey(
+        "accounts.Employee",
+        related_name="scanner_pairings",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+
     class Status(models.TextChoices):
         PENDING = "PENDING", "Pending"
         CLAIMED = "CLAIMED", "Claimed"
@@ -42,12 +66,16 @@ class ScannerPairing(BaseModel):
         "branches.Till",
         related_name="scanner_pairings",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
     )
     cash_session = models.ForeignKey(
         "branches.CashSession",
         related_name="scanner_pairings",
         on_delete=models.PROTECT,
-        help_text="The open shift this pairing is bound to; closing it revokes the pairing.",
+        null=True,
+        blank=True,
+        help_text="Checkout only: the open shift this pairing is bound to.",
     )
     cashier = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -85,6 +113,18 @@ class ScannerSession(BaseModel):
     # Duck-typed marker checked by modules.accounts.permissions.HasPermission.
     is_scanner_session = True
 
+    mode = models.CharField(
+        max_length=32, choices=ScannerMode.choices, default=ScannerMode.CHECKOUT, db_index=True
+    )
+    operation = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    employee = models.ForeignKey(
+        "accounts.Employee",
+        related_name="scanner_sessions",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+
     class Status(models.TextChoices):
         ACTIVE = "ACTIVE", "Active"
         REVOKED = "REVOKED", "Revoked"
@@ -103,12 +143,16 @@ class ScannerSession(BaseModel):
         "branches.Till",
         related_name="scanner_sessions",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
     )
     cash_session = models.ForeignKey(
         "branches.CashSession",
         related_name="scanner_sessions",
         on_delete=models.PROTECT,
-        help_text="The shift this phone is bound to; closing it revokes the phone.",
+        null=True,
+        blank=True,
+        help_text="Checkout only: closing this shift revokes the phone.",
     )
     cashier = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -144,7 +188,8 @@ class ScannerSession(BaseModel):
         ]
 
     def __str__(self):
-        return f"Scanner session {self.pk} at {self.till} ({self.status})"
+        location = self.till or self.branch
+        return f"Scanner session {self.pk} at {location} ({self.status})"
 
 
 class ScannerEvent(BaseModel):
@@ -164,8 +209,25 @@ class ScannerEvent(BaseModel):
 
     class Outcome(models.TextChoices):
         ADDED = "ADDED", "Added to cart"
+        PROCESSED = "PROCESSED", "Processed by inventory workspace"
+        REGISTERED = "REGISTERED", "Product registered"
+        RECEIVED = "RECEIVED", "Added to goods receipt"
+        COUNTED = "COUNTED", "Included in stock count"
+        LOOKED_UP = "LOOKED_UP", "Product lookup completed"
         NOT_FOUND = "NOT_FOUND", "Product not found"
         REJECTED = "REJECTED", "Rejected by terminal"
+
+    mode = models.CharField(
+        max_length=32, choices=ScannerMode.choices, default=ScannerMode.CHECKOUT, db_index=True
+    )
+    operation = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    employee = models.ForeignKey(
+        "accounts.Employee",
+        related_name="scanner_events",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
 
     organization = models.ForeignKey(
         "organizations.Organization",
@@ -181,11 +243,15 @@ class ScannerEvent(BaseModel):
         "branches.Till",
         related_name="scanner_events",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
     )
     cash_session = models.ForeignKey(
         "branches.CashSession",
         related_name="scanner_events",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
     )
     cashier = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -231,6 +297,10 @@ class ScannerEvent(BaseModel):
             models.Index(
                 fields=["till", "cash_session", "status", "created_at"],
                 name="idx_scanner_event_terminal",
+            ),
+            models.Index(
+                fields=["organization", "branch", "mode", "operation", "status"],
+                name="idx_scanner_event_mode_binding",
             ),
         ]
 
