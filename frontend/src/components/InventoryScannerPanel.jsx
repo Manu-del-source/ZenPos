@@ -19,6 +19,7 @@ import { INVENTORY_MODES, modeLabel, pairingUrl } from '../lib/intelligentScan';
  * workspace acknowledges only after its confirmed business action succeeds.
  */
 export default function InventoryScannerPanel({
+  activeTab,
   branchId,
   employee,
   mode,
@@ -220,6 +221,23 @@ export default function InventoryScannerPanel({
     ? Math.max(0, Math.floor((new Date(pairing.expires_at).getTime() - now) / 1000))
     : null;
 
+  const groups = new Map();
+  const groupRepeats = mode === 'STOCK_LOOKUP' || mode === 'PRODUCT_REGISTRATION';
+  for (const event of events) {
+    const key = groupRepeats ? JSON.stringify([event.barcode, event.barcode_format]) : event.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(event);
+  }
+  const renderScan = (event) => (
+    <div className="intel-event" key={event.id}>
+      <div><code>{event.barcode}</code><small>{event.barcode_format || 'manual code'} · {new Date(event.created_at).toLocaleTimeString('en-KE')}</small></div>
+      <div className="stock-actions">
+        <button type="button" className="stock-button" disabled={busy} onClick={() => onLoadEvent(event)}>Load scan</button>
+        <button type="button" className="stock-button" disabled={busy} onClick={() => dismiss(event)}>Dismiss</button>
+      </div>
+    </div>
+  );
+
   return (
     <section className="stock-card intel-scanner-panel" aria-label="Inventory phone scanner">
       <header className="stock-section-head">
@@ -231,6 +249,11 @@ export default function InventoryScannerPanel({
       </header>
       <div className="stock-form-body">
         <div className="stock-grid">
+          {activeTab === 'register' && mode !== 'PRODUCT_REGISTRATION' && (
+            <p className="stock-error" role="status">
+              Scans open {modeLabel(mode)}. To scan directly into this form, select Product registration and pair again. Changing mode disconnects the current phone.
+            </p>
+          )}
           <label><span className="stock-label">Scanner mode</span>
             <select className="stock-input" aria-label="Inventory scanner mode" value={mode}
               onChange={(event) => onModeChange(event.target.value)} disabled={busy}>
@@ -300,13 +323,19 @@ export default function InventoryScannerPanel({
 
         <div className="intel-event-list">
           <div className="intel-event-head"><strong>Waiting scans</strong><span>{events.length}</span></div>
-          {events.map((event) => <div className="intel-event" key={event.id}>
-            <div><code>{event.barcode}</code><small>{event.barcode_format || 'manual code'} · {new Date(event.created_at).toLocaleTimeString('en-KE')}</small></div>
-            <div className="stock-actions">
-              <button type="button" className="stock-button" disabled={busy} onClick={() => onLoadEvent(event)}>Load scan</button>
-              <button type="button" className="stock-button" disabled={busy} onClick={() => dismiss(event)}>Dismiss</button>
-            </div>
-          </div>)}
+          <div style={{ maxHeight: '19rem', overflowY: 'auto' }}>
+            {Array.from(groups, ([key, scans]) => scans.length === 1 ? renderScan(scans[0]) : (
+              <div key={key}>
+                {renderScan(scans[0])}
+                <details>
+                  <summary style={{ cursor: 'pointer', padding: '0.5rem' }}>
+                    {scans.length - 1} more scans of {scans[0].barcode}
+                  </summary>
+                  {scans.slice(1).map(renderScan)}
+                </details>
+              </div>
+            ))}
+          </div>
           {!events.length && <p className="intel-empty">No pending scans for this exact binding.</p>}
         </div>
       </div>

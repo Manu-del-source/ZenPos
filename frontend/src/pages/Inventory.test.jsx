@@ -39,7 +39,7 @@ it('creates and assigns a fractional stock unit without adjusting untouched stoc
     name: 'Kilogram', abbreviation: 'kg', allows_fraction: true,
   });
   expect(view.root.findByProps({ 'aria-label': 'Stock unit' }).props.value).toBe('kg');
-  await act(async () => { change('Part Name', 'Rice'); change('Selling Price', '100'); change('Cost Price', '80'); });
+  await act(async () => { change('Product name', 'Rice'); change('Selling Price', '100'); change('Cost Price', '80'); });
   await act(async () => { await view.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
   expect(api.post).toHaveBeenCalledWith('/products/', expect.objectContaining({ name: 'Rice', unit: 'kg', track_inventory: true }));
   expect(api.post).not.toHaveBeenCalledWith('/adjustments/', expect.anything());

@@ -56,7 +56,7 @@ const press = async (label) => { await act(async () => { await clickButton(label
 async function fillProduct({ name = 'Sugar 2kg', openingStock } = {}) {
   await press('Add product');
   await act(async () => {
-    change('Part Name', name);
+    change('Product name', name);
     change('Selling Price', '150');
     change('Cost Price', '120');
   });
@@ -143,11 +143,11 @@ it('registers a scanned unknown barcode with opening stock at the chosen branch'
   });
   expect(view.root.findByProps({ role: 'status' }).children[0].props.children.join('')).toContain('Not in the catalogue');
 
-  await press('Register with opening stock');
+  await press('Enter details manually');
 
   expect(view.root.findByProps({ 'aria-label': 'Primary barcode' }).props.value).toBe('6001234567890');
   await act(async () => {
-    change('Part Name', 'Scanned Soap');
+    change('Product name', 'Scanned Soap');
     change('Selling Price', '90');
     change('Cost Price', '70');
     change('Opening Stock', '5');
@@ -214,3 +214,32 @@ it('keeps stock read-only when editing an existing product', async () => {
 function clickButtonByAria(label) {
   return view.root.findAllByType('button').find((node) => node.props['aria-label'] === label);
 }
+
+it('keeps the scanned barcode through suggestion review and explicit save', async () => {
+  mockApi({
+    branches: [{ id: 'branch-1', name: 'Westlands', is_active: true }],
+    search: Object.assign(new Error('Not found'), { response: { status: 404 } }),
+  });
+  await render({ ...INVENTORY_MANAGER });
+  await act(async () => { change('Scan barcode', '00123456'); });
+  await press('Scan');
+  api.post.mockResolvedValueOnce({ data: { status: 'new', suggestion: { name: 'Soap' } } });
+  await press('Look up product details');
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(api.post).toHaveBeenCalledWith('/product-intel/lookup/', {
+    barcode: '00123456', barcode_format: '', branch: 'branch-1',
+  });
+  expect(view.root.findByProps({ 'aria-label': 'Primary barcode' }).props).toMatchObject({
+    value: '00123456', readOnly: true,
+  });
+  expect(view.root.findByProps({ 'aria-label': 'Product name' }).props.value).toBe('Soap');
+  await act(async () => {
+    change('Product name', 'Soap 100g');
+    change('Selling Price', '90');
+    change('Cost Price', '70');
+  });
+  await submit();
+  expect(api.post).toHaveBeenCalledWith('/products/', expect.objectContaining({
+    barcode: '00123456', name: 'Soap 100g',
+  }));
+});
