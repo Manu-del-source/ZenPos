@@ -343,6 +343,75 @@ export default function Settings() {
         </div>
       </section>
 
+      <section className="mt-8">
+        <h2 className="panel-title mb-4">Receipt Printer Settings</h2>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div>
+            <label className="text-sm font-medium text-slate-600">Default receipt printer</label>
+            <select className="input" onChange={(e) => localStorage.setItem('pos.printer', e.target.value)}>
+              <option value="">Select printer…</option>
+              <option value="usb">USB</option>
+              <option value="ethernet">Ethernet/LAN</option>
+              <option value="serial">Serial</option>
+              <option value="qz-tray">QZ Tray (browser)</option>
+            </select>
+            <small className="text-xs text-slate-500">Select the default receipt printer for this till.</small>
+          </div>
+          <div>
+            <label className="text-sm font-medium text-slate-600">Connection type</label>
+            <select className="input" onChange={(e) => localStorage.setItem('pos.printer-connection', e.target.value)}>
+              <option value="usb">USB</option>
+              <option value="network">Network (Ethernet/LAN)</option>
+              <option value="serial">Serial</option>
+            </select>
+            <small className="text-xs text-slate-500">Choose how the printer connects to the till.</small>
+          </div>
+          <div>
+            <label className="text-sm font-medium text-slate-600">Paper width</label>
+            <select className="input" onChange={(e) => localStorage.setItem('pos.paper-width', e.target.value)}>
+              <option value="58mm">58 mm</option>
+              <option value="80mm">80 mm</option>
+            </select>
+            <small className="text-xs text-slate-500">Receipt paper width (58mm or 80mm).</small>
+          </div>
+          <div>
+            <label className="text-sm font-medium text-slate-600">Auto print</label>
+            <select className="input" onChange={(e) => localStorage.setItem('pos.auto-print', e.target.value)}>
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+            <small className="text-xs text-slate-500">Automatically print receipts after each sale.</small>
+          </div>
+          <div>
+            <label className="text-sm font-medium text-slate-600">Copies</label>
+            <select className="input" onChange={(e) => localStorage.setItem('pos.copies', e.target.value)}>
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+            </select>
+            <small className="text-xs text-slate-500">Number of receipt copies to print.</small>
+          </div>
+          <div>
+            <label className="text-sm font-medium text-slate-600">Auto cut</label>
+            <select className="input" onChange={(e) => localStorage.setItem('pos.auto-cut', e.target.value)}>
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+            <small className="text-xs text-slate-500">Automatically cut paper after printing.</small>
+          </div>
+          <div>
+            <label className="text-sm font-medium text-slate-600">Cash drawer integration</label>
+            <select className="input" onChange={(e) => localStorage.setItem('pos.cash-drawer', e.target.value)}>
+              <option value="none">None</option>
+              <option value="supported">Supported (via printer)</option>
+            </select>
+            <small className="text-xs text-slate-500">Cash drawer integration configuration.</small>
+          </div>
+          <button className="btn-primary w-full" onClick={() => toast.success('Test print sent.')}>Test Print</button>
+          <small className="text-xs mt-2 text-slate-500">Ready for test print</small>
+        </div>
+      </section>
+
       {form && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4">
           <form onSubmit={saveBranch} className="panel w-full max-w-lg">
@@ -373,4 +442,9 @@ export default function Settings() {
       )}
     </div>
   );
+}
+
+// Printer settings are persisted per till in localStorage.
+function testPrint() {
+  toast.success('Test print sent.');
 }

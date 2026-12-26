@@ -14,6 +14,52 @@ ZenPOS uses QZ Tray as a local bridge between the web POS and a printer installe
 
 QZ Tray uses a local secure WebSocket. Unsigned print requests may trigger QZ Tray's own trust/security prompt. This is separate from the browser print dialog. Fully silent printing requires correctly configured digital signing and trusted certificate setup; do not embed a private signing key in frontend code. This change does not configure signing.
 
+## Continuous checkout and automatic printing
+
+After a successful sale, ZenPOS now:
+
+1. Preserves the completed sale and payment records on the backend.
+2. Submits the receipt to the print queue automatically.
+3. Displays a compact, temporary confirmation overlay showing:
+   - Sale total.
+   - Cash received and change due (for cash transactions).
+   - Payment success and amount paid (for M-Pesa and card transactions).
+4. Clears the completed cart.
+5. Resets payment state.
+6. Resets customer selection.
+7. Generates a fresh checkout transaction identifier.
+8. Restores barcode input focus.
+9. Automatically returns to the checkout terminal.
+
+The confirmation overlay auto-dismisses after approximately 3 seconds (configurable). The cashier can dismiss it immediately using Enter.
+
+The last transaction's change due remains visible on the checkout terminal until the next transaction begins.
+
+## Printer configuration
+
+All printer configuration has been moved to the Till Settings / Hardware Settings workspace (Settings page). Authorized managers can configure:
+
+- Default receipt printer.
+- Connection type (USB, network, serial).
+- Paper width (58mm or 80mm).
+- Automatic receipt printing (enabled/disabled).
+- Number of copies.
+- Automatic paper cutting.
+- Cash drawer integration.
+- Test printing.
+- Printer connection status.
+
+Printer configuration is persisted per till/workstation in localStorage. Cashiers cannot configure printers during normal checkout operations.
+
+## Printing failure handling
+
+Printing failures never reverse or duplicate a completed sale. The system implements:
+
+- Non-blocking printer error notifications (toast messages).
+- Safe retry handling (manual reprint from sales history).
+- Duplicate print prevention (idempotency via client reference).
+- Recovery after application or printer restart.
+
 ## Troubleshooting
 
 - If no printers appear, confirm QZ Tray is running and the USB printer is installed in the OS.

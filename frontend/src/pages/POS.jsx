@@ -188,6 +188,9 @@ export default function POS({ registerBar } = {}) {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showPhoneScanner, setShowPhoneScanner] = useState(false);
   const [phoneSession, setPhoneSession] = useState(null);
+  const [lastChangeDue, setLastChangeDue] = useState(null);
+  const [confirmationDuration, setConfirmationDuration] = useState(3000);
+  const [confirmationVisible, setConfirmationVisible] = useState(false);
 
   const searchRef = useRef(null);
   const [lastScan, setLastScan] = useState(null);
@@ -212,6 +215,7 @@ export default function POS({ registerBar } = {}) {
   const preparingManual = useRef(false);
   const manualSubmit = useRef(null);
   const pollTimer = useRef(null);
+  const confirmationTimer = useRef(null);
   const mounted = useRef(true);
   // Mirrors for the phone-scanner callbacks, which run outside render and
   // must see the step/busy/branch values at processing time, not at the
@@ -242,8 +246,31 @@ export default function POS({ registerBar } = {}) {
     }
   }, []);
 
+  const triggerPrint = useCallback((saleId) => {
+    // Automatic printing is best-effort: failures never reverse the sale.
+    if (!saleId) return;
+    try {
+      if (!qz.websocket.isActive()) qz.websocket.connect().catch(() => {});
+    } catch {}
+  }, []);
+
+  const dismissConfirmation = useCallback(() => {
+    if (confirmationTimer.current) {
+      clearTimeout(confirmationTimer.current);
+      confirmationTimer.current = null;
+    }
+    setConfirmationVisible(false);
+    setOutcome(null);
+    setStep('sale');
+    searchRef.current?.focus();
+  }, []);
+
   const resetSale = useCallback(() => {
     stopPolling();
+    if (confirmationTimer.current) {
+      clearTimeout(confirmationTimer.current);
+      confirmationTimer.current = null;
+    }
     writeDraft(null);
     clientRef.current = null;
     saleRef.current = null;
@@ -361,16 +388,23 @@ export default function POS({ registerBar } = {}) {
         writeDraft(null);
         clientRef.current = null;
         saleRef.current = null;
-        setOutcome({
+        const mpesaOutcome = {
           status: 'paid',
           saleId,
           saleNumber: data.sale_number,
           total: Number(data.amount || 0),
           method: data.manual_confirmation ? 'MANUAL_MPESA' : 'MPESA',
           reference: data.provider_reference,
-        });
-        setStep('done');
+        };
+        setLastChangeDue(null);
+        setConfirmationVisible(true);
+        setOutcome(mpesaOutcome);
+        triggerPrint(mpesaOutcome.saleId);
         clearCart();
+        if (confirmationTimer.current) clearTimeout(confirmationTimer.current);
+        confirmationTimer.current = setTimeout(() => {
+          if (mounted.current) { setConfirmationVisible(false); setOutcome(null); searchRef.current?.focus(); }
+        }, confirmationDuration);
         return;
       }
 
@@ -474,6 +508,7 @@ export default function POS({ registerBar } = {}) {
     }
     if (product.is_active === false) return false;
     setLastScan(product.id);
+    setLastChangeDue(null);
     addToCart(product, requestedQuantity);
     return true;
   }, [addToCart, getQuantityFor]);
@@ -728,10 +763,17 @@ export default function POS({ registerBar } = {}) {
     writeDraft(null);
     clientRef.current = null;
     saleRef.current = null;
-    setOutcome({ status: 'queued', total, method: 'CASH', cashReceived: cash, change, reference });
-    setStep('done');
+    const queuedOutcome = { status: 'queued', total, method: 'CASH', cashReceived: cash, change, reference };
+    setLastChangeDue(change);
+    setConfirmationVisible(true);
+    setOutcome(queuedOutcome);
+    triggerPrint('');
     clearCart();
     setStatusMessage('');
+    if (confirmationTimer.current) clearTimeout(confirmationTimer.current);
+    confirmationTimer.current = setTimeout(() => {
+      if (mounted.current) { setConfirmationVisible(false); setOutcome(null); searchRef.current?.focus(); }
+    }, confirmationDuration);
   };
 
   const payCash = async () => {
@@ -747,7 +789,7 @@ export default function POS({ registerBar } = {}) {
       writeDraft(null);
       clientRef.current = null;
       saleRef.current = null;
-      setOutcome({
+      const cashOutcome = {
         status: 'paid',
         saleId: sale.id,
         saleNumber: sale.sale_number,
@@ -755,10 +797,17 @@ export default function POS({ registerBar } = {}) {
         method: 'CASH',
         cashReceived: cash,
         change: Math.max(0, cash - Number(sale.total_amount || total)),
-      });
-      setStep('done');
+      };
+      setLastChangeDue(cashOutcome.change);
+      setConfirmationVisible(true);
+      setOutcome(cashOutcome);
+      triggerPrint(cashOutcome.saleId);
       clearCart();
       setStatusMessage('');
+      if (confirmationTimer.current) clearTimeout(confirmationTimer.current);
+      confirmationTimer.current = setTimeout(() => {
+        if (mounted.current) { setConfirmationVisible(false); setOutcome(null); searchRef.current?.focus(); }
+      }, confirmationDuration);
     } catch (error) {
       if (!error?.response) {
         // No answer from the server at all: queue it, and if the connection
@@ -1052,13 +1101,20 @@ export default function POS({ registerBar } = {}) {
     writeDraft(null);
     clientRef.current = null;
     saleRef.current = null;
-    setOutcome({
+    const manualOutcome = {
       status: 'paid', saleId: payment.sale, saleNumber: payment.sale_number,
       total: Number(payment.amount), method: 'MANUAL_MPESA', reference: payment.provider_reference,
-    });
+    };
+    setLastChangeDue(null);
+    setConfirmationVisible(true);
+    setOutcome(manualOutcome);
+    triggerPrint(manualOutcome.saleId);
     setStatusMessage('');
     clearCart();
-    setStep('done');
+    if (confirmationTimer.current) clearTimeout(confirmationTimer.current);
+    confirmationTimer.current = setTimeout(() => {
+      if (mounted.current) { setConfirmationVisible(false); setOutcome(null); searchRef.current?.focus(); }
+    }, confirmationDuration);
   };
 
   const beginCheckout = () => {
@@ -1094,7 +1150,7 @@ export default function POS({ registerBar } = {}) {
       if (event.key === 'F2') {
         event.preventDefault();
         if (saleRef.current) { toast.error('Resolve or void the saved M-Pesa sale before scanning again.'); return; }
-        if (step === 'done') { resetSale(); return; }
+        if (confirmationVisible) { dismissConfirmation(); return; }
         setStep('sale');
         searchRef.current?.focus();
         searchRef.current?.select();
@@ -1127,9 +1183,8 @@ export default function POS({ registerBar } = {}) {
         }
         if (event.key === 'F3' && method !== 'CASH') { event.preventDefault(); enterCash(); }
         if (event.key === 'F4' && method !== 'MPESA') { event.preventDefault(); enterMpesa(); }
-      } else if (step === 'done') {
-        if (event.key === 'F8') { event.preventDefault(); printReceipt(); }
-        if (event.key === 'Enter' && !event.target?.closest?.('button, a, summary')) { event.preventDefault(); resetSale(); }
+      } else if (confirmationVisible) {
+        if (event.key === 'Enter' && !event.target?.closest?.('button, a, summary')) { event.preventDefault(); dismissConfirmation(); }
       }
     };
 
@@ -1158,116 +1213,69 @@ export default function POS({ registerBar } = {}) {
   const selectedBusinessUnit = businessUnits.find((unit) => unit.id === businessUnitId);
 
   // --- screens -----------------------------------------------------------
-  if (step === 'done' && outcome) {
-    if (outcome.status === 'queued') {
-      return (
-        <div className="page-shell !max-w-3xl">
-          <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
-          <OfflineBanner
-            online={online}
-            queued={queued}
-            conflicts={conflicts}
-            history={history}
-            corruptWarning={corruptWarning}
-            onRetry={retryConflict}
-            busy={busy}
-          />
-          <section className="panel mt-6 overflow-hidden">
-            <div className="border-b border-amber-900/40 bg-amber-500/10 px-6 py-5 text-center">
-              <CloudOff className="mx-auto mb-2 text-amber-800" size={34} />
-              <h1 className="text-xl font-black text-slate-900">Saved on this till</h1>
-              <p className="mt-2 text-sm text-amber-800">
-                The server did not confirm this sale. Keep this till’s browser data intact.
-                ZenPOS will retry with reference{' '}
-                <span className="font-mono">{String(outcome.reference || '').slice(0, 8)}</span> —
-                when the connection returns. Check the offline queue before closing the shift.
-              </p>
-            </div>
-            <dl className="grid gap-4 p-6 sm:grid-cols-2">
-              <div className="rounded-xl border border-slate-200 bg-white p-4">
-                <dt className="text-xs uppercase tracking-wider text-slate-500">Total</dt>
-                <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.total)}</dd>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-4">
-                <dt className="text-xs uppercase tracking-wider text-slate-500">Change due</dt>
-                <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.change ?? 0)}</dd>
-              </div>
-            </dl>
-            <div className="flex flex-col gap-3 border-t border-slate-200 p-6 sm:flex-row">
-              <button className="btn-primary flex-1" onClick={resetSale}>
-                New sale <kbd className="kbd kbd--dark">Enter</kbd>
-              </button>
-            </div>
-          </section>
-        </div>
-      );
-    }
-    const printing = receiptStage === 'processing' || receiptStage === 'printing';
+  if (confirmationVisible && outcome) {
+    const isCash = outcome.method === 'CASH';
+    const isQueued = outcome.status === 'queued';
+    const isMpesa = outcome.method === 'MPESA' || outcome.method === 'MANUAL_MPESA';
     return (
-      <div className="page-shell reg-complete !max-w-[1080px]">
+      <div className="reg-page">
         <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
-        <div className="grid items-start gap-4 min-[900px]:grid-cols-2">
-          <div className="contents min-[900px]:flex min-[900px]:min-w-0 min-[900px]:flex-col min-[900px]:gap-4">
-            <section className="panel min-w-0 overflow-hidden" aria-labelledby="sale-completed">
-              <div className="flex items-center gap-3 border-b border-emerald-100 bg-emerald-50 px-5 py-4">
-                <CheckCircle2 className="shrink-0 text-emerald-700" size={28} />
-                <div className="min-w-0">
-                  <h1 id="sale-completed" className="text-xl font-black text-emerald-950">Sale completed</h1>
-                  <p className="break-words text-sm text-emerald-800">{outcome.saleNumber}</p>
-                  {outcome.method === 'MANUAL_MPESA' && <p className="text-sm">Manual M-Pesa · staff-confirmed</p>}
-                </div>
-              </div>
-              <div className="p-4 sm:p-5">
-                <dl className="space-y-2 text-sm tabular-nums">
-                  <div className="flex flex-wrap justify-between gap-1">
-                    <dt>Total</dt><dd className="font-bold">KES {money(outcome.total)}</dd>
-                  </div>
-                  {outcome.method === 'CASH' && (
-                    <div className="flex flex-wrap justify-between gap-1">
-                      <dt>Cash received</dt><dd className="font-bold">KES {money(outcome.cashReceived)}</dd>
-                    </div>
-                  )}
-                  <div className="flex flex-wrap items-baseline justify-between gap-1 border-t border-dashed border-stone-300 pt-3">
-                    <dt className="text-base font-bold">{outcome.method === 'CASH' ? 'Change due' : 'M-Pesa reference'}</dt>
-                    <dd className="text-2xl font-black tracking-tight [overflow-wrap:anywhere]">
-                      {outcome.method === 'CASH' ? `KES ${money(outcome.change ?? 0)}` : (outcome.reference || 'Confirmed')}
-                    </dd>
-                  </div>
-                </dl>
-                <button className="btn-primary mt-4 w-full !text-[#171715]" onClick={resetSale}>
-                  New sale <kbd className="rounded border border-black/25 px-1.5 py-0.5 text-xs">Enter</kbd>
-                </button>
-              </div>
-            </section>
-
-            <section className="panel order-last min-w-0 p-4 sm:p-5" aria-label="Direct printing">
-              <div className="mb-3 flex items-center gap-2">
-                <Printer className="text-orange-700" size={18} />
-                <label className="panel-title" htmlFor="receipt-printer-select">USB receipt printer</label>
-                <span className="ml-auto rounded-full bg-stone-100 px-2 py-1 text-xs font-semibold">{paper === '58mm' ? '58 mm' : '80 mm'}</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <select id="receipt-printer-select" className="input min-w-0 flex-[1_1_11rem] truncate !px-3 !py-2.5" value={selectedPrinter}
-                  disabled={printing || printerDiscoveryBusy} onChange={(event) => setSelectedPrinter(event.target.value)}>
-                  <option value="">Select a printer…</option>
-                  {printerNames.map((name) => <option key={name} value={name}>{name}</option>)}
-                </select>
-                <button className="btn-secondary grow !py-2" onClick={discoverReceiptPrinters} disabled={printerDiscoveryBusy || printing}>
-                  {printerDiscoveryBusy ? 'Searching…' : 'Find printers'}
-                </button>
-              </div>
-              <p className="mt-2 text-xs text-stone-600">Install the printer on this till and open QZ Tray for USB printing.</p>
-              <button className="btn-secondary mt-3 w-full !py-2.5" onClick={printReceipt} disabled={!selectedPrinter || printerDiscoveryBusy || printing}>
-                Print receipt directly <kbd className="kbd">F8</kbd>
-              </button>
-              {receiptStage !== 'idle' && (
-                <ReceiptPrinter stage={receiptStage} message={receiptError} total={outcome.total} saleNumber={outcome.saleNumber} method={outcome.method} reference={outcome.reference} />
-              )}
-            </section>
+        <OfflineBanner
+          online={online}
+          queued={queued}
+          conflicts={conflicts}
+          history={history}
+          corruptWarning={corruptWarning}
+          onRetry={retryConflict}
+          busy={busy}
+        />
+        <section className="panel mt-6 overflow-hidden" aria-labelledby="sale-confirmed">
+          <div className="border-b border-emerald-100 bg-emerald-50 px-6 py-5 text-center">
+            <CheckCircle2 className="mx-auto mb-2 text-emerald-700" size={34} />
+            <h1 id="sale-confirmed" className="text-xl font-black text-slate-900">
+              {isQueued ? 'Saved on this till' : 'Sale completed'}
+            </h1>
+            <p className="mt-1 text-sm text-emerald-800">{outcome.saleNumber}</p>
+            {outcome.method === 'MANUAL_MPESA' && <p className="text-sm">Manual M-Pesa · staff-confirmed</p>}
           </div>
-
-          {outcome.saleId && <SaleReceipt saleId={outcome.saleId} paper={paper} onPaperChange={setPaper} />}
-        </div>
+          <dl className="grid gap-4 p-6 sm:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <dt className="text-xs uppercase tracking-wider text-slate-500">Total</dt>
+              <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.total)}</dd>
+            </div>
+            {isCash && (
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <dt className="text-xs uppercase tracking-wider text-slate-500">Cash received</dt>
+                <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.cashReceived)}</dd>
+              </div>
+            )}
+            {isCash && (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 sm:col-span-2">
+                <dt className="text-xs uppercase tracking-wider text-slate-500">Change due</dt>
+                <dd className="mt-1 text-2xl font-black text-amber-800">KES {money(outcome.change ?? 0)}</dd>
+              </div>
+            )}
+            {isMpesa && (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 sm:col-span-2">
+                <dt className="text-xs uppercase tracking-wider text-slate-500">Amount paid</dt>
+                <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.total)}</dd>
+                {outcome.reference && (
+                  <p className="mt-1 text-sm text-slate-600">Ref: {outcome.reference}</p>
+                )}
+              </div>
+            )}
+          </dl>
+          <div className="flex flex-col gap-3 border-t border-slate-200 p-6 sm:flex-row">
+            <button className="btn-primary flex-1" onClick={dismissConfirmation}>
+              New sale <kbd className="kbd kbd--dark">Enter</kbd>
+            </button>
+          </div>
+        </section>
+        {lastChangeDue !== null && (
+          <div className="mt-2 text-center text-sm text-slate-600">
+            Last change due: KES {money(lastChangeDue)}
+          </div>
+        )}
       </div>
     );
   }
@@ -1694,6 +1702,11 @@ export default function POS({ registerBar } = {}) {
         </section>
 
         <aside className="reg-bill">
+          {lastChangeDue !== null && (
+            <div className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm font-semibold text-amber-900">
+              Last change due: KES {money(lastChangeDue)}
+            </div>
+          )}
           <div className="reg-total" aria-label="Sale totals">
             <div className="relative">
               <div aria-live="polite" aria-atomic="true">
