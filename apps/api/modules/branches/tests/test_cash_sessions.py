@@ -68,6 +68,48 @@ def make_sale(client, product, till=None, quantity=1, payment_method="CASH", ref
 
 @pytest.mark.django_db
 class TestOpenSession:
+    def test_start_provisions_once_and_resumes(self, cashier, branch):
+        client = client_for(cashier)
+        payload = {"branch": str(branch.pk)}
+        first = client.post("/api/v2/tills/start/", payload, format="json")
+        assert first.status_code == 201, first.data
+        again = client.post("/api/v2/tills/start/", payload, format="json")
+        assert again.status_code == 200
+        assert again.data["open_session"]["id"] == first.data["open_session"]["id"]
+        assert first.data["open_session"]["opened_by"] == cashier.username
+        assert Till.objects.filter(branch=branch).count() == 1
+
+    def test_start_keeps_two_cashiers_separate(self, cashier, other_cashier, branch):
+        payload = {"branch": str(branch.pk)}
+        first = client_for(cashier).post("/api/v2/tills/start/", payload, format="json")
+        second = client_for(other_cashier).post("/api/v2/tills/start/", payload, format="json")
+        assert first.status_code == second.status_code == 201
+        assert first.data["id"] != second.data["id"]
+        assert CashSession.objects.filter(branch=branch, status=CashSession.Status.OPEN).count() == 2
+
+    def test_start_reuses_available_till(self, cashier, till):
+        response = client_for(cashier).post(
+            "/api/v2/tills/start/", {"branch": str(till.branch_id)}, format="json"
+        )
+        assert response.status_code == 201, response.data
+        assert str(response.data["id"]) == str(till.pk)
+
+    def test_start_respects_branch_and_role(self, cashier, accountant, branch, other_branch):
+        for actor, target in ((cashier, other_branch), (accountant, branch)):
+            response = client_for(actor).post(
+                "/api/v2/tills/start/", {"branch": str(target.pk)}, format="json"
+            )
+            assert response.status_code == 403, response.data
+
+    def test_start_does_not_bypass_disabled_tills(self, cashier, till):
+        till.is_active = False
+        till.save()
+        response = client_for(cashier).post(
+            "/api/v2/tills/start/", {"branch": str(till.branch_id)}, format="json"
+        )
+        assert response.status_code == 400
+        assert not Till.objects.filter(branch=till.branch, is_active=True).exists()
+
     def test_cashier_opens_session_at_their_till(self, cashier, till):
         client = client_for(cashier)
         response = open_session(client, till, opening_cash="500.00")
