@@ -148,7 +148,7 @@ class BranchViewSet(BranchScopedMixin, viewsets.ModelViewSet):
 class TillViewSet(BranchScopedMixin, viewsets.ModelViewSet):
     """Tills in the caller's branches.
 
-    Creation and deactivation are management acts (``tills.manage``); reading
+    Manual creation and deactivation are management acts (``tills.manage``); reading
     a till — including the open session it is running — needs only branch view
     access, because the cashier's POS must be able to name the register it is
     selling from. Deletion is refused: closed sessions and cash movements hang
@@ -171,11 +171,64 @@ class TillViewSet(BranchScopedMixin, viewsets.ModelViewSet):
 
     required_permissions = ("branches.view",)
     required_permissions_by_action = {
+        "start": ("branches.view", "cash.open"),
         "create": ("tills.manage",),
         "update": ("tills.manage",),
         "partial_update": ("tills.manage",),
         "destroy": ("tills.manage",),
     }
+
+    @action(detail=False, methods=["post"])
+    @transaction.atomic
+    def start(self, request):
+        """Start selling without granting the cashier general till management."""
+        user = request.user
+        branch_id = serializers.UUIDField().run_validation(request.data.get("branch"))
+        self.assert_branch_access(branch_id)
+        self.assert_branch_permissions(branch_id)
+        Employee.objects.select_for_update().filter(user_id=user.pk).first()
+        employee = station(user)
+        if employee and employee.branch_id != branch_id:
+            raise PermissionDenied("Use your assigned branch.")
+        branches = Branch.objects.filter(is_active=True)
+        if not user.is_superuser:
+            branches = branches.filter(organization_id=user.organization_id)
+        branch = get_object_or_404(branches, pk=branch_id)
+        tills = self.get_queryset().filter(branch=branch, organization_id=branch.organization_id)
+        existing = CashSession.objects.filter(opened_by=user, status=CashSession.Status.OPEN)
+        if employee and existing.exclude(branch=branch).exists():
+            raise ValidationError("Close your existing shift first.")
+        own = existing.filter(branch=branch).first()
+        if own:
+            till = get_object_or_404(tills, pk=own.till_id, is_active=True)
+            return Response(self.get_serializer(till).data)
+
+        active = tills.filter(is_active=True)
+        occupied = CashSession.objects.filter(branch=branch, status=CashSession.Status.OPEN)
+        free = active.exclude(pk__in=occupied.values("till_id"))
+        till = free.first()
+        if not till:
+            if employee and employee.assigned_till_id:
+                raise ValidationError("Your assigned till is unavailable.")
+            # Serialize first-use provisioning. Never reactivate a disabled register.
+            branch = get_object_or_404(branches.select_for_update(), pk=branch_id)
+            if existing.filter(branch=branch).exists() or free.exists():
+                raise ValidationError("Till availability changed. Refresh and try again.")
+            if tills.exists() and not active.exists():
+                raise ValidationError("All tills are disabled. Enable a till in branch settings.")
+            names = set(tills.values_list("name", flat=True))
+            number = 1
+            while f"Till {number:02d}" in names:
+                number += 1
+            till = Till.objects.create(
+                organization_id=branch.organization_id, branch=branch, name=f"Till {number:02d}"
+            )
+            record_audit(
+                action="till.created", entity_type="till", entity_id=till.pk,
+                actor=user, request=request, branch=branch, after=snapshot(till),
+            )
+        open_cash_session(till=till, actor=user, opening_cash=None, request=request)
+        return Response(self.get_serializer(till).data, status=201)
 
     def perform_create(self, serializer):
         with transaction.atomic():
