@@ -73,3 +73,26 @@ it.each(['unconfigured', 'disconnected'])('keeps the till closed when printing i
   expect(JSON.stringify(view.toJSON())).not.toContain('BALANCED');
   expect(logout).not.toHaveBeenCalled();
 });
+
+it('starts selling without prior till registration for a floating cashier', async () => {
+  vi.stubGlobal('localStorage', { setItem: vi.fn() });
+  api.get.mockResolvedValue({ data: [] });
+  const row = { ...till, open_session: { id: 's', opened_by: 'ian' } };
+  api.post.mockResolvedValue({ data: row });
+  const select = vi.fn();
+  const cashier = { ...me, permissions: ['cash.open'], cashier_station: { branch: 'b', till: null } };
+  await act(async () => { view = create(<TillControl branch="b" me={cashier} select={select} />); });
+  expect(JSON.stringify(view.toJSON())).toContain('Start selling');
+  await submit();
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(api.post).toHaveBeenCalledWith('/tills/start/', { branch: 'b' });
+  expect(select).toHaveBeenCalledWith(row);
+});
+
+it('never replaces a fixed till when it is unavailable', async () => {
+  api.get.mockResolvedValue({ data: [] });
+  const cashier = { ...me, permissions: ['cash.open'], cashier_station: { branch: 'b', till: 'fixed' } };
+  await act(async () => { view = create(<TillControl branch="b" me={cashier} />); });
+  await submit();
+  expect(api.post).not.toHaveBeenCalled();
+});
