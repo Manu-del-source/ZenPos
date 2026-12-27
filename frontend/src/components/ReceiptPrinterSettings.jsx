@@ -39,7 +39,7 @@ export default function ReceiptPrinterSettings({ user, branches }) {
   }
   return <section className="panel mt-8 p-5" aria-label="Receipt printer settings">
     <h2 className="panel-title mb-4">Receipt printer settings</h2>
-    <p className="text-sm text-slate-600 mb-3">Configure the installed printer on this workstation for each till. QZ Tray must be running locally.</p>
+    <p className="text-sm text-slate-600 mb-3">Configure the installed printer on this workstation for each till. Choose USB for a local ESC/POS thermal printer.</p>
     <div className="grid gap-4 md:grid-cols-2">
       <label>Branch<select className="input" value={branch} disabled={busy} onChange={e => setBranch(e.target.value)}>
         <option value="">Select branch</option>{branches.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
@@ -47,6 +47,18 @@ export default function ReceiptPrinterSettings({ user, branches }) {
       <label>Till<select className="input" value={till} disabled={busy} onChange={e => setTill(e.target.value)}>
         <option value="">Select till</option>{tills.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
       </select></label>
+      <label>Connection<select className="input" value={settings.mode || 'qz'} disabled={!scope || busy}
+        onChange={e => setSettings({ ...settings, mode: e.target.value, printer: '', usbKey: '' })}>
+        <option value="usb">USB thermal printer (ZenPOS)</option>
+        <option value="qz">QZ Tray</option>
+      </select></label>
+      {settings.mode === 'usb' ? <>
+        <label>Installed printer name<input className="input" disabled={!scope || busy} value={settings.printer}
+          onChange={e => update('printer', e.target.value)} /></label>
+        <label>Local pairing key<input type="password" autoComplete="off" className="input" disabled={!scope || busy}
+          value={settings.usbKey || ''} onChange={e => update('usbKey', e.target.value.trim())} /></label>
+        <p className="text-sm">Run zenpos_usb.py on this computer with the same printer name and origin {window.location.origin}. Test before saving.</p>
+      </> : <>
       <label>Receipt printer<select className="input" value={settings.printer} disabled={!scope || busy} onChange={e => update('printer', e.target.value)}>
         <option value="">Select installed printer</option>{[...new Set([...printers, settings.printer].filter(Boolean))].map(name => <option key={name} value={name}>{name}</option>)}
       </select></label>
@@ -54,6 +66,7 @@ export default function ReceiptPrinterSettings({ user, branches }) {
         const names = await discoverPrinters(); setPrinters(names);
         setMessage(names.length ? 'Select your installed printer.' : 'No installed printers found.');
       })}>Find printers</button>
+      </>}
       <label>Paper width<select className="input" value={settings.paper} disabled={!scope || busy} onChange={e => update('paper', e.target.value)}>
         <option value="58mm">58 mm</option><option value="80mm">80 mm</option>
       </select></label>
@@ -64,6 +77,7 @@ export default function ReceiptPrinterSettings({ user, branches }) {
     </div>
     <div className="flex gap-2 mt-4">
       <button type="button" className="btn-primary" disabled={!scope || busy} onClick={() => run(async () => {
+        if (settings.mode === 'usb' && (!settings.printer.trim() || !settings.usbKey)) throw new Error('Enter the printer name and pairing key.');
         savePrinterSettings(scope, settings); toast.success('Printer settings saved.');
       })}>Save printer settings</button>
       <button type="button" className="btn-secondary" disabled={!scope || busy || !settings.printer} onClick={() => run(async () => {

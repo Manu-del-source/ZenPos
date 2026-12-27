@@ -64,3 +64,32 @@ it('sends a single till report directly to the configured thermal printer', asyn
   expect(await printClosingSlip(null, 'Close')).toBe(false);
   expect(qz.print).toHaveBeenCalledTimes(1);
 });
+
+describe('local USB printing', () => {
+  beforeEach(() => {
+    savePrinterSettings(scope, { ...settings, mode: 'usb', usbKey: 'local-key' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 204 }));
+    api.get.mockResolvedValue({ data: 'TOTAL KES 600' });
+  });
+
+  it('uses thermal text and submits one closing slip regardless of sale copies', async () => {
+    expect((await printSaleReceipt(scope, 'usb1')).status).toBe('submitted');
+    expect(api.get).toHaveBeenCalledWith('/sales/usb1/receipt/', {
+      params: { output: 'thermal', width: '58' }, responseType: 'text',
+    });
+    expect(await printClosingSlip(scope, 'SHORTAGE 20')).toBe(true);
+    expect(fetch.mock.calls.map(([url]) => url.split('/').pop())).toEqual(['check', 'print', 'print']);
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ printer: 'Thermal', copies: 2, text: 'TOTAL KES 600' });
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ printer: 'Thermal', copies: 1, text: 'SHORTAGE 20' });
+    expect(qz.print).not.toHaveBeenCalled();
+  });
+
+  it('allows retry after pairing failure but never repeats an uncertain submission', async () => {
+    fetch.mockResolvedValueOnce({ status: 401 });
+    expect((await printSaleReceipt(scope, 'usb2')).status).toBe('failed');
+    fetch.mockResolvedValueOnce({ status: 204 }).mockRejectedValueOnce(new Error('lost response'));
+    expect((await printSaleReceipt(scope, 'usb2', { retry: true })).status).toBe('unknown');
+    expect((await printSaleReceipt(scope, 'usb2', { retry: true })).status).toBe('duplicate');
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+});
