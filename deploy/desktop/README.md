@@ -6,6 +6,28 @@ the built React application and PostgreSQL 16. There is no Docker, WSL,
 Git, Python or Node installation required on the till. Builds download
 dependencies on GitHub Actions; the installed application starts locally.
 
+## First inventory test
+
+Use a test business and branch. Desktop has a separate local database.
+Your Docker users, products and Tailscale address stay with the Docker
+installation. Use a keyboard or USB scanner that types into the focused
+field for this test. A phone cannot reach the desktop loopback address.
+
+1. Open Inventory → Scan to inventory. Type a new barcode with a leading
+   zero and press Enter. Choose Enter details manually, check the linked
+   barcode, and save a test product with two opening units.
+2. Scan it again. Check the branch, product and two units on hand.
+   Leave without recording stock. A lookup alone must preserve the quantity.
+3. Try another unknown code and choose Look up product details. Check the
+   suggested name if available. External sources may need connectivity.
+   Cancel and verify that no new item was saved.
+4. Scan the first code at checkout. Verify one matching line and its price.
+   Remove it before leaving the test till.
+
+The separate [USB printing service](../usb/README.md) is outside the
+desktop bundle. Verify any printer integration on the actual till before
+relying on automatic receipts or closing slips.
+
 ## Windows
 
 ### Compatibility and USB installation
