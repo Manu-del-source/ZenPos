@@ -238,32 +238,33 @@ OS, exercise local routes, login, backup and test restore, stop and
 restart. Artifacts contain program files only, not smoke-test data.
 They are unsigned pilot builds. Windows release artifacts are published only after the same installer passes both Windows hosted-runner acceptance jobs. Physical scanner and printer validation and complete disconnected client-PC acceptance remain manual.
 
-### Original pilot cashier update
+### Offline application updates
 
-The `ZenPOS-Desktop-Cashier-Update` artifact for the floating-cashier change
-is an application-only update, not a standalone installer. It is compatible
-only with the original pilot build (source a443ccbd15479c2cf7071bfd6c8bda70b6b29713,
-packaged PR merge checkout 93596733dff40ab7562bdbcaaf9e9a6ee736ffca).
-The build verifies that the runtime and dependencies have not changed.
-Back up the database from ZenPOS Operator while the app is still running,
-close all active shifts, quit the application completely, and extract the
-update artifact into a new directory. Run from that directory:
+For an existing installation, use the ZenPOS-Desktop-Update artifact from
+the most recent successful Desktop packages run on master. Confirm the
+source commit and successful CI first. Extract the entire artifact into a
+fresh local folder. A trusted USB drive can carry it to an offline till.
+The kit runs code. Only use your own verified GitHub build. Its embedded
+checksum detects damage but does not authenticate the publisher.
 
-Linux:
+1. Finish pending sync, close shifts, make a database backup and verify
+   it with ZenPOS Operator. Exit ZenPOS and Operator completely.
+2. As the same Windows user, double-click Update-ZenPOS.cmd. On Fedora,
+   open a terminal in the extracted folder and run `bash update.sh`.
+   For a custom installation run the launcher from a terminal with
+   `--install-dir "path to installation"`. If Python is outside the default
+   location, use the installed Python directly with
+   `-I -B apply_update.py --install-dir "path to installation"`.
+3. Check the two revision IDs. Type UPDATE only for a known newer build.
+   To test compatibility without installing, pass `--check`. Commit IDs
+   are not ordered, so the updater cannot detect every downgrade.
+4. Start ZenPOS normally. Verify login, branch, stock and a test transaction
+   before reopening. Allow time for the normal pre-migration backup.
 
-```bash
-~/.local/opt/zenpos-desktop/resources/runtime/bin/python3 -I apply_cashier_update.py
-```
-
-Windows PowerShell:
-
-```powershell
-& "$env:LOCALAPPDATA\Programs\ZenPOS Desktop\resources\runtime\python.exe" -I .\apply_cashier_update.py
-```
-
-The updater checks the installed version and archive checksum, checks that
-PostgreSQL is stopped, and retains the previous program directory. It does
-not replace the database, generated .env, logs or backup directory.
-Restart ZenPOS, sign in again, and test the shift and sale flow. For newer
-or incompatible builds use a full installer and preserve the data directory.
-
+The update replaces the API and frontend, keeping the runtime, local data,
+configuration and backups. It retains the prior server folder inside
+resources for recovery. A failed file swap attempts to restore that folder.
+If interrupted, preserve both folders and contact the operator. Database
+migrations are separate. Never roll back program files over a migrated
+database without checking schema compatibility and restoring the matching
+backup if needed. A launcher or dependency change needs a full package.

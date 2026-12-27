@@ -96,12 +96,16 @@ with (contextlib.nullcontext(sys.argv[2]) if len(sys.argv) > 2 else
         subprocess.run([*cmd, "verify-restore"], check=True)
     finally:
         stop(server, log)
+    offset = (data / "smoke.log").stat().st_size
     server, log = start()
     try:
         with opener.open(url + "/healthz/") as r:
             assert json.load(r)["database"] == "ok"
     finally:
         stop(server, log)
+    restart = (data / "smoke.log").read_bytes()[offset:]
+    assert b"Reusing verified startup state" in restart, restart[-2000:]
+    assert b"Starting manage migrate" not in restart
     assert server.returncode == 0, "Server did not shut down cleanly"
     print("Native package server startup, routes, backup, restore rehearsal, shutdown and restart passed.")
 

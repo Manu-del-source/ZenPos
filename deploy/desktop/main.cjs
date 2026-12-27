@@ -37,6 +37,14 @@ function startServer() {
   child = spawn(python, ['-I', '-B', '-u', runner, '--data', data, 'serve'], {
     cwd: resources, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
   });
+  const stages = new Map([
+    ['database', 'Starting the local database…'],
+    ['backup', 'Backing up your database before the update…'],
+    ['migrations', 'Preparing database tables. This can take several minutes on a new installation.'],
+    ['permissions', 'Configuring database access…'],
+    ['assets', 'Preparing application files…'],
+    ['server', 'Starting ZenPOS and checking the database connection…'],
+  ]);
   let buffer = '';
   child.stdout.on('data', chunk => {
     log.write(chunk);
@@ -44,6 +52,10 @@ function startServer() {
     const lines = buffer.split(/\r?\n/);
     buffer = lines.pop().slice(-8192);
     for (const line of lines) {
+      const stage = stages.get(line.match(/^ZENPOS_STAGE ([a-z]+)$/)?.[1]);
+      if (stage && !localOrigin && !quitting && !win.isDestroyed()) {
+        win.loadURL(windowHtml(stage)).catch(() => {}); // A faster stage may supersede this one.
+      }
       const match = line.match(/^ZENPOS_READY (http:\/\/127\.0\.0\.1:\d{4,5})$/);
       if (match && !localOrigin && !quitting) {
         localOrigin = match[1];
@@ -81,7 +93,7 @@ function createWindow() {
   win.webContents.on('will-redirect', (event, url) => { if (!allowed(url)) event.preventDefault(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-attach-webview', e => e.preventDefault());
-  win.loadURL(windowHtml('Starting the local database and checking the application. First launch may take several minutes.'));
+  win.loadURL(windowHtml('Starting ZenPOS…')).catch(() => {});
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'ZenPOS', submenu: [
       { label: 'Workspace', click: () => { if (localOrigin) win.loadURL(localOrigin); } },
