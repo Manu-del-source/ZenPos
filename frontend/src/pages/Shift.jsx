@@ -17,6 +17,9 @@ export default function Shift({ user = {} }) {
   const stationBranch = user.cashier_station?.branch ?? station?.branch;
   const assignedCashier = Boolean(user.cashier_station);
   const canManageTills = !assignedCashier && (user.is_superuser || user.permissions?.includes('tills.manage'));
+  const canStart = !stationId && !station?.invalid && (user.is_superuser || user.permissions?.includes('cash.open'));
+  const [startBranches, setStartBranches] = useState([]);
+  const [startBranch, setStartBranch] = useState('');
   const [tills, setTills] = useState([]);
   const [selectedTillId, setSelectedTillId] = useState(() => localStorage.getItem('pos.till') || '');
   const [cardTotal, setCardTotal] = useState('');
@@ -55,7 +58,13 @@ export default function Shift({ user = {} }) {
       const available = stationTills(data?.results || (Array.isArray(data) ? data : []), user);
       setTills(available);
       const preferred = preferredId || localStorage.getItem('pos.till') || '';
-      const own = assignedCashier && available.find(till => till.open_session?.opened_by === user.username);
+      if (canStart && !stationBranch && available.every(row => row.open_session && row.open_session.opened_by !== user.username)) {
+        const { data: branches } = await api.get('/branches/', { params: { page_size: 100 } });
+        const active = (branches.results || branches).filter(row => row.is_active);
+        setStartBranches(active);
+        setStartBranch(active.length === 1 ? active[0].id : '');
+      }
+      const own = available.find(till => till.open_session?.opened_by === user.username);
       if (own) {
         setSelectedTillId(String(own.id));
       } else if (preferred && available.some((till) => String(till.id) === String(preferred))) {
@@ -71,7 +80,7 @@ export default function Shift({ user = {} }) {
     } finally {
       setLoading(false);
     }
-  }, [stationId, stationBranch, user.id, user.username, assignedCashier]);
+  }, [stationId, stationBranch, user.id, user.username, canStart]);
 
   useEffect(() => { loadTills(); }, [loadTills]);
 
@@ -96,6 +105,23 @@ export default function Shift({ user = {} }) {
       localStorage.removeItem('pos.cashSession');
     }
   }, [loading, loadError, selectedTill, ownOpenSession]);
+
+  const startSelling = async () => {
+    const branch = stationBranch || startBranch;
+    if (!branch || submitting || !canStart) return;
+    setSubmitting(true);
+    try {
+      const { data } = await api.post('/tills/start/', { branch });
+      setTills(rows => [data, ...rows.filter(row => row.id !== data.id)]);
+      setSelectedTillId(String(data.id));
+      setLastClosed(null);
+      toast.success('Shift open. You can start selling.');
+    } catch (error) {
+      toast.error(apiError(error, 'Could not start selling. Refresh and try again.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const openShift = async (event) => {
     event.preventDefault();
@@ -204,7 +230,7 @@ export default function Shift({ user = {} }) {
           <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-[#FF5938]">Cash control</p>
           <h1 className="text-3xl font-black tracking-tight text-[#171715]">My Shift</h1>
           {station && <p className="mt-2 font-bold">Restaurant · {station.tillName || 'Any available till'}</p>}
-          <p className="mt-2 max-w-2xl text-sm text-slate-600">Open your till to start selling. At closing, enter the cash you are handing over.</p>
+          <p className="mt-2 max-w-2xl text-sm text-slate-600">Start your own shift to sell. At closing, enter the cash you are handing over.</p>
         </div>
         <button type="button" onClick={() => loadTills(selectedTillId)} disabled={loading || submitting} className="btn-secondary flex items-center gap-2">
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
@@ -216,7 +242,7 @@ export default function Shift({ user = {} }) {
           <div className="grid h-11 w-11 place-items-center rounded-xl bg-slate-100 text-[#FF5938]"><Store size={21} /></div>
           <div>
             <h2 className="font-bold text-[#171715]">Register</h2>
-            <p className="text-sm text-slate-600">Choose an available till at your branch.</p>
+            <p className="text-sm text-slate-600">Use an available till or start a new register when none is free.</p>
           </div>
         </div>
         {canManageTills && !registering &&
@@ -247,12 +273,24 @@ export default function Shift({ user = {} }) {
             {loadError} <button type="button" className="underline" onClick={() => loadTills(selectedTillId)}>Retry</button>
           </div>
         )}
-        {!loading && !loadError && tills.length === 0 && (
-          <div className="flex items-start gap-3 rounded-xl border border-amber-800/60 bg-amber-500/10 p-4 text-sm text-amber-900">
-            <AlertTriangle size={18} className="mt-0.5 shrink-0" />
-            <p>{station ? 'Assigned restaurant till unavailable. Ask a manager to check this computer and your branch access.' : 'No active till is available for your account. Ask a manager to create a till for your branch and confirm your branch access.'}</p>
+        {!loading && !loadError && !registering && canStart &&
+          tills.every(row => row.open_session && row.open_session.opened_by !== user.username) && (
+          <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+            <p>ZenPOS will open your shift and set up a till if needed. Use a separate cash drawer for each open shift.</p>
+            {!stationBranch && (startBranches.length ? <label className="block">Selling branch
+              <select className="input mt-1" value={startBranch} disabled={submitting}
+                onChange={event => setStartBranch(event.target.value)}>
+                <option value="">Choose branch</option>
+                {startBranches.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+              </select>
+            </label> : <p>No active branch is available. Create or enable a branch first.</p>)}
+            <button type="button" className="btn-primary" disabled={submitting || !(stationBranch || startBranch)}
+              onClick={startSelling}>{submitting ? 'Starting…' : 'Start selling'}</button>
           </div>
         )}
+        {!loading && !loadError && !tills.length && !canStart && !registering &&
+          <p role="alert">{stationId || station ? 'Your assigned till is unavailable. Check the station assignment.' :
+            canManageTills ? 'Register a till above to begin.' : 'Check your branch access and shift permissions.'}</p>}
         {tills.length > 0 && (
           <label className="block max-w-xl">
             <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Till</span>
@@ -288,6 +326,7 @@ export default function Shift({ user = {} }) {
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
             Your POS sales will be assigned to this till while it remains selected. Cash sales and refunds are recorded in the drawer ledger automatically; M-Pesa does not increase the cash drawer.
           </div>
+          {!station && <a href="/pos" className="btn-primary inline-flex">Go to checkout</a>}
           {station && user.permissions?.includes('restaurant.orders.view') &&
             <a href="/restaurant-orders" className="btn-primary inline-flex">Go to restaurant orders</a>}
           <form onSubmit={closeShift} className="space-y-4 border-t border-slate-200 pt-5">
@@ -323,7 +362,7 @@ export default function Shift({ user = {} }) {
       {selectedTill && occupiedByOther && (
         <section className="panel flex items-start gap-3 border-amber-800/60 p-5 text-amber-900">
           <AlertTriangle size={20} className="mt-0.5 shrink-0" />
-          <div><h2 className="font-bold">Till currently in use</h2><p className="mt-1 text-sm text-amber-900">An open shift belongs to {openSession.opened_by}. Select another till or ask a supervisor to handle the handover.</p></div>
+          <div><h2 className="font-bold">Till currently in use</h2><p className="mt-1 text-sm text-amber-900">An open shift belongs to {openSession.opened_by}. Use a separate available register or wait for handover.</p></div>
         </section>
       )}
 
