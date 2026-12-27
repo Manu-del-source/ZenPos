@@ -97,74 +97,25 @@ const acks = () => api.post.mock.calls
   .filter(([url]) => String(url).startsWith('/scanner/events/'))
   .map(([url, payload]) => ({ url, payload }));
 
-describe('POS phone scanner integration', () => {
-  it('shows a compact connect button beside the barcode input', () => {
-    expect(button('Phone scanner')).toBeTruthy();
-    expect(view.root.findByProps({ 'aria-label': 'Phone connected' })).toBeTruthy();
-  });
-
-  it('adds a phone scan through the existing lookup and cart, then acks ADDED', async () => {
+describe('local-only cashier scanning', () => {
+  it('ignores pending scans from an earlier paired phone on an open till', async () => {
     pendingEvents = [{ id: 'ev-1', barcode: '111111' }];
-    await act(async () => { vi.advanceTimersByTime(2000); });
+    await act(async () => { vi.advanceTimersByTime(10000); });
     await flush();
-    expect(usePOSStore.getState().cart).toHaveLength(1);
-    expect(usePOSStore.getState().cart[0].quantity).toBe(1);
-    expect(acks()).toEqual([
-      { url: '/scanner/events/ev-1/ack/', payload: { outcome: 'ADDED', product: 'p1' } },
-    ]);
-  });
-
-  it('does not add the same delivered event twice when it is polled again', async () => {
-    pendingEvents = [{ id: 'ev-1', barcode: '111111' }];
-    await act(async () => { vi.advanceTimersByTime(2000); });
-    await flush();
-    await act(async () => { vi.advanceTimersByTime(2000); });
-    await flush();
-    expect(usePOSStore.getState().cart[0].quantity).toBe(1);
-    expect(acks()).toHaveLength(1);
-  });
-
-  it('increases quantity for an intentional repeat scan (new event id)', async () => {
-    pendingEvents = [{ id: 'ev-1', barcode: '111111' }];
-    await act(async () => { vi.advanceTimersByTime(2000); });
-    await flush();
-    pendingEvents = [{ id: 'ev-2', barcode: '111111' }];
-    await act(async () => { vi.advanceTimersByTime(2000); });
-    await flush();
-    expect(usePOSStore.getState().cart[0].quantity).toBe(2);
-    expect(acks()).toHaveLength(2);
-  });
-
-  it('acks NOT_FOUND for an unknown barcode without touching the cart', async () => {
-    pendingEvents = [{ id: 'ev-9', barcode: 'unknown-1' }];
-    await act(async () => { vi.advanceTimersByTime(2000); });
-    await flush();
+    expect(button('Phone scanner')).toBeUndefined();
+    expect(api.get.mock.calls.filter(([url]) => url.startsWith('/scanner/'))).toEqual([]);
+    expect(acks()).toEqual([]);
     expect(usePOSStore.getState().cart).toHaveLength(0);
-    expect(acks()).toEqual([
-      { url: '/scanner/events/ev-9/ack/', payload: { outcome: 'NOT_FOUND', reason: 'unknown_barcode' } },
-    ]);
   });
 
-  it('rejects phone scans as checkout_locked while payment is open', async () => {
+  it('counts only barcode entries made at the register', async () => {
+    pendingEvents = [{ id: 'ev-2', barcode: '111111' }];
     await scan('111111');
-    expect(usePOSStore.getState().cart[0].quantity).toBe(1);
-    act(() => button('Checkout').props.onClick());
-    await flush();
-    pendingEvents = [{ id: 'ev-locked', barcode: '111111' }];
-    await act(async () => { vi.advanceTimersByTime(2000); });
+    await act(async () => { vi.advanceTimersByTime(4000); });
     await flush();
     expect(usePOSStore.getState().cart[0].quantity).toBe(1);
-    expect(acks()).toEqual([
-      { url: '/scanner/events/ev-locked/ack/', payload: { outcome: 'REJECTED', reason: 'checkout_locked' } },
-    ]);
-  });
-
-  it('keeps the USB scanner working alongside the phone', async () => {
-    await scan('001');
-    expect(usePOSStore.getState().cart[0].quantity).toBe(1);
-    pendingEvents = [{ id: 'ev-1', barcode: '111111' }];
-    await act(async () => { vi.advanceTimersByTime(2000); });
-    await flush();
+    await scan('111111');
     expect(usePOSStore.getState().cart[0].quantity).toBe(2);
+    expect(acks()).toEqual([]);
   });
 });
