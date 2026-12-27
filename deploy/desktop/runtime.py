@@ -219,17 +219,52 @@ class Runtime:
         finally:
             partial.unlink(missing_ok=True)
 
+    def startup_state(self, version):
+        # A restored database or changed login must not reuse stale setup.
+        manifest = self.data / "staticfiles/staticfiles.json"
+        if not manifest.is_file() or not manifest.stat().st_size:
+            return None
+        result = self.pg(
+            "psql", "-X", "-d", "zenpos", "-Atc",
+            "SELECT (SELECT system_identifier FROM pg_control_system()), "
+            "(SELECT oid FROM pg_database WHERE datname=current_database()), "
+            "(SELECT oid FROM pg_roles WHERE rolname='zenpos_runtime' AND rolcanlogin), "
+            "count(*), max(id), max(applied) FROM django_migrations",
+            capture=True, check=False,
+        )
+        fields = result.stdout.strip().split("|")
+        if result.returncode or len(fields) != 6 or not all(fields):
+            return None
+        return json.dumps([version, fields, (self.data / ".env").stat().st_mtime_ns,
+                           manifest.stat().st_mtime_ns])
+
     def prepare(self):
+        print("ZENPOS_STAGE database", flush=True)
         self.start_db()
         # Keep a pre-migration dump when switching application builds.
         version = (ROOT / "version.txt").read_text().strip()
         marker = self.data / "version.txt"
-        if marker.exists() and marker.read_text().strip() != version:
+        stamp = self.data / "startup-state.json"
+        previous = marker.read_text().strip() if marker.exists() else None
+        saved = stamp.read_bytes() if stamp.exists() else None
+        # Only re-arm after a healthy HTTP response, including on warm starts.
+        stamp.unlink(missing_ok=True)
+        if previous == version and saved:
+            state = self.startup_state(version)
+            if state and saved == state.encode():
+                print("Reusing verified startup state", flush=True)
+                return state
+        if previous and previous != version:
+            print("ZENPOS_STAGE backup", flush=True)
             self.backup()
+        print("ZENPOS_STAGE migrations", flush=True)
         self.worker("manage", "migrate", "--noinput", owner=True)
+        print("ZENPOS_STAGE permissions", flush=True)
         self.worker("provision", owner=True)
+        print("ZENPOS_STAGE assets", flush=True)
         self.worker("manage", "collectstatic", "--noinput")
         marker.write_text(version + "\n")
+        return self.startup_state(version)
 
     def wait_for_parent(self):
         # Electron owns this pipe. Quit on command or EOF, including launcher crashes.
@@ -243,10 +278,12 @@ class Runtime:
             self.port_available(self.port)
             threading.Thread(target=self.wait_for_parent, daemon=True).start()
             try:
-                self.prepare()
+                started = time.monotonic()
+                state = self.prepare()
                 if self.stop_event.is_set():
                     print("Launcher closed during database preparation.", flush=True)
                     return
+                print("ZENPOS_STAGE server", flush=True)
                 print(f"{dt.datetime.now().isoformat()} Starting local HTTP server", flush=True)
                 self.server = subprocess.Popen(self.worker_args("serve"), env=self.env(), cwd=API,
                                                stdin=subprocess.DEVNULL)
@@ -265,6 +302,12 @@ class Runtime:
                     time.sleep(0.5)
                 if self.stop_event.is_set():
                     return
+                if state:
+                    try:
+                        (self.data / "startup-state.json").write_bytes(state.encode())
+                    except OSError as exc:
+                        print(f"Startup cache unavailable: {exc}", flush=True)
+                print(f"Startup took {time.monotonic() - started:.1f}s", flush=True)
                 print("ZENPOS_READY " + self.url, flush=True)
                 while not self.stop_event.wait(10):
                     if self.server.poll() is not None:
