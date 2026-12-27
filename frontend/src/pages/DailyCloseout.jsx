@@ -1,3 +1,4 @@
+import { printTill } from '../lib/tillReceipt';
 import React, { useEffect, useState } from 'react';
 import api, { apiError } from '../services/api';
 import { saveCsv } from '../lib/csvDownload';
@@ -157,7 +158,7 @@ export default function DailyCloseout() {
           {totalsFields.map(([key, label]) => <div className="rounded-lg border border-[#E4DED3] p-3" key={key}><div className="text-xs text-slate-600">{label}</div><div className="font-bold">{money(report.totals[key], report.currency)}</div></div>)}
         </div>
         <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-sm">
-          <thead><tr>{['Till', 'Cashier', 'Closed at', 'Card', 'M-Pesa (not cash)', 'Expected', 'Counted', 'Variance', 'Reviewed'].map((head) => <th className="p-2" key={head}>{head}</th>)}</tr></thead>
+          <thead><tr>{['Till', 'Cashier', 'Closed at', 'Card', 'M-Pesa (not cash)', 'Expected', 'Counted', 'Variance', 'Reviewed', 'Receipt'].map((head) => <th className="p-2" key={head}>{head}</th>)}</tr></thead>
           <tbody>{report.results.map((row) => <tr key={row.session_id} className="border-t">
             <td className="p-2">{row.till}</td><td className="p-2">{row.opened_by}</td>
             <td className="p-2">{row.closed_at.slice(0, 16).replace('T', ' ')}</td>
@@ -165,6 +166,13 @@ export default function DailyCloseout() {
             <td className="p-2">{money(row.mpesa_total, row.currency)}</td>
             <td className="p-2">{money(row.expected_cash, row.currency)}</td><td className="p-2">{money(row.counted_cash, row.currency)}</td>
             <td className="p-2">{money(row.cash_variance, row.currency)}</td><td className="p-2">{row.reviewed_by || 'Not reviewed'}</td>
+            <td><button className="btn-secondary" onClick={async () => {
+              try {
+                const { data } = await api.get('/cash-sessions/' + row.session_id + '/');
+                if (!data.till_report) return toast.error('No saved receipt for this older session.');
+                printTill(data.till_report);
+              } catch (error) { toast.error(apiError(error, 'Could not print till receipt.')); }
+            }}>Reprint</button></td>
           </tr>)}</tbody>
         </table></div>
         <div className="flex items-center justify-between">

@@ -105,7 +105,7 @@ export default function Shift({ user = {} }) {
     try {
       const { data } = await api.post('/cash-sessions/open/', {
         till: selectedTill.id,
-        opening_cash: openingCash,
+        opening_cash: selectedTill.fixed_float ?? openingCash,
       });
       localStorage.setItem('pos.till', String(selectedTill.id));
       localStorage.setItem('pos.till.branch', String(selectedTill.branch));
@@ -269,6 +269,24 @@ export default function Shift({ user = {} }) {
         )}
       </section>
 
+      {canManageTills && selectedTill && (
+        <form key={selectedTill.id} className="panel flex flex-wrap items-end gap-3 p-5" onSubmit={async event => {
+          event.preventDefault();
+          const fixed_float = event.currentTarget.elements.floatAmount.value;
+          setSubmitting(true);
+          try {
+            await api.patch('/tills/' + selectedTill.id + '/', { fixed_float });
+            await loadTills(selectedTill.id);
+            toast.success('Float saved for the next till opening.');
+          } catch (error) { toast.error(apiError(error, 'Could not save float.')); }
+          finally { setSubmitting(false); }
+        }}>
+          <label>Fixed float for next opening (KES)
+            <input className="input" type="number" name="floatAmount" min="0" step="0.01" required defaultValue={selectedTill.fixed_float ?? '0.00'} />
+          </label>
+          <button className="btn-secondary" disabled={submitting || loading}>Save float</button>
+        </form>
+      )}
       {selectedTill && ownOpenSession && (
         <section className="panel space-y-5 p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -341,7 +359,7 @@ export default function Shift({ user = {} }) {
           <form onSubmit={openShift} className="space-y-4">
             <label className="block max-w-sm">
               <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Opening float (KES)</span>
-              <input className="input" type="number" min="0" step="0.01" required value={openingCash} onChange={(event) => setOpeningCash(event.target.value)} />
+              <input className="input" type="number" min="0" step="0.01" required readOnly={selectedTill.fixed_float != null} value={selectedTill.fixed_float ?? openingCash} onChange={(event) => setOpeningCash(event.target.value)} />
             </label>
             <button type="submit" disabled={submitting || !selectedTillId} className="btn-primary flex items-center gap-2 !bg-[#FF5938] hover:!bg-[#E94A2B]">
               <Clock3 size={17} /> {submitting ? 'Opening shift…' : 'Open shift'}

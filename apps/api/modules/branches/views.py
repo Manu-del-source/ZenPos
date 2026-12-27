@@ -291,7 +291,7 @@ class CashSessionViewSet(
         session = open_cash_session(
             till=till,
             actor=request.user,
-            opening_cash=serializer.validated_data["opening_cash"],
+            opening_cash=serializer.validated_data.get("opening_cash"),
             request=request,
         )
         return Response(CashSessionSerializer(session).data, status=201)
@@ -318,6 +318,8 @@ class CashSessionViewSet(
             session=session,
             actor=request.user,
             counted_cash=serializer.validated_data["counted_cash"],
+            held_here=serializer.validated_data.get("held_here"),
+            excludes_float=serializer.validated_data["excludes_float"],
             card_total=serializer.validated_data["card_total"],
             notes=serializer.validated_data.get("notes", ""),
             request=request,

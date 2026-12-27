@@ -70,6 +70,7 @@ class Till(BaseModel):
         on_delete=models.PROTECT,
     )
     name = models.CharField(max_length=64)
+    fixed_float = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     is_active = models.BooleanField(default=True)
 
     class Meta:
@@ -140,6 +141,7 @@ class CashSession(BaseModel):
     expected_cash = models.DecimalField(max_digits=14, decimal_places=2, null=True)
     # counted - expected. Negative means short, positive means over.
     cash_variance = models.DecimalField(max_digits=14, decimal_places=2, null=True)
+    till_report = models.JSONField(null=True, editable=False)
     close_notes = models.CharField(max_length=255, blank=True, default="")
     closed_at = models.DateTimeField(null=True, blank=True)
     closed_by = models.ForeignKey(

@@ -42,7 +42,9 @@ def session_mpesa_total(session: CashSession) -> Decimal:
 
 
 @transaction.atomic
-def open_cash_session(*, till: Till, actor, opening_cash: Decimal, request=None) -> CashSession:
+def open_cash_session(
+    *, till: Till, actor, opening_cash: Decimal | None, request=None
+) -> CashSession:
     """Open a cash session at ``till`` for ``actor``.
 
     Locks the till row so two simultaneous opens serialize: the second one sees
@@ -62,6 +64,13 @@ def open_cash_session(*, till: Till, actor, opening_cash: Decimal, request=None)
 
     if CashSession.objects.filter(till_id=till.pk, status=CashSession.Status.OPEN).exists():
         raise ValidationError({"detail": "This till already has an open cash session."})
+
+    if till.fixed_float is not None:
+        if opening_cash is not None and opening_cash != till.fixed_float:
+            raise ValidationError({"opening_cash": "Reload the configured till float."})
+        opening_cash = till.fixed_float
+    elif opening_cash is None:
+        opening_cash = Decimal("0.00")
 
     session = CashSession.objects.create(
         till=till,
@@ -200,6 +209,8 @@ def close_cash_session(
     session: CashSession,
     actor,
     counted_cash: Decimal,
+    held_here: int | None = None,
+    excludes_float: bool = False,
     card_total: Decimal = Decimal("0.00"),
     notes: str = "",
     request=None,
@@ -246,7 +257,9 @@ def close_cash_session(
             request=request,
         )
         totals = session_cash_totals(session)
-    counted = _money(counted_cash)
+    counted = _money(counted_cash + session.opening_cash if excludes_float else counted_cash)
+    if counted > Decimal("999999999999.99"):
+        raise ValidationError({"counted_cash": "Drawer count exceeds the supported amount."})
 
     session.counted_cash = counted
     session.expected_cash = totals["expected_cash"]
@@ -255,6 +268,10 @@ def close_cash_session(
     session.close_notes = notes.strip()[:255]
     session.closed_at = timezone.now()
     session.closed_by = actor
+    from .till_report import build_till_report
+
+    session.till_report = build_till_report(session, totals)
+    session.till_report["held_here"] = held_here
     session.save()
     record_audit(
         action="cash_session.closed",

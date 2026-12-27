@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
 import { Monitor, PauseCircle, Receipt, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
@@ -58,7 +57,7 @@ function RecentReceipts({ branch, unit, money }) {
 }
 
 export default function RegisterActions({
-  target, me, branch, unit, storageKey, shift, cart, locked, hasBarcode, money, focusScan, replaceCart,
+  target, me, branch, unit, storageKey, onTill, shift, cart, locked, hasBarcode, money, focusScan, replaceCart,
 }) {
   const [held, setHeld] = useState(() => readHeld(storageKey));
   const [dialog, setDialog] = useState('');
@@ -115,10 +114,11 @@ export default function RegisterActions({
       {can('sales.view') && <button type="button" disabled={!branch} onClick={() => setDialog('receipts')}>
         <Receipt size={19} />Receipts
       </button>}
-      {target && can('cash.open') && (
-        <Link to="/shift" className="reg-shift" data-open={shift.open}>
-          {shift.open ? 'Shift open' : 'My Shift'}
-        </Link>
+      {onTill && can(shift.open ? 'cash.close' : 'cash.open') && (
+        <button type="button" className="reg-shift" data-open={shift.open} disabled={locked || loading}
+          onClick={() => onTill(!held || held.length ? 'Resolve held sales in this tab before closing.' : '')}>
+          {shift.open ? 'Close till' : 'Open till'}
+        </button>
       )}
     </div>
   );
