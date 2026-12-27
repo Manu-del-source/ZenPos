@@ -351,7 +351,7 @@ export default function IntelReceivingPanel({
           <div className="stock-grid intel-barcode-grid">
             <label><span className="stock-label">Product barcode *</span><input className="stock-input" aria-label="Receiving barcode"
               value={form.barcode} maxLength={64} disabled={busy || !editable} onChange={(e) => { change('barcode', e.target.value); setLoadedEvent(null); }} required /></label>
-            <label><span className="stock-label">Symbology</span><select className="stock-input" aria-label="Receiving barcode format"
+            <label><span className="stock-label">Barcode format</span><select className="stock-input" aria-label="Receiving barcode format"
               value={form.barcode_format} disabled={busy || !editable} onChange={(e) => change('barcode_format', e.target.value)}>
               <option value="">Detect</option><option value="EAN_13">EAN-13</option><option value="EAN_8">EAN-8</option>
               <option value="UPC_A">UPC-A</option><option value="UPC_E">UPC-E</option><option value="CODE_128">Code 128</option>
@@ -412,7 +412,7 @@ export default function IntelReceivingPanel({
         </table></div>}
       </div>
       <footer className="stock-bottom"><div className="stock-total">{grn?.status === 'POSTED' ? 'Stock posted. Draft retry returns the same GRN.' :
-        `${grn?.lines?.length || 0} draft lines · ${pendingAcks.length} phone scan(s) awaiting posted acknowledgement`}</div>
+        `${grn?.lines?.length || 0} draft lines`}</div>
         <div className="stock-actions">
           {grn?.status === 'POSTED' && pendingAcks.length > 0 && <button type="button" className="stock-button" disabled={busy} onClick={retryAcknowledgements}>Retry phone acknowledgements</button>}
           {grn?.status === 'POSTED' ? <button type="button" className="stock-button" onClick={startNew}><RotateCcw size={14} /> Start new receipt</button> :

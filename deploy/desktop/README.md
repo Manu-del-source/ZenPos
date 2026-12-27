@@ -13,6 +13,11 @@ Your Docker users, products and Tailscale address stay with the Docker
 installation. Use a keyboard or USB scanner that types into the focused
 field for this test. A phone cannot reach the desktop loopback address.
 
+In Scan workspace, choose your branch and use Lookup with a keyboard
+or a USB barcode reader configured to send Enter. Ready to scan means
+the input has focus. No phone pairing is required. A lookup leaves stock
+unchanged. Recent lookups clear when switching branch or leaving the page.
+
 1. Open Inventory → Scan to inventory. Type a new barcode with a leading
    zero and press Enter. Choose Enter details manually, check the linked
    barcode, and save a test product with two opening units.

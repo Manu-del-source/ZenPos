@@ -213,9 +213,9 @@ export default function IntelStockCountPanel({
       <div className="stock-form-body">
         {!posted && <>
           <StockProductPicker branch={selectedBranch} disabled={busy} onPick={(product) => addProduct(product)} />
-          <p className="intel-binding-note">Branch: {selectedBranch?.name || 'choose above'}. Loading a phone scan looks up the product but does not enter a quantity or post stock.</p>
+          <p className="intel-binding-note">Branch: {selectedBranch?.name || 'choose above'}. Enter the physical quantity for each product before posting.</p>
         </>}
-        {unknown && <div className="stock-error" role="alert"><p>No tenant product matches {unknown.barcode}.</p>
+        {unknown && <div className="stock-error" role="alert"><p>No product matches {unknown.barcode}.</p>
           <div className="stock-actions"><button type="button" className="stock-button" onClick={() => onRegister({ ...unknown, event: null })}>Register product</button>
             {unknown.event && <button type="button" className="stock-button" disabled={busy} onClick={async () => {
               try { await onAcknowledge(unknown.event, 'NOT_FOUND', null, 'count_product_not_found'); setUnknown(null); }
@@ -238,7 +238,7 @@ export default function IntelStockCountPanel({
                   value={line.variance_reason} maxLength={255} disabled={busy} placeholder={variance ? 'Required for this estimated variance' : 'Optional if book agrees'}
                   onChange={(e) => updateLine(line.product, 'variance_reason', e.target.value)} /></td>
                 <td><button type="button" className="stock-button" aria-label={`Remove ${line.name}`} disabled={busy} onClick={() => removeLine(line.product)}><X size={14} /></button></td></tr>;
-            })}{!lines.length && <tr><td colSpan={7} className="stock-empty">Search the catalogue or load a paired-phone scan.</td></tr>}</tbody>
+            })}{!lines.length && <tr><td colSpan={7} className="stock-empty">Search your catalogue to add products.</td></tr>}</tbody>
           </table></div>
           <label><span className="stock-label">Count notes / area / shelf</span><textarea className="stock-input" aria-label="Stock count notes"
             value={notes} maxLength={1000} disabled={busy} onChange={(e) => setNotes(e.target.value)} /></label>
@@ -251,7 +251,7 @@ export default function IntelStockCountPanel({
             <td className="stock-num">KES {Number(line.variance_cost || 0).toFixed(2)}</td></tr>)}</tbody>
         </table></div>}
       </div>
-      <footer className="stock-bottom"><div className="stock-total">{posted ? `${posted.lines?.length || 0} posted lines · ${scanEvents.length} phone ack(s) pending` :
+      <footer className="stock-bottom"><div className="stock-total">{posted ? `${posted.lines?.length || 0} posted lines` :
         `${lines.length} lines · ${estimatedCorrections} estimated corrections · no stock moved`}</div>
         <div className="stock-actions">
           <button type="button" className="stock-button" disabled={busy} onClick={() => onPrint(posted ? postedStockCount(posted) : stockCountWorksheet({
