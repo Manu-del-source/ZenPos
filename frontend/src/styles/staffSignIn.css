@@ -1,0 +1,94 @@
+.staff-signin {
+  --ink: #1b1b19;
+  --accent: #b9351c;
+  color-scheme: light;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 448px);
+  place-content: center;
+  padding: 24px 16px;
+  background: #f7f4ed;
+  color: var(--ink);
+  font-family: 'Plus Jakarta Variable', system-ui, sans-serif;
+}
+.staff-signin section {
+  min-width: 0;
+  padding: clamp(20px, 5vw, 40px);
+  background: #fff;
+  border: 1px solid #e3ded3;
+  border-radius: 20px;
+  box-shadow: 0 12px 40px rgb(55 40 15 / 7%);
+}
+.staff-signin .zenpos-brand-mark {
+  background: #ed4a2b;
+  border-radius: 10px;
+  box-shadow: none;
+  transform: none;
+}
+.staff-signin .zenpos-brand-mark span { transform: none; }
+.staff-signin h1 {
+  margin: 24px 0;
+  font-size: 30px;
+  line-height: 1.2;
+  font-weight: 800;
+  letter-spacing: -.04em;
+}
+.staff-signin form { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+.staff-signin label { display: block; margin-bottom: 7px; font-size: 14px; font-weight: 650; }
+.staff-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 14px;
+  color: #6b675e;
+  border: 1px solid #bdb9b0;
+  border-radius: 10px;
+}
+.staff-control:focus-within { border-color: #c63b1d; box-shadow: 0 0 0 3px #ffe5dc; }
+.staff-control input {
+  min-width: 0;
+  flex: 1;
+  height: 48px;
+  font-size: 16px;
+  background: transparent;
+  color: var(--ink);
+  border: none;
+  outline: none;
+}
+.staff-control input::placeholder { color: #77746e; }
+.staff-control button { display: grid; place-items: center; width: 46px; height: 46px; }
+.staff-signin :is(button, a):focus-visible { outline: 3px solid #c63b1d; outline-offset: 2px; }
+.staff-signin button[type="submit"] {
+  margin-top: 4px;
+  min-height: 50px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: white;
+  font-size: 16px;
+  font-weight: 700;
+}
+.staff-signin button[type="submit"]:hover { background: #373633; }
+.staff-signin button:disabled { opacity: .65; cursor: wait; }
+.staff-signin [role="alert"] {
+  margin-bottom: 18px;
+  padding: 12px;
+  background: #fff1ec;
+  color: #98230c;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.staff-signin p, .staff-divider, .staff-privacy {
+  text-align: center;
+  font-size: 14px;
+  color: #615e56;
+  margin: 20px 0 0;
+}
+.staff-divider { margin: 12px 0; }
+.staff-privacy { display: block; margin-top: 10px; color: var(--accent); font-weight: 650; }
+.staff-privacy:hover { text-decoration: underline; }
+@media (max-width: 480px) {
+  .staff-signin { background: white; padding: 0; align-content: start; }
+  .staff-signin section { border: none; box-shadow: none; padding: 36px 20px; }
+}
