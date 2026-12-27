@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import api, { apiError, logout } from '../services/api';
 import { stationTills } from '../lib/station';
-import { printTill, tillText } from '../lib/tillReceipt';
+import { printerScope, printClosingSlip, readPrinterSettings } from '../services/receiptPrinting';
+import { tillText } from '../lib/tillReceipt';
 
 export default function TillControl({ me, branch, current, blocked, cancel, select }) {
   const ref = useRef(null);
@@ -9,7 +10,10 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
   const [id, setId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [report, setReport] = useState(null);
+  const [review, setReview] = useState(null);
+  const [closed, setClosed] = useState(false);
+  const [message, setMessage] = useState('');
+  const submitting = useRef(false);
   const [cash, setCash] = useState('');
   const [cards, setCards] = useState('');
   const active = current?.open_session;
@@ -37,7 +41,8 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
   }, [active, branch, me]);
   const finish = async event => {
     event.preventDefault();
-    if (busy || report || (active && blocked)) return;
+    if (submitting.current || busy || closed || (active && blocked)) return;
+    submitting.current = true;
     setBusy(true);
     setError('');
     try {
@@ -51,38 +56,62 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
         select({ ...chosen, open_session: { ...session, opened_by: me.username } });
         return;
       }
+      const scope = printerScope(me, current.branch, current.id);
+      if (!review) {
+        const { data } = await api.get('/cash-sessions/' + active.id + '/close-check/', { timeout: 12000 });
+        const settings = readPrinterSettings(scope);
+        setReview({ unsettled: data.unsettled, printer: scope && settings.autoPrint && settings.printer });
+        return;
+      }
       const { data } = await api.post('/cash-sessions/' + active.id + '/close/', {
         counted_cash: cash, excludes_float: true, card_total: cards || '0.00', held_here: 0,
       });
-      setReport(data.till_report);
-      for (const key of ['pos.till', 'pos.till.branch', 'pos.cashSession']) localStorage.removeItem(key);
+      setClosed(true);
+      setMessage('Sending closing receipt…');
       try {
-        const { printClosingSlip, printerScope } = await import('../services/receiptPrinting');
-        if (!await printClosingSlip(printerScope(me, current.branch, current.id), tillText(data.till_report))) {
-          printTill(data.till_report);
+        for (const key of ['pos.till', 'pos.till.branch', 'pos.cashSession']) localStorage.removeItem(key);
+        if (!await printClosingSlip(scope, tillText(data.till_report))) {
+          setMessage('Report saved. Automatic printing is unavailable. A manager can reprint from Daily cash closeout.');
+          return;
         }
+      } catch {
+        setMessage('Report saved. Check the printer before asking a manager to reprint.');
+        return;
       }
-      catch { setError('Till closed. Check the printer before reprinting.'); }
+      setMessage('Receipt sent. Signing out…');
+      await logout();
     } catch (e) {
+      setReview(null);
       setError(apiError(e, 'Check the till status before retrying.'));
-    } finally { setBusy(false); }
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
   };
+  const amount = value => Number(value || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return <dialog className="reg-dialog" ref={ref} aria-label="Till" onCancel={e => {
     e.preventDefault();
-    if (!busy && !report) cancel();
+    if (!busy && !closed) cancel();
   }}>
-    <h2>{report ? 'Till closed' : active ? 'Close till' : 'Open till'}</h2>
+    <h2>{closed ? 'Till closed' : review ? 'Confirm handover' : active ? 'Close till' : 'Open till'}</h2>
     {error && <p role="alert" className="my-3 text-red-700">{error}</p>}
-    {report ? <>
-      <pre className="my-4 whitespace-pre-wrap break-words text-sm">{tillText(report)}</pre>
-      <div className="flex gap-2">
-        <button className="btn-secondary" disabled={busy} onClick={() => printTill(report)}>Print again</button>
-        <button className="btn-primary" disabled={busy} onClick={() => logout()}>Sign out</button>
-      </div>
+    {closed ? <>
+      <p className="my-4" role="status">{message}</p>
+      <button className="btn-primary" onClick={() => logout()}>Sign out</button>
     </> : <form className="mt-4 space-y-4" onSubmit={finish}>
-      {active ? <>
-        <p>{current.name}</p>
-        {blocked && <p role="alert" className="text-red-700">{blocked}</p>}
+      {active && <p>{current.name} · {me.username}</p>}
+      {active && blocked && <p role="alert" className="text-red-700">{blocked}</p>}
+      {review ? <>
+        <dl className="rounded-xl bg-stone-50 p-4 space-y-2">
+          <div className="flex justify-between"><dt>Cash handed over</dt><dd className="font-bold">KES {amount(cash)}</dd></div>
+          <div className="flex justify-between"><dt>Cards entered as cash</dt><dd>KES {amount(cards)}</dd></div>
+        </dl>
+        {review.unsettled > 0 && <p className="text-amber-800" role="alert">
+          {review.unsettled} unsettled {review.unsettled === 1 ? 'sale' : 'sales'}. Check payments before closing. Unsettled sales are excluded from paid sales.
+        </p>}
+        {review.printer ? <p className="text-sm">One closing receipt will be sent to {review.printer} before sign-out.</p>
+          : <p className="text-amber-800" role="alert">Automatic printing is unavailable. Closing will save the report for manager reprint.</p>}
+      </> : active ? <>
         <label className="block">Cash handed over (KES)
           <input className="input" required type="number" min="0" step="0.01" value={cash} onChange={e => setCash(e.target.value)} />
         </label>
@@ -97,9 +126,9 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
           </select>}
       </>}
       <div className="flex justify-end gap-2">
-        <button className="btn-secondary" type="button" disabled={busy} onClick={cancel}>Cancel</button>
+        <button className="btn-secondary" type="button" disabled={busy} onClick={review ? () => setReview(null) : cancel}>{review ? 'Edit amounts' : 'Cancel'}</button>
         <button className="btn-primary" disabled={busy || (active ? Boolean(blocked) : !chosen)}>
-          {active ? 'Close till & print' : chosen?.open_session ? 'Resume till' : 'Open till'}
+          {busy ? 'Please wait…' : review ? (review.printer ? 'Close till & sign out' : 'Close without printing') : active ? 'Review handover' : chosen?.open_session ? 'Resume till' : 'Open till'}
         </button>
       </div>
     </form>}

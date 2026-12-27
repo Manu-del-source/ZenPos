@@ -19,6 +19,21 @@ export function savePrinterSettings(scope, settings) {
   if (!scope) throw new Error('Select a branch and till first.');
   localStorage.setItem(configKey(scope), JSON.stringify(settings));
 }
+async function usb(settings, text, copies = 1) {
+  if (!settings.usbKey || !settings.printer) throw new Error('Enter the USB printer name and pairing key.');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch('http://127.0.0.1:17843/' + (text === undefined ? 'check' : 'print'), {
+      method: 'POST', credentials: 'omit', redirect: 'error', signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + settings.usbKey },
+      body: JSON.stringify({ printer: settings.printer, text, copies }),
+    });
+    if (response.status === 401) throw new Error('Check the USB pairing key.');
+    if (response.status === 409) throw new Error('Printer name differs from the local USB configuration.');
+    if (response.status !== 204) throw new Error('USB print submission failed. Check the printer queue.');
+  } finally { clearTimeout(timer); }
+}
 let connecting;
 async function connect() {
   if (qz.websocket.isActive()) return;
@@ -38,6 +53,7 @@ function printConfig(settings) {
   });
 }
 export async function testReceiptPrinter(settings) {
+  if (settings.mode === 'usb') return usb(settings, 'ZenPOS\nUSB receipt printer test\n' + settings.paper);
   await connect();
   await qz.print(printConfig(settings), [{ type: 'pixel', format: 'html', flavor: 'plain',
     data: '<html><body><h3>ZenPOS</h3><p>Receipt printer test</p></body></html>' }]);
@@ -78,9 +94,16 @@ export async function printSaleReceipt(scope, saleId, { retry = false } = {}) {
       if (previous && !(retry && previous.status === 'failed')) return { status: 'duplicate' };
       write('pending');
       const { data } = await api.get('/sales/' + encodeURIComponent(saleId) + '/receipt/', {
-        params: { paper: settings.paper }, responseType: 'text',
+        params: settings.mode === 'usb' ? { output: 'thermal', width: settings.paper === '58mm' ? '58' : '80' } : { paper: settings.paper }, responseType: 'text',
       });
       if (typeof data !== 'string' || !data.trim()) throw new Error('Empty receipt returned by server.');
+      if (settings.mode === 'usb') {
+        await usb(settings);
+        write('sending');
+        sending = true;
+        await usb(settings, data, settings.copies);
+        return write('submitted');
+      }
       await connect();
       const config = printConfig(settings);
       write('sending');
@@ -104,6 +127,10 @@ export async function printSaleReceipt(scope, saleId, { retry = false } = {}) {
 export async function printClosingSlip(scope, text) {
   const settings = readPrinterSettings(scope);
   if (!scope || !settings.printer || !settings.autoPrint) return false;
+  if (settings.mode === 'usb') {
+    await usb(settings, text);
+    return true;
+  }
   const pre = document.createElement('pre');
   pre.style.cssText = 'font:9pt/1.3 monospace;white-space:pre-wrap;overflow-wrap:anywhere';
   pre.textContent = text;
