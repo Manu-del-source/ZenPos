@@ -85,7 +85,8 @@ class TestOpenSession:
         second = client_for(other_cashier).post("/api/v2/tills/start/", payload, format="json")
         assert first.status_code == second.status_code == 201
         assert first.data["id"] != second.data["id"]
-        assert CashSession.objects.filter(branch=branch, status=CashSession.Status.OPEN).count() == 2
+        sessions = CashSession.objects.filter(branch=branch, status=CashSession.Status.OPEN)
+        assert sessions.count() == 2
 
     def test_start_reuses_available_till(self, cashier, till):
         response = client_for(cashier).post(
