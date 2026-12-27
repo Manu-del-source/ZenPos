@@ -182,8 +182,9 @@ const AppLayout = ({ token, user, handleLogout }) => {
   }
 
   const station = stationHome(user);
+  const retailCashier = !station && cashierTerminal(user) && can(user, 'sales.create') && !can(user, 'tills.manage');
   const items = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].filter((item) =>
-    allowsNavigation(user, item) && !(station && item.to === '/pos'));
+    allowsNavigation(user, item) && !(retailCashier && item.to === '/shift') && !(station && item.to === '/pos'));
 
   const management = !station && managementHome(user) &&
     !['/pos', '/shift', '/restaurant-orders', '/kitchen'].includes(pathname);
@@ -204,7 +205,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
         <main className="zen-page min-h-[calc(100vh-4rem)]">
           <Routes>
             <Route path="/pos" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.create">{station ? <Navigate to={station} replace /> : <POS registerBar={registerBar} />}</PermissionRoute></ProtectedRoute>} />
-            <Route path="/shift" element={<ProtectedRoute><PermissionRoute user={user} permission="cash.open"><Shift user={user} /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/shift" element={<ProtectedRoute><PermissionRoute user={user} permission="cash.open">{retailCashier ? <Navigate to="/pos" replace /> : <Shift user={user} />}</PermissionRoute></ProtectedRoute>} />
             <Route path="/inventory" element={<ProtectedRoute><PermissionRoute user={user} permission={['inventory.view', 'products.view']}><Inventory user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/scan-workspace" element={<ProtectedRoute><PermissionRoute user={user} permission={['inventory.view', 'products.view', 'products.create', 'purchases.create', 'purchases.receive', 'inventory.adjust']}><Suspense fallback={<p role="status">Opening the intelligent scan workspace…</p>}><IntelligentScanWorkspace user={user} /></Suspense></PermissionRoute></ProtectedRoute>} />
             <Route path="/suppliers" element={<ProtectedRoute><PermissionRoute user={user} permission={["purchases.view", "purchases.create"]}><Suppliers /></PermissionRoute></ProtectedRoute>} />

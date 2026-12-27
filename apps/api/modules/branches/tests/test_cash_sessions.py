@@ -774,3 +774,77 @@ def test_only_the_shift_owner_can_declare_card_receipts(cashier, other_cashier, 
     )
     assert response.status_code == 403
     assert CashSession.objects.get(pk=session_id).status == CashSession.Status.OPEN
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("cash", "variance", "shortage", "excess", "status"),
+    [
+        ("0.00", "-100.00", "100.00", "0.00", "SHORT"),
+        ("100.00", "0.00", "0.00", "0.00", "BALANCED"),
+        ("105.50", "5.50", "0.00", "5.50", "EXCESS"),
+    ],
+)
+def test_till_handover(
+    cashier, till, product, manager_client, cash, variance, shortage, excess, status
+):
+    till.fixed_float = Decimal("5000.00")
+    till.save()
+    client = client_for(cashier)
+    assert open_session(client, till, "20.00").status_code == 400
+    opened = client.post(SESSIONS_URL + "open/", {"till": str(till.pk)}, format="json")
+    assert opened.status_code == 201, opened.data
+    assert opened.data["opening_cash"] == "5000.00"
+    assert opened.data["till_report"] is None
+    assert make_sale(client, product, till=till, quantity=3).status_code == 201
+    url = f"{SESSIONS_URL}{opened.data['id']}/"
+    response = client.post(
+        url + "close/",
+        {"counted_cash": cash, "excludes_float": True, "card_total": "200.00", "held_here": 0},
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    report = response.data["till_report"]
+    assert report["status"] == status
+    assert report["expected"] == "100.00"
+    assert report["actual"] == cash
+    assert report["variance"] == variance
+    assert report["shortage"] == shortage
+    assert report["excess"] == excess
+    assert Decimal(report["card"]) == 200
+    assert Decimal(report["net"]) == 300
+    assert report["transactions"] == 1
+    assert response.data["expected_cash"] == "5100.00"
+    till.name = "New till name"
+    till.save()
+    assert manager_client.get(url).data["till_report"] == report
+    assert client.get(url).status_code == 403
+
+
+@pytest.mark.django_db
+def test_mobile_receipts_and_float_shortfall(cashier, till, product):
+    from modules.payments.models import Payment
+
+    client = client_for(cashier)
+    session_id = open_session(client, till, "5000.00").data["id"]
+    assert make_sale(client, product, till=till, payment_method="MPESA").status_code == 201
+    sale = Sale.objects.get(cash_session_id=session_id)
+    Payment.objects.create(
+        sale=sale,
+        amount=sale.total_amount,
+        method=Payment.Method.MPESA,
+        source=Payment.Source.API,
+        status=Payment.Status.COMPLETED,
+    )
+    response = client.post(
+        f"{SESSIONS_URL}{session_id}/close/",
+        {"counted_cash": "4800.00", "excludes_float": False},
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    report = response.data["till_report"]
+    assert Decimal(report["api_mpesa"]) == sale.total_amount
+    assert Decimal(report["mpesa"]) == sale.total_amount
+    assert report["expected"] == "0.00"
+    assert report["actual"] == "-200.00"
+    assert report["shortage"] == "200.00"

@@ -60,6 +60,9 @@ class TillSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
     branch_name = serializers.ReadOnlyField(source="branch.name")
     organization_name = serializers.ReadOnlyField(source="organization.name")
     open_session = serializers.SerializerMethodField()
+    fixed_float = serializers.DecimalField(
+        max_digits=14, decimal_places=2, min_value=Decimal("0"), required=False, allow_null=True
+    )
 
     def get_open_session(self, obj):
         session = (
@@ -107,6 +110,7 @@ class TillSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
             "name",
             "is_active",
             "open_session",
+            "fixed_float",
             "created_at",
             "updated_at",
         )
@@ -115,6 +119,7 @@ class TillSerializer(OrganizationScopedSerializerMixin, serializers.ModelSeriali
 
 class OpenCashSessionSerializer(serializers.Serializer):
     opening_cash = serializers.DecimalField(
+        required=False,
         max_digits=14,
         decimal_places=2,
         min_value=Decimal("0"),
@@ -150,6 +155,7 @@ class CashSessionSerializer(serializers.ModelSerializer):
             "counted_cash",
             "expected_cash",
             "cash_variance",
+            "till_report",
             "close_notes",
             "closed_at",
             "closed_by_name",
@@ -186,6 +192,8 @@ class RecordCashMovementSerializer(serializers.Serializer):
 
 
 class CloseCashSessionSerializer(serializers.Serializer):
+    held_here = serializers.IntegerField(required=False, min_value=0, max_value=0)
+    excludes_float = serializers.BooleanField(default=False)
     card_total = serializers.DecimalField(
         max_digits=14,
         decimal_places=2,

@@ -9,6 +9,8 @@ import { printerScope, printSaleReceipt } from '../services/receiptPrinting';
 import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
 import RegisterActions, { RegisterDialog } from '../components/RegisterActions';
+import { cashierTerminal } from '../lib/restaurantAccess';
+import TillControl from '../components/TillControl';
 import { heldKey } from '../lib/heldSales';
 import './Register.css';
 import ManualMpesaPayment from '../components/ManualMpesaPayment';
@@ -197,7 +199,8 @@ export default function POS({ registerBar } = {}) {
       verifiedTill.is_active && verifiedTill.open_session?.id === session &&
       verifiedTill.open_session?.opened_by === me?.username && (!station?.till || station.till === till)),
   };
-  const needsShift = station && !shift.open;
+  const [tillDialog, setTillDialog] = useState(null);
+  const needsShift = cashierTerminal(me) && !shift.open;
   const focusScan = () => searchRef.current?.focus();
   const cartList = useRef(null);
   const scanLock = useRef(false);
@@ -213,7 +216,7 @@ export default function POS({ registerBar } = {}) {
   // must see the step/busy/branch values at processing time, not at the
   // moment the phone's scan arrived.
   const stepRef = useRef(step);
-  stepRef.current = step;
+  stepRef.current = tillDialog ? 'till' : step;
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const branchRef = useRef(branchId);
@@ -681,7 +684,7 @@ export default function POS({ registerBar } = {}) {
       return;
     }
     if (needsShift || (station && (branchId !== station.branch || businessUnitId !== station.unit))) {
-      toast.error('Open your shift at an available till before checkout.');
+      toast.error('Select Open till before checkout.');
       return;
     }
     if (!branchId || businessUnitsError) {
@@ -1009,7 +1012,7 @@ export default function POS({ registerBar } = {}) {
   const prepareManualSale = async () => {
     if (busy || preparingManual.current || saleRef.current || !cart.length || !manualAvailable || !online) return;
     if (localStorage.getItem('pos.till.branch') !== branchId || !localStorage.getItem('pos.till')) {
-      toast.error('Open your own till shift before collecting payment.');
+      toast.error('Open your till before collecting payment.');
       return;
     }
     preparingManual.current = true;
@@ -1500,6 +1503,11 @@ export default function POS({ registerBar } = {}) {
 
   return (
     <div className="reg-page">
+      {tillDialog && <TillControl current={tillDialog.current} me={me} branch={branchId}
+        blocked={queued.length || conflicts.length || corruptWarning ? 'Resolve offline sales before closing.' :
+          cart.length || locked || searchTerm.trim() ? 'Finish or clear the current sale before closing.' : tillDialog.blocked}
+        cancel={() => setTillDialog(null)}
+        select={row => { setBranchId(row.branch); setVerifiedTill(row); setTillDialog(null); focusScan(); }} />}
       <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       <PhoneScannerModal
         open={showPhoneScanner}
@@ -1551,7 +1559,7 @@ export default function POS({ registerBar } = {}) {
         <p className="reg-warning">No active departments returned for this branch.</p>
       )}
       {!station && businessUnits.length > 1 && !businessUnitId && <p className="reg-warning">Choose a department before checkout.</p>}
-      {needsShift && <p className="reg-warning">Open your shift at an available till before checkout.</p>}
+      {needsShift && <p className="reg-warning">Select Open till before checkout.</p>}
 
       <div className="reg-work">
         <section className="reg-cart" aria-label="Current cart">
@@ -1673,6 +1681,7 @@ export default function POS({ registerBar } = {}) {
               <ShoppingBag size={19} />Checkout <kbd>F8</kbd>
             </button>
             <RegisterActions key={key || 'unassigned'} storageKey={key} target={registerBar} me={me}
+              onTill={blocked => setTillDialog({ current: shift.open ? verifiedTill : null, blocked })}
               branch={branchId} unit={businessUnitId} shift={shift} cart={cart} money={money}
               locked={locked || Boolean(clientRef.current)} hasBarcode={Boolean(searchTerm.trim())}
               focusScan={focusScan} replaceCart={replaceCart} />
