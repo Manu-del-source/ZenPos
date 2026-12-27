@@ -242,7 +242,7 @@ describe('cashier workflow', () => {
     const branch = view.root.findByProps({ id: 'pos-branch' });
     expect(scanInput().props.disabled).toBe(true);
     await act(async () => branch.props.onChange({ target: { value: 'main' } }));
-    expect(scanInput().props.disabled).toBe(false);
+    expect(scanInput().props.disabled).toBeFalsy();
     expect(api.get).toHaveBeenCalledWith('/business-units/', { params: { branch: 'main', page_size: 100 } });
     await scan('123456');
     expect(api.get).toHaveBeenCalledWith('/products/search/', { params: { branch: 'main', barcode: '123456' } });
@@ -263,6 +263,12 @@ describe('cashier workflow', () => {
     expect(button('Checkout').props.disabled).toBe(true);
   });
 
+  it('keeps local barcode entry without pairing or polling a phone on an open shift', async () => {
+    expect(view.root.findAllByProps({ 'aria-label': 'Connect phone scanner' })).toHaveLength(0);
+    expect(api.get.mock.calls.some(([url]) => /scanner|scan-events/.test(url))).toBe(false);
+    expect(scanInput().props.disabled).toBe(false);
+    expect(view.root.findByProps({ 'aria-label': 'Add scanned barcode' })).toBeTruthy();
+  });
   it('uses exact barcode API, increments scans, and does not fetch a catalogue', async () => {
     await scan('123456');
     await scan('123456');

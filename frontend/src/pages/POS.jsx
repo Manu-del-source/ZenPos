@@ -14,8 +14,6 @@ import TillControl from '../components/TillControl';
 import { heldKey } from '../lib/heldSales';
 import './Register.css';
 import ManualMpesaPayment from '../components/ManualMpesaPayment';
-import PhoneScannerModal from '../components/PhoneScannerModal';
-import { ackScanEvent, fetchPendingScans, listScannerSessions, rowsOf } from '../services/scannerApi';
 import { readDraft, writeDraft } from '../lib/checkoutDraft';
 import { usePOSStore } from '../store/posStore';
 
@@ -180,8 +178,6 @@ export default function POS({ registerBar } = {}) {
   const [statusMessage, setStatusMessage] = useState('');
   const [outcome, setOutcome] = useState(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const [showPhoneScanner, setShowPhoneScanner] = useState(false);
-  const [phoneSession, setPhoneSession] = useState(null);
   const [lastChangeDue, setLastChangeDue] = useState(null);
   const confirmationDuration = 3000;
   const [confirmationVisible, setConfirmationVisible] = useState(false);
@@ -212,17 +208,6 @@ export default function POS({ registerBar } = {}) {
   const pollTimer = useRef(null);
   const confirmationTimer = useRef(null);
   const mounted = useRef(true);
-  // Mirrors for the phone-scanner callbacks, which run outside render and
-  // must see the step/busy/branch values at processing time, not at the
-  // moment the phone's scan arrived.
-  const stepRef = useRef(step);
-  stepRef.current = tillDialog ? 'till' : step;
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
-  const branchRef = useRef(branchId);
-  branchRef.current = branchId;
-  const handledRemoteScans = useRef(new Set());
-  const remoteScanChain = useRef(Promise.resolve());
 
   const total = savedSaleTotal ?? getTotal();
   const subtotal = getSubtotal();
@@ -550,130 +535,6 @@ export default function POS({ registerBar } = {}) {
       searchRef.current?.focus();
     }
   };
-
-  // --- phone scanner -------------------------------------------------------
-  // Incoming phone scans go through the exact lookup and cart path above
-  // (submitSearch's `/products/search/` + addProduct), and are acknowledged
-  // back to the phone once. While payment is open, a sale is saved, or the
-  // till is busy, scans are rejected as locked — never held over into a
-  // later sale. The server also expires unanswered events after 30s.
-
-  const ackRemoteScan = useCallback(async (event, payload) => {
-    try {
-      await ackScanEvent(event.id, payload);
-    } catch {
-      // The ack can be lost with the connection; the server keeps the first
-      // recorded outcome and expires anything still pending, so a lost ack
-      // never becomes a second cart addition.
-    }
-  }, []);
-
-  const processRemoteScan = useCallback(async (event) => {
-    if (handledRemoteScans.current.has(event.id)) return;
-    handledRemoteScans.current.add(event.id);
-    if (stepRef.current !== 'sale' || busyRef.current || saleRef.current) {
-      await ackRemoteScan(event, { outcome: 'REJECTED', reason: 'checkout_locked' });
-      return;
-    }
-    // A USB/manual lookup may be finishing; give it a moment rather than
-    // rejecting a good phone scan for racing it.
-    for (let attempt = 0; attempt < 20 && scanLock.current; attempt += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise((resolve) => { setTimeout(resolve, 100); });
-    }
-    if (stepRef.current !== 'sale' || busyRef.current || saleRef.current || scanLock.current) {
-      await ackRemoteScan(event, { outcome: 'REJECTED', reason: 'checkout_locked' });
-      return;
-    }
-    let product;
-    try {
-      const { data } = await api.get('/products/search/', {
-        params: { barcode: event.barcode, branch: branchRef.current || undefined },
-      });
-      product = data;
-    } catch (error) {
-      if (error?.response?.status === 404) {
-        const message = `Unknown barcode: ${event.barcode}. Check the label or ask a supervisor.`;
-        setScanError(message);
-        toast.error(message);
-        await ackRemoteScan(event, { outcome: 'NOT_FOUND', reason: 'unknown_barcode' });
-      } else {
-        await ackRemoteScan(event, { outcome: 'REJECTED', reason: 'lookup_failed' });
-      }
-      return;
-    }
-    const added = addProduct(
-      { ...product, registerBarcode: event.barcode },
-      product.scan_quantity ?? 1,
-    );
-    if (added) {
-      await ackRemoteScan(event, { outcome: 'ADDED', product: product.id });
-    } else {
-      const outOfStock = product.track_inventory
-        && Number(product.stock_level || 0) <= getQuantityFor(product.id);
-      await ackRemoteScan(event, {
-        outcome: 'REJECTED',
-        reason: outOfStock ? 'out_of_stock' : 'invalid_quantity',
-      });
-    }
-  }, [ackRemoteScan, addProduct, getQuantityFor]);
-
-  const enqueueRemoteScan = useCallback((event) => {
-    remoteScanChain.current = remoteScanChain
-      .current.then(() => processRemoteScan(event))
-      .catch(() => {});
-  }, [processRemoteScan]);
-
-  // Adopt an already-paired phone for this till/shift when the register
-  // loads or the shift changes under it.
-  useEffect(() => {
-    if (!till || !session || !branchId) {
-      setPhoneSession(null);
-      return undefined;
-    }
-    let live = true;
-    listScannerSessions({ till, cash_session: session })
-      .then(({ data }) => {
-        if (!live) return;
-        setPhoneSession(rowsOf(data).find((row) => row.status === 'ACTIVE') || null);
-      })
-      .catch(() => {});
-    return () => { live = false; };
-  }, [till, session, branchId]);
-
-  // Poll for scans addressed to this terminal binding, and notice when the
-  // phone disconnects/revokes itself elsewhere.
-  useEffect(() => {
-    if (!phoneSession || !till || !session) return undefined;
-    let live = true;
-    let polling = false;
-    const poll = async () => {
-      if (polling || !live) return;
-      polling = true;
-      try {
-        const { data } = await fetchPendingScans({ till, cash_session: session });
-        if (live) rowsOf(data).forEach((event) => enqueueRemoteScan(event));
-      } catch {
-        // Transient: the next poll retries; expired events are dropped by
-        // the server rather than replayed.
-      } finally {
-        polling = false;
-      }
-    };
-    poll();
-    const timer = setInterval(poll, 2000);
-    const sessionTimer = setInterval(async () => {
-      try {
-        const { data } = await listScannerSessions({ till, cash_session: session });
-        if (live) setPhoneSession(rowsOf(data).find((row) => row.status === 'ACTIVE') || null);
-      } catch { /* keep the last known session until a poll succeeds */ }
-    }, 10000);
-    return () => {
-      live = false;
-      clearInterval(timer);
-      clearInterval(sessionTimer);
-    };
-  }, [phoneSession, till, session, enqueueRemoteScan]);
 
   // --- checkout ----------------------------------------------------------
   const checkoutReady = () => {
@@ -1509,14 +1370,6 @@ export default function POS({ registerBar } = {}) {
         cancel={() => setTillDialog(null)}
         select={row => { setBranchId(row.branch); setVerifiedTill(row); setTillDialog(null); focusScan(); }} />}
       <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
-      <PhoneScannerModal
-        open={showPhoneScanner}
-        onClose={() => { setShowPhoneScanner(false); focusScan(); }}
-        branchId={branchId}
-        tillId={till}
-        cashSessionId={session}
-        onSessionChange={setPhoneSession}
-      />
       <OfflineBanner online={online} queued={queued} conflicts={conflicts} history={history}
         corruptWarning={corruptWarning} onRetry={retryConflict} busy={busy} />
 
@@ -1581,12 +1434,6 @@ export default function POS({ registerBar } = {}) {
             <button type="button" onClick={submitSearch} aria-label="Add scanned barcode"
               disabled={!branchId || !searchTerm.trim()}>
               <Plus size={18} />Add item
-            </button>
-            <button type="button" className="reg-phone-scanner" onClick={() => setShowPhoneScanner(true)}
-              aria-label="Connect phone scanner"
-              title={phoneSession ? `Phone connected${phoneSession.device_label ? `: ${phoneSession.device_label}` : ''}` : 'Connect a phone as a barcode scanner'}>
-              <Smartphone size={18} /><span>Phone scanner</span>
-              {phoneSession && <span className="reg-phone-scanner-dot" aria-label="Phone connected" />}
             </button>
           </div>
           {scanError && <p className="reg-warning" role="alert">{scanError}</p>}
