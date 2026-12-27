@@ -182,7 +182,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
   }
 
   const station = stationHome(user);
-  const retailCashier = !station && (user.cashier_station || user.roles?.includes('CASHIER')) && can(user, 'sales.create') && !can(user, 'tills.manage');
+  const retailCashier = !station && cashierTerminal(user) && can(user, 'sales.create') && !can(user, 'tills.manage');
   const items = [...NAV_ITEMS, ...MANAGEMENT_ITEMS].filter((item) =>
     allowsNavigation(user, item) && !(retailCashier && item.to === '/shift') && !(station && item.to === '/pos'));
 

@@ -1,3 +1,4 @@
+import { printTill } from '../lib/tillReceipt';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Clock3, Wallet, RefreshCw, CheckCircle2, AlertTriangle, Store } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -385,7 +386,7 @@ export default function Shift({ user = {} }) {
             <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Counted cash</p><p className="mt-1 text-lg font-bold text-[#171715]">KES {money(lastClosed.counted_cash)}</p></div>
             <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Variance</p><p className={`mt-1 text-lg font-black ${Number(lastClosed.cash_variance) < 0 ? 'text-red-700' : Number(lastClosed.cash_variance) > 0 ? 'text-amber-800' : 'text-emerald-800'}`}>KES {money(lastClosed.cash_variance)}</p></div>
           </div>
-          <button type="button" className="btn-secondary mr-2" onClick={() => window.print()}>Print closing receipt</button>
+          <button type="button" className="btn-secondary mr-2" onClick={() => lastClosed.till_report ? printTill(lastClosed.till_report) : window.print()}>Print closing receipt</button>
           <button type="button" className="btn-secondary" disabled={downloading} onClick={exportShift}>Download shift CSV</button>
           <p className="text-sm text-slate-600">{Number(lastClosed.cash_variance) < 0 ? 'The drawer is short. Notify your supervisor and explain the difference.' : Number(lastClosed.cash_variance) > 0 ? 'The drawer is over. Notify your supervisor and explain the difference.' : 'The physical count matches the expected drawer balance.'}</p>
         </section>

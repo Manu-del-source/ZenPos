@@ -9,6 +9,7 @@ import { printerScope, printSaleReceipt } from '../services/receiptPrinting';
 import api, { apiError } from '../services/api';
 import useOfflineSync from '../hooks/useOfflineSync';
 import RegisterActions, { RegisterDialog } from '../components/RegisterActions';
+import { cashierTerminal } from '../lib/restaurantAccess';
 import TillControl from '../components/TillControl';
 import { heldKey } from '../lib/heldSales';
 import './Register.css';
@@ -199,7 +200,7 @@ export default function POS({ registerBar } = {}) {
       verifiedTill.open_session?.opened_by === me?.username && (!station?.till || station.till === till)),
   };
   const [tillDialog, setTillDialog] = useState(null);
-  const needsShift = (station || me?.roles?.includes('CASHIER')) && !shift.open;
+  const needsShift = cashierTerminal(me) && !shift.open;
   const focusScan = () => searchRef.current?.focus();
   const cartList = useRef(null);
   const scanLock = useRef(false);
@@ -215,7 +216,7 @@ export default function POS({ registerBar } = {}) {
   // must see the step/busy/branch values at processing time, not at the
   // moment the phone's scan arrived.
   const stepRef = useRef(step);
-  stepRef.current = step;
+  stepRef.current = tillDialog ? 'till' : step;
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const branchRef = useRef(branchId);
@@ -1153,12 +1154,7 @@ export default function POS({ registerBar } = {}) {
     const isMpesa = outcome.method === 'MPESA' || outcome.method === 'MANUAL_MPESA';
     return (
       <div className="reg-page">
-        {tillDialog && <TillControl current={tillDialog.current} me={me} branch={branchId}
-        blocked={queued.length || conflicts.length || corruptWarning ? 'Resolve offline sales before closing.' :
-          cart.length || locked || searchTerm.trim() ? 'Finish or clear the current sale before closing.' : tillDialog.blocked}
-        cancel={() => setTillDialog(null)}
-        select={row => { setBranchId(row.branch); setVerifiedTill(row); setTillDialog(null); focusScan(); }} />}
-      <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
+        <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
         <OfflineBanner
           online={online}
           queued={queued}
@@ -1507,6 +1503,11 @@ export default function POS({ registerBar } = {}) {
 
   return (
     <div className="reg-page">
+      {tillDialog && <TillControl current={tillDialog.current} me={me} branch={branchId}
+        blocked={queued.length || conflicts.length || corruptWarning ? 'Resolve offline sales before closing.' :
+          cart.length || locked || searchTerm.trim() ? 'Finish or clear the current sale before closing.' : tillDialog.blocked}
+        cancel={() => setTillDialog(null)}
+        select={row => { setBranchId(row.branch); setVerifiedTill(row); setTillDialog(null); focusScan(); }} />}
       <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       <PhoneScannerModal
         open={showPhoneScanner}

@@ -100,3 +100,20 @@ export async function printSaleReceipt(scope, saleId, { retry = false } = {}) {
   }
   return execute();
 }
+
+export async function printClosingSlip(scope, text) {
+  const settings = readPrinterSettings(scope);
+  if (!scope || !settings.printer || !settings.autoPrint) return false;
+  const pre = document.createElement('pre');
+  pre.style.cssText = 'font:9pt/1.3 monospace;white-space:pre-wrap;overflow-wrap:anywhere';
+  pre.textContent = text;
+  const width = settings.paper === '58mm' ? 58 : 80;
+  const rows = text.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 30)), 0);
+  await connect();
+  const config = qz.configs.create(settings.printer, {
+    units: 'mm', size: { width, height: rows * 5 + 20 }, margins: 0, copies: 1,
+  });
+  await qz.print(config, [{ type: 'pixel', format: 'html', flavor: 'plain',
+    data: '<html><body style="margin:2mm">' + pre.outerHTML + '</body></html>' }]);
+  return true;
+}

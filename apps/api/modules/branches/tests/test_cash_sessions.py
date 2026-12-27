@@ -819,3 +819,32 @@ def test_till_handover(
     till.save()
     assert manager_client.get(url).data["till_report"] == report
     assert client.get(url).status_code == 403
+
+
+@pytest.mark.django_db
+def test_mobile_receipts_and_float_shortfall(cashier, till, product):
+    from modules.payments.models import Payment
+
+    client = client_for(cashier)
+    session_id = open_session(client, till, "5000.00").data["id"]
+    assert make_sale(client, product, till=till, payment_method="MPESA").status_code == 201
+    sale = Sale.objects.get(cash_session_id=session_id)
+    Payment.objects.create(
+        sale=sale,
+        amount=sale.total_amount,
+        method=Payment.Method.MPESA,
+        source=Payment.Source.API,
+        status=Payment.Status.COMPLETED,
+    )
+    response = client.post(
+        f"{SESSIONS_URL}{session_id}/close/",
+        {"counted_cash": "4800.00", "excludes_float": False},
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    report = response.data["till_report"]
+    assert Decimal(report["api_mpesa"]) == sale.total_amount
+    assert Decimal(report["mpesa"]) == sale.total_amount
+    assert report["expected"] == "0.00"
+    assert report["actual"] == "-200.00"
+    assert report["shortage"] == "200.00"

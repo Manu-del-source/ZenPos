@@ -11,6 +11,7 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
   const [error, setError] = useState('');
   const [report, setReport] = useState(null);
   const [cash, setCash] = useState('');
+  const [fullDrawer, setFullDrawer] = useState(false);
   const [cards, setCards] = useState('');
   const active = current?.open_session;
   const chosen = rows?.find(t => t.id === id);
@@ -52,12 +53,17 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
         return;
       }
       const { data } = await api.post('/cash-sessions/' + active.id + '/close/', {
-        counted_cash: cash, excludes_float: true, card_total: cards || '0.00', held_here: 0,
+        counted_cash: cash, excludes_float: !fullDrawer, card_total: cards || '0.00', held_here: 0,
       });
       setReport(data.till_report);
       for (const key of ['pos.till', 'pos.till.branch', 'pos.cashSession']) localStorage.removeItem(key);
-      try { printTill(data.till_report); }
-      catch { setError('Till closed. Use Print again or ask a manager for a copy.'); }
+      try {
+        const { printClosingSlip, printerScope } = await import('../services/receiptPrinting');
+        if (!await printClosingSlip(printerScope(me, current.branch, current.id), tillText(data.till_report))) {
+          printTill(data.till_report);
+        }
+      }
+      catch { setError('Till closed. Check the printer before reprinting.'); }
     } catch (e) {
       setError(apiError(e, 'Check the till status before retrying.'));
     } finally { setBusy(false); }
@@ -71,14 +77,18 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
     {report ? <>
       <pre className="my-4 whitespace-pre-wrap break-words text-sm">{tillText(report)}</pre>
       <div className="flex gap-2">
-        <button className="btn-secondary" onClick={() => printTill(report)}>Print again</button>
-        <button className="btn-primary" onClick={() => logout()}>Sign out</button>
+        <button className="btn-secondary" disabled={busy} onClick={() => printTill(report)}>Print again</button>
+        <button className="btn-primary" disabled={busy} onClick={() => logout()}>Sign out</button>
       </div>
     </> : <form className="mt-4 space-y-4" onSubmit={finish}>
       {active ? <>
-        <p>{current.name} · Set aside the opening float of KES {active.opening_cash} before counting.</p>
+        <p>{current.name} · Opening float KES {active.opening_cash}</p>
+        {Number(active.opening_cash) > 0 && <label className="flex items-center gap-2">
+          <input type="checkbox" checked={fullDrawer} onChange={e => { setFullDrawer(e.target.checked); setCash(''); }} />
+          Count the whole drawer if you cannot set aside the full float
+        </label>}
         {blocked && <p role="alert" className="text-red-700">{blocked}</p>}
-        <label className="block">Cash after removing float (KES)
+        <label className="block">{fullDrawer ? 'Whole drawer including remaining float (KES)' : 'Cash after removing float (KES)'}
           <input className="input" required type="number" min="0" step="0.01" value={cash} onChange={e => setCash(e.target.value)} />
         </label>
         <label className="block">Approved cards entered as cash (KES)
