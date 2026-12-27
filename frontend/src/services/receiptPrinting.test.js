@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import qz from 'qz-tray';
 import api from './api';
-import { printerScope, savePrinterSettings, readPrinterSettings, printSaleReceipt, testReceiptPrinter } from './receiptPrinting';
+import { printClosingSlip, printerScope, savePrinterSettings, readPrinterSettings, printSaleReceipt, testReceiptPrinter } from './receiptPrinting';
 
 vi.mock('qz-tray', () => ({ default: {
   websocket: { isActive: () => true },
@@ -54,4 +54,13 @@ describe('receipt printing', () => {
     await testReceiptPrinter(settings);
     expect(qz.print).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({data: expect.stringContaining('Receipt printer test')})]);
   });
+});
+
+it('sends a single till report directly to the configured thermal printer', async () => {
+  vi.stubGlobal('document', { createElement: () => ({ style: {}, outerHTML: '<pre>Close</pre>' }) });
+  expect(await printClosingSlip(scope, 'Close')).toBe(true);
+  expect(qz.print).toHaveBeenCalledTimes(1);
+  expect(qz.configs.create).toHaveBeenCalledWith('Thermal', expect.objectContaining({ copies: 1 }));
+  expect(await printClosingSlip(null, 'Close')).toBe(false);
+  expect(qz.print).toHaveBeenCalledTimes(1);
 });

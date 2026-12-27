@@ -250,6 +250,7 @@ class CashSessionViewSet(
     required_permissions_by_action = {
         "open": ("cash.open",),
         "close": ("cash.close",),
+        "close_check": ("cash.close",),
         "movements": ("cash.adjust",),
         "reconciliation": ("cash.review",),
         "review": ("cash.review",),
@@ -301,6 +302,26 @@ class CashSessionViewSet(
 
     def _assert_session_branch_access(self, session):
         self.assert_branch_access(session.branch_id)
+
+    @action(detail=True, methods=["get"], url_path="close-check")
+    def close_check(self, request, pk=None):
+        """Warn about unpaid sales without revealing the expected drawer amount."""
+        from modules.sales.models import Sale
+        from modules.sales.settlement import fully_paid_sales
+
+        session = self._session(pk)
+        self._assert_session_branch_access(session)
+        if session.opened_by_id != request.user.pk:
+            raise PermissionDenied("Check only your own till.")
+        if session.status != CashSession.Status.OPEN:
+            raise ValidationError({"detail": "Till already closed. Refresh the register."})
+        sales = Sale.objects.filter(
+            organization=session.organization, cash_session=session, status=Sale.Status.COMPLETED
+        )
+        unpaid = sales.exclude(pk__in=fully_paid_sales(sales).values("pk"))
+        response = Response({"unsettled": unpaid.count()})
+        response["Cache-Control"] = "no-store"
+        return response
 
     @action(detail=True, methods=["post"])
     def close(self, request, pk=None):

@@ -866,3 +866,15 @@ def test_handover_for_session_opened_before_upgrade(cashier, till, product):
     assert report["actual"] == "280.00"
     assert report["shortage"] == "20.00"
     assert report["variance"] == "-20.00"
+
+
+@pytest.mark.django_db
+def test_close_check_only_discloses_unsettled_count(cashier, other_cashier, till, product):
+    client = client_for(cashier)
+    session_id = open_session(client, till).data["id"]
+    url = f"{SESSIONS_URL}{session_id}/close-check/"
+    assert make_sale(client, product, till=till).status_code == 201
+    assert client.get(url).data == {"unsettled": 0}
+    assert make_sale(client, product, till=till, payment_method="MPESA").status_code == 201
+    assert client.get(url).data == {"unsettled": 1}
+    assert client_for(other_cashier).get(url).status_code in (403, 404)
