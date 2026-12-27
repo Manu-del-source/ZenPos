@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'deploy/desktop/**'
+      - 'deploy/usb/zenpos_usb.py'
       - '.github/workflows/desktop.yml'
   push:
     branches: [master]
@@ -22,7 +23,7 @@ jobs:
         run: python deploy/desktop/test_verify_bundle.py
       - name: Export portable source
         run: |
-          git archive HEAD apps/api frontend deploy/desktop -o "$RUNNER_TEMP/desktop-source.zip"
+          git archive HEAD apps/api frontend deploy/desktop deploy/usb/zenpos_usb.py -o "$RUNNER_TEMP/desktop-source.zip"
           python -c 'import os, subprocess, zipfile; p=os.path.join(os.environ["RUNNER_TEMP"],"desktop-source.zip"); z=zipfile.ZipFile(p,"a"); z.writestr(".desktop-source-version",subprocess.check_output(["git","rev-parse","HEAD"]).decode()); z.close()'
       - uses: actions/upload-artifact@v4
         with:

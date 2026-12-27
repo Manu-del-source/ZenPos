@@ -24,9 +24,12 @@ field for this test. A phone cannot reach the desktop loopback address.
 4. Scan the first code at checkout. Verify one matching line and its price.
    Remove it before leaving the test till.
 
-The separate [USB printing service](../usb/README.md) is outside the
-desktop bundle. Verify any printer integration on the actual till before
-relying on automatic receipts or closing slips.
+Windows includes the USB receipt helper. Install the printer driver and use
+Settings → Receipt printer settings → USB thermal printer → Find printers.
+Choose the queue and paper width. Test a receipt before enabling automatic
+printing on each till. This uses a local ESC/POS printer on a USB, DOT4,
+COM or LPT port. No network bridge, pairing key or QZ Tray is needed in
+the Windows app. Check the paper output before retrying a failed job.
 
 ## Windows
 
@@ -77,9 +80,12 @@ manifest. An unsigned pilot installer may trigger SmartScreen: verify
 provenance and checksum with the machine administrator. Do not disable
 security software or circumvent organizational application-control policy.
 
-Open ZenPOS Desktop from Start or the desktop. First launch initializes the
-private database and may take several minutes on an HDD. Open the ZenPOS
-Operator Start menu shortcut while the app is running, then choose Create
+On the last setup screen leave Launch ZenPOS now checked and click Finish.
+Optionally select Start ZenPOS when I sign in to Windows. To turn this off,
+press Win+R, enter shell:startup and remove the ZenPOS Desktop shortcut.
+For later launches use the ZenPOS Desktop icon or search Start for ZenPOS.
+First launch initializes the private database and may take several minutes.
+At the login screen choose ZenPOS → Operator console → 1 to create the
 initial platform administrator. The password is entered interactively and
 stored hashed. No invitation or internet connection is required.
 
@@ -190,7 +196,7 @@ confirmation for the correct production Merchant Till Account. The cashier
 must confirm the incoming merchant receipt and amount before recording
 the transaction. Automated STK is disabled for this offline build.
 Use the system print dialog and installed printer driver for receipts.
-Direct QZ/USB printing through the desktop shell is not included.
+The built-in USB print helper is Windows-only.
 
 ## Local server and environment
 
@@ -200,7 +206,7 @@ to loopback. The desktop application starts the PostgreSQL and Django
 processes on launch, checks readiness and stops them on normal exit.
 Closing the app stops this standalone server. Leave it open during trading.
 Automatic Windows service installation or LAN hosting is not part of this
-edition. To start at sign-in, add a shortcut to the OS login-startup list.
+edition. Windows setup offers an optional sign-in shortcut.
 
 Data is stored separately from application files:
 

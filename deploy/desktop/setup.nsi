@@ -24,7 +24,26 @@ Var BackupMade
 Var FailureOperation
 Var FailureError
 Var InstallerMutex
-Page instfiles
+!include "MUI2.nsh"
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TITLE "ZenPOS is ready"
+!define MUI_FINISHPAGE_TEXT "Open ZenPOS from your desktop or search for ZenPOS in Start.$\r$\n$\r$\nFor first-time setup, open ZenPOS > Operator console and choose 1."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\ZenPOS.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch ZenPOS now"
+!define MUI_FINISHPAGE_SHOWREADME
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Start ZenPOS when I sign in to Windows"
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION EnableLogin
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_LANGUAGE "English"
+
+Function EnableLogin
+  SetOutPath "$INSTDIR"
+  ClearErrors
+  CreateShortcut "$SMSTARTUP\ZenPOS Desktop.lnk" "$INSTDIR\ZenPOS.exe"
+  IfErrors 0 +2
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Windows could not enable launch at sign-in. Use ZenPOS Desktop in Start." /SD IDOK
+FunctionEnd
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -165,10 +184,15 @@ Section
     Goto failed_keep_stage
   installed:
     SetOutPath "$INSTDIR"
+    ClearErrors
     CreateDirectory "$SMPROGRAMS\ZenPOS"
     CreateShortcut "$SMPROGRAMS\ZenPOS\ZenPOS Desktop.lnk" "$INSTDIR\ZenPOS.exe"
     CreateShortcut "$SMPROGRAMS\ZenPOS\ZenPOS Operator.lnk" "$INSTDIR\Operator-ZenPOS.bat"
     CreateShortcut "$DESKTOP\ZenPOS Desktop.lnk" "$INSTDIR\ZenPOS.exe"
+    IfErrors 0 +2
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Windows could not create every shortcut. Use Launch ZenPOS now or open $INSTDIR\ZenPOS.exe." /SD IDOK
+    IfFileExists "$SMSTARTUP\ZenPOS Desktop.lnk" 0 +2
+    Call EnableLogin
     StrCmp $BackupMade "1" 0 done
     DetailPrint "Previous program files retained at $Previous (business data is separate)."
     Goto done
@@ -192,14 +216,12 @@ Section
     SetErrorLevel 1
     Abort
   done:
-    IfSilent finish_setup
-    MessageBox MB_YESNO|MB_ICONQUESTION "Open ZenPOS Desktop now? For first-time setup, wait for the login screen, then open ZenPOS Operator from Start and choose 1." IDNO finish_setup
-    Exec '"$INSTDIR\ZenPOS.exe"'
-  finish_setup:
+    SetOutPath "$INSTDIR"
 SectionEnd
 
 Section "Uninstall"
   MessageBox MB_OKCANCEL "Close ZenPOS Desktop first. Application files will be removed; your database, keys and backups remain in LocalAppData." IDCANCEL cancel
+  Delete "$SMSTARTUP\ZenPOS Desktop.lnk"
   Delete "$DESKTOP\ZenPOS Desktop.lnk"
   Delete "$SMPROGRAMS\ZenPOS\ZenPOS Desktop.lnk"
   Delete "$SMPROGRAMS\ZenPOS\ZenPOS Operator.lnk"

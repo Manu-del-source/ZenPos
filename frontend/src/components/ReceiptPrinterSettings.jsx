@@ -5,6 +5,7 @@ import { printerScope, readPrinterSettings, savePrinterSettings, discoverPrinter
   testReceiptPrinter, receiptJobs, printSaleReceipt } from '../services/receiptPrinting';
 
 export default function ReceiptPrinterSettings({ user, branches }) {
+  const native = globalThis.zenposThermal;
   const [branch, setBranch] = useState(() => localStorage.getItem('pos.branch') || user.default_branch || '');
   const [till, setTill] = useState('');
   const [tills, setTills] = useState([]);
@@ -27,9 +28,10 @@ export default function ReceiptPrinterSettings({ user, branches }) {
     return () => { live = false; };
   }, [branch]);
   useEffect(() => {
-    setSettings(readPrinterSettings(scope));
+    const saved = readPrinterSettings(scope);
+    setSettings(native && !saved.mode && !saved.printer ? { ...saved, mode: 'usb' } : saved);
     setJobs(receiptJobs(scope));
-  }, [scope]);
+  }, [scope, native]);
   const update = (key, value) => setSettings(current => ({ ...current, [key]: value }));
   async function run(action) {
     setBusy(true); setMessage('');
@@ -52,7 +54,7 @@ export default function ReceiptPrinterSettings({ user, branches }) {
         <option value="usb">USB thermal printer (ZenPOS)</option>
         <option value="qz">QZ Tray</option>
       </select></label>
-      {settings.mode === 'usb' ? <>
+      {settings.mode === 'usb' && !native ? <>
         <label>Installed printer name<input className="input" disabled={!scope || busy} value={settings.printer}
           onChange={e => update('printer', e.target.value)} /></label>
         <label>Local pairing key<input type="password" autoComplete="off" className="input" disabled={!scope || busy}
@@ -63,7 +65,7 @@ export default function ReceiptPrinterSettings({ user, branches }) {
         <option value="">Select installed printer</option>{[...new Set([...printers, settings.printer].filter(Boolean))].map(name => <option key={name} value={name}>{name}</option>)}
       </select></label>
       <button type="button" className="btn-secondary" disabled={!scope || busy} onClick={() => run(async () => {
-        const names = await discoverPrinters(); setPrinters(names);
+        const names = settings.mode === 'usb' && native ? await native.list() : await discoverPrinters(); setPrinters(names);
         setMessage(names.length ? 'Select your installed printer.' : 'No installed printers found.');
       })}>Find printers</button>
       </>}
@@ -77,7 +79,7 @@ export default function ReceiptPrinterSettings({ user, branches }) {
     </div>
     <div className="flex gap-2 mt-4">
       <button type="button" className="btn-primary" disabled={!scope || busy} onClick={() => run(async () => {
-        if (settings.mode === 'usb' && (!settings.printer.trim() || !settings.usbKey)) throw new Error('Enter the printer name and pairing key.');
+        if (settings.mode === 'usb' && (!settings.printer.trim() || (!native && !settings.usbKey))) throw new Error(native ? 'Select your USB printer.' : 'Enter the printer name and pairing key.');
         savePrinterSettings(scope, settings); toast.success('Printer settings saved.');
       })}>Save printer settings</button>
       <button type="button" className="btn-secondary" disabled={!scope || busy || !settings.printer} onClick={() => run(async () => {
