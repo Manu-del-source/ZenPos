@@ -24,6 +24,7 @@ it('opens the available till without asking for an opening amount', async () => 
   api.post.mockResolvedValue({ data: { id: 's' } });
   const select = vi.fn();
   await act(async () => { view = create(<TillControl branch="b" me={me} select={select} />); });
+  expect(JSON.stringify(view.toJSON())).not.toMatch(/float|5000/i);
   await submit();
   expect(api.post).toHaveBeenCalledWith('/cash-sessions/open/', { till: 't' });
   expect(select).toHaveBeenCalledWith(expect.objectContaining({ open_session: { id: 's', opened_by: 'ian' } }));
@@ -36,6 +37,7 @@ it('submits the handover once and prints the server result', async () => {
   printClosingSlip.mockResolvedValue(true);
   await act(async () => { view = create(<TillControl current={current} me={me} branch="b" />); });
   act(() => view.root.findAllByProps({ type: 'number' })[0].props.onChange({ target: { value: '29800' } }));
+  expect(JSON.stringify(view.toJSON())).not.toMatch(/float|5000/i);
   await submit();
   expect(api.post).toHaveBeenCalledWith('/cash-sessions/s/close/', {
     counted_cash: '29800', excludes_float: true, card_total: '0.00', held_here: 0,

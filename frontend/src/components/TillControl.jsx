@@ -11,7 +11,6 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
   const [error, setError] = useState('');
   const [report, setReport] = useState(null);
   const [cash, setCash] = useState('');
-  const [fullDrawer, setFullDrawer] = useState(false);
   const [cards, setCards] = useState('');
   const active = current?.open_session;
   const chosen = rows?.find(t => t.id === id);
@@ -53,7 +52,7 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
         return;
       }
       const { data } = await api.post('/cash-sessions/' + active.id + '/close/', {
-        counted_cash: cash, excludes_float: !fullDrawer, card_total: cards || '0.00', held_here: 0,
+        counted_cash: cash, excludes_float: true, card_total: cards || '0.00', held_here: 0,
       });
       setReport(data.till_report);
       for (const key of ['pos.till', 'pos.till.branch', 'pos.cashSession']) localStorage.removeItem(key);
@@ -82,13 +81,9 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
       </div>
     </> : <form className="mt-4 space-y-4" onSubmit={finish}>
       {active ? <>
-        <p>{current.name} · Opening float KES {active.opening_cash}</p>
-        {Number(active.opening_cash) > 0 && <label className="flex items-center gap-2">
-          <input type="checkbox" checked={fullDrawer} onChange={e => { setFullDrawer(e.target.checked); setCash(''); }} />
-          Count the whole drawer if you cannot set aside the full float
-        </label>}
+        <p>{current.name}</p>
         {blocked && <p role="alert" className="text-red-700">{blocked}</p>}
-        <label className="block">{fullDrawer ? 'Whole drawer including remaining float (KES)' : 'Cash after removing float (KES)'}
+        <label className="block">Cash handed over (KES)
           <input className="input" required type="number" min="0" step="0.01" value={cash} onChange={e => setCash(e.target.value)} />
         </label>
         <label className="block">Approved cards entered as cash (KES)
@@ -100,7 +95,6 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
             <option value="">Choose till</option>
             {rows.map(t => <option key={t.id} value={t.id}>{t.branch_name} · {t.name}</option>)}
           </select>}
-        {chosen && !chosen.open_session && <p>Opening float KES {chosen.fixed_float ?? '0.00'}. Contact a manager if this differs from your drawer.</p>}
       </>}
       <div className="flex justify-end gap-2">
         <button className="btn-secondary" type="button" disabled={busy} onClick={cancel}>Cancel</button>
