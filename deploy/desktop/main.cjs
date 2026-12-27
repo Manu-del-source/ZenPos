@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Menu, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -20,6 +20,33 @@ let win;
 let localOrigin;
 let quitting = false;
 let released = false;
+
+if (windows) {
+  ipcMain.handle('thermal', (event, action, printer, text, copies) => {
+    if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame || !allowed(event.senderFrame.url) ||
+        !['list', 'check', 'print'].includes(action) ||
+        (action !== 'list' && (typeof printer !== 'string' || !printer || printer.length > 256)) ||
+        (action === 'print' && (typeof text !== 'string' || text.length > 65536 || ![1, 2, 3].includes(copies)))) {
+      throw new Error('Invalid thermal printer request.');
+    }
+    return new Promise((resolve, reject) => {
+      const job = spawn(python, ['-I', '-B', path.join(resources, 'usb', 'print_job.py')], {
+        windowsHide: true, timeout: 15000, stdio: ['pipe', 'pipe', 'ignore'],
+      });
+      const fail = () => reject(new Error('Check the Windows USB printer and its queue before retrying.'));
+      let output = '';
+      job.stdout.on('data', chunk => { output += chunk; });
+      job.on('error', fail);
+      job.stdin.on('error', fail);
+      job.on('close', code => {
+        if (code !== 0) return fail();
+        try { resolve(JSON.parse(output)); } catch { fail(); }
+      });
+      job.stdin.end(JSON.stringify({ action, printer, text, copies }));
+    });
+  });
+}
 
 function windowHtml(message) {
   const safe = message.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -87,7 +114,7 @@ function openFolder(folder) {
 function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 850, minWidth: 800, minHeight: 550, title: 'ZenPOS Desktop',
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true },
+    webPreferences: { ...(windows ? { preload: path.join(resources, 'app', 'preload.cjs') } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true },
   });
   win.webContents.on('will-navigate', (event, url) => { if (!allowed(url)) event.preventDefault(); });
   win.webContents.on('will-redirect', (event, url) => { if (!allowed(url)) event.preventDefault(); });
@@ -96,6 +123,14 @@ function createWindow() {
   win.loadURL(windowHtml('Starting ZenPOS…')).catch(() => {});
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'ZenPOS', submenu: [
+      ...(windows ? [{ label: 'Operator console', click: async () => {
+        if (!localOrigin || released) {
+          dialog.showMessageBox(win, { message: 'Wait for the login screen before opening the operator console.' });
+          return;
+        }
+        const error = await shell.openPath(path.join(path.dirname(resources), 'Operator-ZenPOS.bat'));
+        if (error) dialog.showErrorBox('Could not open ZenPOS Operator', error);
+      } }] : []),
       { label: 'Workspace', click: () => { if (localOrigin) win.loadURL(localOrigin); } },
       { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => { if (localOrigin) win.reload(); } },
       { type: 'separator' },

@@ -107,6 +107,15 @@ def main():
 
     pg = resources / "pgsql"
     if WINDOWS:
+        # A one-shot local print worker, without a listener or external Python.
+        shutil.copy2(HERE / "preload.cjs", app)
+        bridge = resources / "usb"
+        bridge.mkdir()
+        shutil.copy2(ROOT / "deploy/usb/zenpos_usb.py", bridge)
+        shutil.copy2(HERE / "print_job.py", bridge)
+        run("uv", "pip", "install", "--python", runtime, "--target", bridge / "vendor",
+            "--link-mode", "copy", "pywin32==311")
+        run(runtime, "-I", "-B", bridge / "print_job.py", "--self-test")
         filename = f"postgresql-{POSTGRES}-4-windows-x64-binaries.zip"
         archive = work / filename
         download("https://get.enterprisedb.com/postgresql/" + filename, archive, EDB_SHA)

@@ -86,6 +86,17 @@ public static class ZenPOSDirectoryLock {
         foreach ($file in @('ZenPOS.exe','resources\app\main.cjs','resources\app\package.json','Operator-ZenPOS.bat')) {
             if (!(Test-Path -LiteralPath (Join-Path $installed $file) -PathType Leaf)) { throw "Missing launcher component $file" }
         }
+        $shell = New-Object -ComObject WScript.Shell
+        $desktop = [Environment]::GetFolderPath('DesktopDirectory')
+        $programs = [Environment]::GetFolderPath('Programs')
+        foreach ($link in @("$desktop\ZenPOS Desktop.lnk", "$programs\ZenPOS\ZenPOS Desktop.lnk")) {
+            if (!(Test-Path -LiteralPath $link) -or $shell.CreateShortcut($link).TargetPath -ne "$installed\ZenPOS.exe") {
+                throw "Missing or invalid ZenPOS shortcut $link"
+            }
+        }
+        if (!(Test-Path -LiteralPath "$installed\resources\app\preload.cjs")) { throw 'Missing printer preload' }
+        & "$installed\resources\runtime\python.exe" -I -B "$installed\resources\usb\print_job.py" --self-test
+        if ($LASTEXITCODE -ne 0) { throw 'USB print helper failed' }
         & "$installed\resources\runtime\python.exe" -I -B "$installed\verify_bundle.py" verify $installed
         if ($LASTEXITCODE -ne 0) { throw 'Installed file integrity check failed' }
     }

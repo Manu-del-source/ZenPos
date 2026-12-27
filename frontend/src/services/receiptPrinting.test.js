@@ -93,3 +93,15 @@ describe('local USB printing', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 });
+
+it('uses the Windows desktop printer without a network pairing key', async () => {
+  const print = vi.fn().mockResolvedValue(true);
+  vi.stubGlobal('zenposThermal', { print });
+  try {
+    await testReceiptPrinter({ mode: 'usb', printer: 'Till USB', paper: '80mm' });
+    expect(print).toHaveBeenCalledWith('Till USB', expect.stringContaining('80mm'), 1);
+    expect(qz.print).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -20,6 +20,12 @@ export function savePrinterSettings(scope, settings) {
   localStorage.setItem(configKey(scope), JSON.stringify(settings));
 }
 async function usb(settings, text, copies = 1) {
+  if (globalThis.zenposThermal) {
+    if (!settings.printer) throw new Error('Select your USB printer.');
+    return text === undefined
+      ? globalThis.zenposThermal.check(settings.printer)
+      : globalThis.zenposThermal.print(settings.printer, text, copies);
+  }
   if (!settings.usbKey || !settings.printer) throw new Error('Enter the USB printer name and pairing key.');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
