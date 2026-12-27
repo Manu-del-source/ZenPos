@@ -794,7 +794,7 @@ def test_till_handover(
     assert open_session(client, till, "20.00").status_code == 400
     opened = client.post(SESSIONS_URL + "open/", {"till": str(till.pk)}, format="json")
     assert opened.status_code == 201, opened.data
-    assert opened.data["opening_cash"] == "5000.00"
+    assert opened.data["opening_cash"] == "0.00"
     assert opened.data["till_report"] is None
     assert make_sale(client, product, till=till, quantity=3).status_code == 201
     url = f"{SESSIONS_URL}{opened.data['id']}/"
@@ -814,7 +814,7 @@ def test_till_handover(
     assert Decimal(report["card"]) == 200
     assert Decimal(report["net"]) == 300
     assert report["transactions"] == 1
-    assert response.data["expected_cash"] == "5100.00"
+    assert response.data["expected_cash"] == "100.00"
     till.name = "New till name"
     till.save()
     assert manager_client.get(url).data["till_report"] == report
@@ -848,3 +848,21 @@ def test_mobile_receipts_and_float_shortfall(cashier, till, product):
     assert report["expected"] == "0.00"
     assert report["actual"] == "-200.00"
     assert report["shortage"] == "200.00"
+
+
+@pytest.mark.django_db
+def test_handover_for_session_opened_before_upgrade(cashier, till, product):
+    client = client_for(cashier)
+    session_id = open_session(client, till, "5000.00").data["id"]
+    assert make_sale(client, product, till=till, quantity=3).status_code == 201
+    response = client.post(
+        f"{SESSIONS_URL}{session_id}/close/",
+        {"counted_cash": "280.00", "excludes_float": True},
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    report = response.data["till_report"]
+    assert report["expected"] == "300.00"
+    assert report["actual"] == "280.00"
+    assert report["shortage"] == "20.00"
+    assert report["variance"] == "-20.00"

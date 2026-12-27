@@ -19,7 +19,6 @@ export default function Shift({ user = {} }) {
   const canManageTills = !assignedCashier && (user.is_superuser || user.permissions?.includes('tills.manage'));
   const [tills, setTills] = useState([]);
   const [selectedTillId, setSelectedTillId] = useState(() => localStorage.getItem('pos.till') || '');
-  const [openingCash, setOpeningCash] = useState('0.00');
   const [cardTotal, setCardTotal] = useState('');
   const [countedCash, setCountedCash] = useState('');
   const [closeNotes, setCloseNotes] = useState('');
@@ -106,7 +105,6 @@ export default function Shift({ user = {} }) {
     try {
       const { data } = await api.post('/cash-sessions/open/', {
         till: selectedTill.id,
-        opening_cash: selectedTill.fixed_float ?? openingCash,
       });
       localStorage.setItem('pos.till', String(selectedTill.id));
       localStorage.setItem('pos.till.branch', String(selectedTill.branch));
@@ -114,7 +112,6 @@ export default function Shift({ user = {} }) {
       setLastClosed(null);
       toast.success('Shift opened. This till is now selected for POS sales.');
       await loadTills(selectedTill.id);
-      setOpeningCash('0.00');
       setCountedCash('');
       setCardTotal('');
       setCloseNotes('');
@@ -134,6 +131,7 @@ export default function Shift({ user = {} }) {
     try {
       const { data } = await api.post(`/cash-sessions/${ownOpenSession.id}/close/`, {
         counted_cash: countedCash,
+        excludes_float: true,
         card_total: cardTotal || '0.00',
         notes: closeNotes.trim(),
       });
@@ -206,7 +204,7 @@ export default function Shift({ user = {} }) {
           <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-[#FF5938]">Cash control</p>
           <h1 className="text-3xl font-black tracking-tight text-[#171715]">My Shift</h1>
           {station && <p className="mt-2 font-bold">Restaurant · {station.tillName || 'Any available till'}</p>}
-          <p className="mt-2 max-w-2xl text-sm text-slate-600">Open your till with a counted float, work sales through POS, then close with the physical cash count. ZenPOS calculates the expected amount and variance.</p>
+          <p className="mt-2 max-w-2xl text-sm text-slate-600">Open your till to start selling. At closing, enter the cash you are handing over.</p>
         </div>
         <button type="button" onClick={() => loadTills(selectedTillId)} disabled={loading || submitting} className="btn-secondary flex items-center gap-2">
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
@@ -270,24 +268,6 @@ export default function Shift({ user = {} }) {
         )}
       </section>
 
-      {canManageTills && selectedTill && (
-        <form key={selectedTill.id} className="panel flex flex-wrap items-end gap-3 p-5" onSubmit={async event => {
-          event.preventDefault();
-          const fixed_float = event.currentTarget.elements.floatAmount.value;
-          setSubmitting(true);
-          try {
-            await api.patch('/tills/' + selectedTill.id + '/', { fixed_float });
-            await loadTills(selectedTill.id);
-            toast.success('Float saved for the next till opening.');
-          } catch (error) { toast.error(apiError(error, 'Could not save float.')); }
-          finally { setSubmitting(false); }
-        }}>
-          <label>Fixed float for next opening (KES)
-            <input className="input" type="number" name="floatAmount" min="0" step="0.01" required defaultValue={selectedTill.fixed_float ?? '0.00'} />
-          </label>
-          <button className="btn-secondary" disabled={submitting || loading}>Save float</button>
-        </form>
-      )}
       {selectedTill && ownOpenSession && (
         <section className="panel space-y-5 p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -299,10 +279,6 @@ export default function Shift({ user = {} }) {
               <p className="mt-1 text-sm text-slate-600">Opened {ownOpenSession.opened_at ? new Date(ownOpenSession.opened_at).toLocaleString() : ''}</p>
             </div>
             <div className="flex flex-wrap gap-3">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                <p className="text-xs text-slate-600">Opening float</p>
-                <p className="mt-1 text-xl font-black text-[#171715]">KES {money(ownOpenSession.opening_cash)}</p>
-              </div>
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                 <p className="text-xs text-slate-600">M-Pesa received (not drawer cash)</p>
                 <p className="mt-1 text-xl font-black text-emerald-800">KES {money(ownOpenSession.mpesa_total)}</p>
@@ -330,7 +306,7 @@ export default function Shift({ user = {} }) {
               </label>}
             </div>
             <label className="block max-w-sm">
-              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Physical cash counted, including float (KES)</span>
+              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Cash handed over (KES)</span>
               <input className="input" type="number" min="0" step="0.01" required value={countedCash} onChange={(event) => setCountedCash(event.target.value)} placeholder="e.g. 12500.00" />
             </label>
             <label className="block">
@@ -355,13 +331,8 @@ export default function Shift({ user = {} }) {
         <section className="panel space-y-5 p-5 sm:p-6">
           <div>
             <h2 className="text-xl font-bold text-[#171715]">Open a shift</h2>
-            <p className="mt-1 text-sm text-slate-600">Count the cash float before taking the first sale.</p>
           </div>
           <form onSubmit={openShift} className="space-y-4">
-            <label className="block max-w-sm">
-              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Opening float (KES)</span>
-              <input className="input" type="number" min="0" step="0.01" required readOnly={selectedTill.fixed_float != null} value={selectedTill.fixed_float ?? openingCash} onChange={(event) => setOpeningCash(event.target.value)} />
-            </label>
             <button type="submit" disabled={submitting || !selectedTillId} className="btn-primary flex items-center gap-2 !bg-[#FF5938] hover:!bg-[#E94A2B]">
               <Clock3 size={17} /> {submitting ? 'Opening shift…' : 'Open shift'}
             </button>
@@ -382,8 +353,8 @@ export default function Shift({ user = {} }) {
           <p className="font-semibold">Card payments declared · KES {money(lastClosed.card_total)}</p>
           <p className="font-semibold text-emerald-800">M-Pesa received (not drawer cash) · KES {money(lastClosed.mpesa_total)}</p>
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Expected cash</p><p className="mt-1 text-lg font-bold text-[#171715]">KES {money(lastClosed.expected_cash)}</p></div>
-            <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Counted cash</p><p className="mt-1 text-lg font-bold text-[#171715]">KES {money(lastClosed.counted_cash)}</p></div>
+            <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Expected cash</p><p className="mt-1 text-lg font-bold text-[#171715]">KES {money(lastClosed.till_report?.expected ?? lastClosed.expected_cash)}</p></div>
+            <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Counted cash</p><p className="mt-1 text-lg font-bold text-[#171715]">KES {money(lastClosed.till_report?.actual ?? lastClosed.counted_cash)}</p></div>
             <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-600">Variance</p><p className={`mt-1 text-lg font-black ${Number(lastClosed.cash_variance) < 0 ? 'text-red-700' : Number(lastClosed.cash_variance) > 0 ? 'text-amber-800' : 'text-emerald-800'}`}>KES {money(lastClosed.cash_variance)}</p></div>
           </div>
           <button type="button" className="btn-secondary mr-2" onClick={() => lastClosed.till_report ? printTill(lastClosed.till_report) : window.print()}>Print closing receipt</button>

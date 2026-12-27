@@ -144,7 +144,7 @@ it('submits the card portion separately from counted notes and coins at close', 
   expect(view.root.findByProps({ type: 'checkbox' }).props.required).toBe(true);
   await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
   expect(api.post).toHaveBeenCalledWith('/cash-sessions/s1/close/', {
-    card_total: '250.00', counted_cash: '750.00', notes: '',
+    card_total: '250.00', counted_cash: '750.00', excludes_float: true, notes: '',
   });
   expect(JSON.stringify(view.toJSON())).toContain('Print closing receipt');
   expect(JSON.stringify(view.toJSON())).toContain('M-Pesa received (not drawer cash)');

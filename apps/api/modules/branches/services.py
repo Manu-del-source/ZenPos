@@ -65,12 +65,12 @@ def open_cash_session(
     if CashSession.objects.filter(till_id=till.pk, status=CashSession.Status.OPEN).exists():
         raise ValidationError({"detail": "This till already has an open cash session."})
 
-    if till.fixed_float is not None:
-        if opening_cash is not None and opening_cash != till.fixed_float:
-            raise ValidationError({"opening_cash": "Reload the configured till float."})
-        opening_cash = till.fixed_float
-    elif opening_cash is None:
+    # The back office handles change separately. Never apply a legacy till
+    # setting to a new checkout that omits the opening amount.
+    if opening_cash is None:
         opening_cash = Decimal("0.00")
+    elif till.fixed_float is not None and opening_cash != till.fixed_float:
+        raise ValidationError({"opening_cash": "Reload the configured till float."})
 
     session = CashSession.objects.create(
         till=till,

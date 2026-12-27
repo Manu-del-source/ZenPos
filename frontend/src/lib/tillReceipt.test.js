@@ -15,5 +15,5 @@ it('shows the signed variance, shortage and separate mobile payments without sig
   expect(text).toMatch(/Variance\s+-200\.00/);
   expect(text).toMatch(/SHORTAGE\s+200\.00/);
   expect(text).toMatch(/M-Pesa\s+1,700\.00/);
-  expect(text).not.toMatch(/signature|NaN/i);
+  expect(text).not.toMatch(/signature|NaN|float|5,000\.00/i);
 });
