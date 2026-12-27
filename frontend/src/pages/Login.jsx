@@ -3,25 +3,17 @@ import api, { apiError, clearSession } from '../services/api';
 import { loginAndLoadProfile } from '../services/loginSession';
 import { loginDestination } from '../lib/restaurantAccess';
 import { Link, useNavigate } from 'react-router-dom';
-import {
-  Check, CircleDollarSign, Lock, ShieldCheck,
-  Smartphone, User, Warehouse,
-} from 'lucide-react';
+import { Eye, EyeOff, Lock, User } from 'lucide-react';
 import Brand from '../components/site/Brand';
 import '../styles/site.css';
-import '../styles/login.css';
+import '../styles/staffSignIn.css';
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
-
-const benefits = [
-  { icon: CircleDollarSign, title: 'Checkout, made clear', text: 'Find products, build the sale and keep totals in view.' },
-  { icon: Warehouse, title: 'Stock in view', text: 'Keep product and stock records connected to daily sales.' },
-  { icon: Smartphone, title: 'Payment options', text: 'Record supported cash and M-Pesa workflows at checkout.' },
-];
 
 const Login = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [visible, setVisible] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
@@ -52,7 +44,7 @@ const Login = () => {
       });
       window.google.accounts.id.renderButton(container, {
         theme: 'outline', size: 'large', shape: 'rectangular',
-        text: 'continue_with', width: 320,
+        text: 'continue_with', width: Math.min(320, container.clientWidth || 320),
       });
     };
     window.addEventListener('google-gis-loaded', renderGoogleButton);
@@ -62,6 +54,8 @@ const Login = () => {
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+    setVisible(false);
     setError('');
     setSubmitting(true);
 
@@ -84,86 +78,49 @@ const Login = () => {
   };
 
   return (
-    <div className="login-page login-page--signin">
-      <aside className="login-brand-panel" aria-label="About ZenPOS">
-        <div className="login-brand-top"><Brand tone="dark" /></div>
-        <div className="login-brand-body">
-          <span className="eyebrow eyebrow--light">YOUR SHOP, IN GOOD ORDER</span>
-          <h1>Your shop.<br /><em>Under control.</em></h1>
-          <p>A clearer way to handle sales, stock and the everyday work behind your counter.</p>
-          <ul className="login-benefits">
-            {benefits.map(({ icon: Icon, title, text }) => (
-              <li key={title}>
-                <Icon size={19} strokeWidth={1.9} />
-                <span><b>{title}</b><small>{text}</small></span>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div className="login-float-note login-float-note--a">
-          <span className="float-note-icon"><Check size={16} /></span>
-          <span><b>Stock-aware checkout</b><small>Items and totals, together</small></span>
-        </div>
-        <div className="login-float-note login-float-note--b">
-          <span className="float-note-icon"><ShieldCheck size={16} /></span>
-          <span><b>Role-aware workspace</b><small>Tools for your staff account</small></span>
-        </div>
-        <div className="login-brand-foot">
-          <span>© {new Date().getFullYear()} ZenPOS</span>
-        </div>
-      </aside>
-
-      <main className="login-form-panel">
-        <div className="login-form-wrap">
-          <div className="login-form-card">
-            <div className="login-mobile-brand"><Brand /></div>
-            <h2>Welcome back</h2>
-            <p>Enter your details to open your ZenPOS workspace.</p>
-            {error && (
-              <div className="login-error" role="alert">
-                <ShieldCheck size={17} /> {error}
-              </div>
-            )}
-            <form onSubmit={handleLogin} className="login-form">
-              <div className="login-field">
-                <label htmlFor="login-username">Username</label>
-                <div className="login-input-wrap">
-                  <User size={17} />
-                  <input id="login-username" type="text" placeholder="Enter your username"
-                    value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" />
-                </div>
-              </div>
-              <div className="login-field">
-                <label htmlFor="login-password">Password</label>
-                <div className="login-input-wrap">
-                  <Lock size={17} />
-                  <input id="login-password" type="password" placeholder="••••••••"
-                    value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
-                </div>
-              </div>
-              <button type="submit" className="login-submit" disabled={submitting}>
-                {submitting ? 'Signing in…' : 'Sign in'}
-              </button>
-            </form>
-            {GOOGLE_CLIENT_ID && (
-              <>
-                <div className="my-5 flex items-center gap-3 text-xs text-slate-500">
-                  <span className="h-px flex-1 bg-slate-700" /> OR <span className="h-px flex-1 bg-slate-700" />
-                </div>
-                <div id="google-signin-button" className="flex justify-center" />
-              </>
-            )}
-            <div className="mt-4 text-right"><Link className="text-sm font-semibold text-blue-400 hover:text-blue-300" to="/forgot-password">Forgot password?</Link></div>
-            <div className="login-hint">
-              <ShieldCheck size={16} /> Use the staff account provided by your administrator. Ask them if you need access.
+    <main className="staff-signin">
+      <section aria-labelledby="signin-title">
+        <Brand />
+        <h1 id="signin-title">Staff sign in</h1>
+        {error && <div role="alert">{error}</div>}
+        <form onSubmit={handleLogin}>
+          <div>
+            <label htmlFor="login-username">Username</label>
+            <div className="staff-control">
+              <User size={18} aria-hidden="true" />
+              <input id="login-username" name="username" type="text" placeholder="Enter your username"
+                value={username} onChange={e => setUsername(e.target.value)} required
+                autoComplete="username" autoCapitalize="none" spellCheck={false} />
             </div>
-            <Link className="mt-4 block text-center text-sm font-semibold text-blue-400 hover:text-blue-300" to="/privacy">Privacy notice</Link>
           </div>
-        </div>
-      </main>
-    </div>
+          <div>
+            <label htmlFor="login-password">Password</label>
+            <div className="staff-control">
+              <Lock size={18} aria-hidden="true" />
+              <input id="login-password" name="password" type={visible ? 'text' : 'password'}
+                placeholder="Enter your password" value={password} onChange={e => setPassword(e.target.value)}
+                required autoComplete="current-password" />
+              <button type="button" aria-label={visible ? 'Hide password' : 'Show password'}
+                onClick={() => setVisible(value => !value)} disabled={submitting}>
+                {visible ? <EyeOff size={19} /> : <Eye size={19} />}
+              </button>
+            </div>
+          </div>
+          <button type="submit" disabled={submitting}>
+            {submitting ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>
+        {GOOGLE_CLIENT_ID && (
+          <>
+            <div className="staff-divider">or</div>
+            <div id="google-signin-button" className="flex justify-center" />
+          </>
+        )}
+        <p>Need access? Contact your administrator.</p>
+        <Link className="staff-privacy" to="/privacy">Privacy notice</Link>
+      </section>
+    </main>
   );
 };
 
 export default Login;
-
