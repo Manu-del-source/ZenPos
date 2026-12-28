@@ -68,8 +68,6 @@
 .reg-title { min-height: clamp(4.25rem, 12dvh, 6.25rem); gap: 1.25rem; padding-block: 12px; }
 .reg-title h1 { font-weight: 800; font-size: 1.8rem; letter-spacing: -.05em; flex-shrink: 0; }
 .reg-location { color: #555956; border-left: 1px solid #d1d2ce; padding-left: 1.2rem; flex-wrap: wrap; min-width: 0; }
-.reg-location span { min-width: 0; overflow-wrap: anywhere; }
-.reg-location span:not(:nth-child(2))::before { content: '/'; margin-right: .6rem; color: #b0b3ae; }
 .reg-location select {
   background: white; padding: .5rem .75rem; border: 1px solid var(--reg-line);
   max-width: min(13rem, 23vw); text-overflow: ellipsis; font-size: .875rem; font-weight: 600;
