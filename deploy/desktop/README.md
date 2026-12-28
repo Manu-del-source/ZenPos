@@ -296,3 +296,22 @@ If interrupted, preserve both folders and contact the operator. Database
 migrations are separate. Never roll back program files over a migrated
 database without checking schema compatibility and restoring the matching
 backup if needed. A launcher or dependency change needs a full package.
+
+### Busy-hour checkout acceptance test
+
+For an existing Windows installation, finish the current basket and verify
+a backup before applying the application update. Use the full Windows x64
+installer if the updater reports an incompatible runtime. Keep the same
+Windows user and installation path.
+
+On a test till, scan the same barcode twice, then scan two distinct products.
+Confirm the first quantity is two. Try an unknown code and verify that
+checkout stays blocked until you acknowledge it. Use F2 to hold and F5 to
+recall. Use Ctrl+/ to return to barcode entry. Complete a test cash sale
+and start scanning immediately. The new basket must survive the previous
+change notice disappearing. Verify one receipt and one transaction.
+The cashier should see no phone pairing control.
+
+For the separate Docker demo, the cashier changes in PR #129 only require
+a web rebuild. Keep the local demo and Tailscale Compose overrides together.
+Do not replace the demo database or import the Desktop database.
