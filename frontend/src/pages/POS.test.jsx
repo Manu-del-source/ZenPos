@@ -500,4 +500,14 @@ describe('busy counter', () => {
     await act(async () => { vi.advanceTimersByTime(3100); });
     expect(usePOSStore.getState().cart[0].registerBarcode).toBe('654321');
   });
+
+  it('applies every stock check even when six identical scans share a lookup', async () => {
+    let release;
+    api.get.mockImplementation(() => new Promise(done => { release = done; }));
+    for (let index = 0; index < 6; index++) await scan('001');
+    await act(async () => release({ data: product }));
+    expect(usePOSStore.getState().cart[0].quantity).toBe(5);
+    expect(nodeText(view.root)).toContain('001 was not added');
+    expect(button('Checkout').props.disabled).toBe(true);
+  });
 });

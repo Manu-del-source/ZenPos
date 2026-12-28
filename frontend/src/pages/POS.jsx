@@ -205,6 +205,7 @@ export default function POS({ registerBar } = {}) {
   const cartList = useRef(null);
   const scanLock = useRef(false);
   const scanQueue = useRef([]);
+  const alertAudio = useRef(null);
   const clientRef = useRef(null);
   const saleRef = useRef(null);
   const preparingManual = useRef(false);
@@ -306,6 +307,8 @@ export default function POS({ registerBar } = {}) {
 
     return () => {
       mounted.current = false;
+      alertAudio.current?.close().catch(() => {});
+      alertAudio.current = null;
       stopPolling();
       clearTimeout(confirmationTimer.current);
     };
@@ -510,12 +513,33 @@ export default function POS({ registerBar } = {}) {
     updateQuantity(item.id, change);
   }, [updateQuantity]);
 
+  // Unlock audio on an actual scan gesture. The persistent warning also
+  // works on silent tills and browsers that restrict Web Audio.
+  const warnMissedScan = message => {
+    setScanError(previous => previous ? previous + ' ' + message : message);
+    const audio = alertAudio.current;
+    if (audio?.state !== 'running') return;
+    try {
+      const tone = audio.createOscillator();
+      const gain = audio.createGain();
+      tone.frequency.value = 330;
+      gain.gain.value = 0.08;
+      tone.connect(gain).connect(audio.destination);
+      tone.start();
+      tone.stop(audio.currentTime + 0.14);
+    } catch { /* Visual feedback is always available. */ }
+  };
+
   // Start up to four independent requests, but commit strictly in scan order.
   // A shared lookup lives only inside this window. Every physical scan still
   // runs its own stock and quantity checks against the current store.
   const submitSearch = async () => {
     const barcode = searchTerm.trim();
     if (!barcode || !branchId || !me) return;
+    try {
+      if (window.AudioContext && !alertAudio.current) alertAudio.current = new window.AudioContext();
+      if (alertAudio.current?.state === 'suspended') alertAudio.current.resume().catch(() => {});
+    } catch { /* Audio is optional. */ }
     const queue = scanQueue.current;
     const fillWindow = () => {
       const pending = new Map();
@@ -544,10 +568,10 @@ export default function POS({ registerBar } = {}) {
           const message = error?.response?.status === 404
             ? `Unknown barcode: ${params.barcode}. Check the label or ask a supervisor.`
             : `Barcode ${params.barcode}: ${apiError(error, 'Lookup failed. Please scan again.')}`;
-          setScanError(previous => previous ? previous + ' ' + message : message);
+          warnMissedScan(message);
           toast.error(message);
         } else if (!addProduct({ ...data, registerBarcode: params.barcode }, data.scan_quantity ?? 1)) {
-          setScanError(previous => (previous + ' ' + params.barcode + ' was not added. Check stock and quantity.').trim());
+          warnMissedScan(params.barcode + ' was not added. Check stock and quantity.');
         }
         queue.shift();
         setPendingScans(queue.length);
