@@ -454,3 +454,50 @@ describe('cashier workflow', () => {
   });
 
 });
+
+describe('busy counter', () => {
+  it('handles out-of-order responses and repeated scans without losing quantities', async () => {
+    const resolve = {};
+    api.get.mockImplementation((_url, { params }) => new Promise(done => { resolve[params.barcode] = done; }));
+    for (const code of ['A', 'B', 'A', 'C', 'D']) await scan(code);
+    expect(Object.keys(resolve)).toEqual(['A', 'B', 'C']);
+    expect(button('Checkout').props.disabled).toBe(true);
+    await act(async () => resolve.B({ data: { ...product, id: 'B' } }));
+    expect(usePOSStore.getState().cart).toHaveLength(0);
+    await act(async () => resolve.A({ data: { ...product, id: 'A' } }));
+    await act(async () => {
+      resolve.D({ data: { ...product, id: 'D' } });
+      resolve.C({ data: { ...product, id: 'C' } });
+    });
+    const cart = usePOSStore.getState().cart;
+    expect(cart.find(item => item.id === 'A').quantity).toBe(2);
+    expect(cart).toHaveLength(4);
+    expect(button('Checkout').props.disabled).toBe(false);
+    expect(view.root.findAllByProps({ 'aria-label': 'Connect phone scanner' })).toHaveLength(0);
+  });
+
+  it('keeps missed scans visible while continuing to accept valid products', async () => {
+    api.get.mockRejectedValueOnce({ response: { status: 404 } });
+    await scan('missing');
+    await scan('123456');
+    expect(usePOSStore.getState().cart).toHaveLength(1);
+    expect(nodeText(view.root)).toContain('Unknown barcode: missing');
+    expect(button('Checkout').props.disabled).toBe(true);
+    act(() => button('Acknowledge').props.onClick());
+    expect(button('Checkout').props.disabled).toBe(false);
+  });
+
+  it('accepts the next basket immediately and ignores a second simultaneous cash submit', async () => {
+    await scan('123456');
+    act(() => button('Checkout').props.onClick());
+    expect(view.root.findByProps({ 'aria-label': 'Basket at payment' })).toBeTruthy();
+    act(() => button('Exact').props.onClick());
+    api.post.mockResolvedValueOnce({ data: { id: 'paid', total_amount: '100.00' } });
+    const submit = button('Complete cash sale').props.onClick;
+    await act(async () => { await Promise.all([submit(), submit()]); });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await scan('654321');
+    await act(async () => { vi.advanceTimersByTime(3100); });
+    expect(usePOSStore.getState().cart[0].registerBarcode).toBe('654321');
+  });
+});
