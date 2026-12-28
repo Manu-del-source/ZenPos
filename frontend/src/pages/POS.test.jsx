@@ -101,7 +101,9 @@ describe('supermarket register', () => {
   it('locks the hybrid branch assignment and uses it for cash checkout', async () => {
     await assignedRegister();
     expect(view.root.findAllByType('select')).toHaveLength(0);
-    expect(nodeText(view.root)).toContain('Main branchSupermarketTill 01');
+    const header = view.root.findByProps({ className: 'reg-title' });
+    expect(header.findAllByProps({ className: 'reg-location' })).toHaveLength(0);
+    expect(nodeText(header)).not.toMatch(/Main branch|Supermarket|Till 01/);
     await scan('001');
     await scan('001');
     expect(view.root.findAllByType('li')).toHaveLength(1);

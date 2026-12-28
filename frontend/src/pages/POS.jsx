@@ -1396,7 +1396,6 @@ export default function POS({ registerBar } = {}) {
     );
   }
 
-  const selectedBranch = branchOptions.find(branch => branch.id === branchId);
   const incomplete = !me || !branchId || businessUnitsLoading || Boolean(businessUnitsError)
     || ((station || businessUnits.length > 0) && !businessUnitId);
   const locked = busy || scanning || Boolean(saleRef.current);
@@ -1417,31 +1416,23 @@ export default function POS({ registerBar } = {}) {
       <div className="reg-title">
         <h1>Current sale</h1>
         <span className="reg-operator">{me?.username} · {online ? 'Online' : 'Offline'}</span>
-        <div className="reg-location">
-          <Store size={18} aria-hidden="true" />
-          {station ? (
-            <>
-              <span>{selectedBranch?.name || verifiedTill?.branch_name || 'Assigned branch'}</span>
-              <span>{station.unitName || selectedBusinessUnit?.name}</span>
-            </>
-          ) : (
-            <>
-              <select id="pos-branch" aria-label="Branch" value={branchId}
-                disabled={!me || !branchOptions.length || cart.length > 0 || scanning}
-                onChange={event => setBranchId(event.target.value)}>
-                <option value="">Select branch…</option>
-                {branchOptions.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
-              </select>
-              <select id="pos-business-unit" aria-label="Department" value={businessUnitId}
-                disabled={!branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
-                onChange={event => { setBusinessUnitId(event.target.value); focusScan(); }}>
-                <option value="">{businessUnitsLoading ? 'Loading…' : 'Select department…'}</option>
-                {businessUnits.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
-              </select>
-            </>
-          )}
-          {shift.name && <span>{shift.name}</span>}
-        </div>
+        {!station && (
+          <div className="reg-location">
+            <Store size={18} aria-hidden="true" />
+            <select id="pos-branch" aria-label="Branch" value={branchId}
+              disabled={!me || !branchOptions.length || cart.length > 0 || scanning}
+              onChange={event => setBranchId(event.target.value)}>
+              <option value="">Select branch…</option>
+              {branchOptions.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+            </select>
+            <select id="pos-business-unit" aria-label="Department" value={businessUnitId}
+              disabled={!branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
+              onChange={event => { setBusinessUnitId(event.target.value); focusScan(); }}>
+              <option value="">{businessUnitsLoading ? 'Loading…' : 'Select department…'}</option>
+              {businessUnits.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+            </select>
+          </div>
+        )}
         <button type="button" className="reg-outline reg-shortcuts" aria-label="Keyboard shortcuts"
           onClick={() => setShowShortcuts(true)}>
           <Keyboard size={19} /><span>Shortcuts</span><kbd>F1</kbd>
