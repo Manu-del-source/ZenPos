@@ -6,6 +6,19 @@ the built React application and PostgreSQL 16. There is no Docker, WSL,
 Git, Python or Node installation required on the till. Builds download
 dependencies on GitHub Actions; the installed application starts locally.
 
+## Check the updated cashier screen
+
+Sign in with a staff account assigned to a branch, department and till.
+Confirm that Current sale shows the cashier and connection status without
+the location labels. Staff without a fixed assignment can still select a
+branch and department. Use a test till to check that the completed sale is
+recorded against the correct location and cashier in sales history.
+
+Scan the same barcode twice and confirm a quantity of two. Press F2 to hold
+the basket and F5 to recall it. After a test payment, scan the next item
+while the change notice is visible. Check that the item remains in the new
+basket after the notice disappears. Verify the physical receipt separately.
+
 ## First inventory test
 
 Use a test business and branch. Desktop has a separate local database.
