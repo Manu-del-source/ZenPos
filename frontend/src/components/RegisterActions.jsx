@@ -57,7 +57,7 @@ function RecentReceipts({ branch, unit, money }) {
 }
 
 export default function RegisterActions({
-  target, me, branch, unit, storageKey, onTill, shift, cart, locked, hasBarcode, money, focusScan, replaceCart,
+  holdButton, recallButton, target, me, branch, unit, storageKey, onTill, shift, cart, locked, hasBarcode, money, focusScan, replaceCart,
 }) {
   const [held, setHeld] = useState(() => readHeld(storageKey));
   const [dialog, setDialog] = useState('');
@@ -108,7 +108,7 @@ export default function RegisterActions({
   const toolbar = (
     <div className="reg-tools">
       <button type="button" aria-current="page" onClick={focusScan}><Monitor size={19} />Register</button>
-      <button type="button" onClick={() => setDialog('held')} disabled={loading}>
+      <button ref={recallButton} type="button" onClick={() => setDialog('held')} disabled={loading}>
         <PauseCircle size={19} />Held sales{held?.length > 0 && <span>{held.length}</span>}
       </button>
       {can('sales.view') && <button type="button" disabled={!branch} onClick={() => setDialog('receipts')}>
@@ -127,7 +127,7 @@ export default function RegisterActions({
     <>
       {target ? createPortal(toolbar, target) : toolbar}
       <div className="reg-secondary">
-        <button className="reg-outline" onClick={hold} disabled={!cart.length || unavailable}>
+        <button ref={holdButton} className="reg-outline" onClick={hold} disabled={!cart.length || unavailable}>
           <PauseCircle size={18} />Hold sale
         </button>
         <button className="reg-outline" onClick={() => setDialog('clear')} disabled={!cart.length || locked || loading}>

@@ -14,15 +14,11 @@ import TillControl from '../components/TillControl';
 import { heldKey } from '../lib/heldSales';
 import './Register.css';
 import ManualMpesaPayment from '../components/ManualMpesaPayment';
-import PhoneScannerModal from '../components/PhoneScannerModal';
-import { ackScanEvent, fetchPendingScans, listScannerSessions, rowsOf } from '../services/scannerApi';
 import { readDraft, writeDraft } from '../lib/checkoutDraft';
 import { usePOSStore } from '../store/posStore';
 
-const money = (value) => Number(value || 0).toLocaleString('en-KE', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const moneyFormat = new Intl.NumberFormat('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = value => moneyFormat.format(Number(value || 0));
 
 const MPESA_POLL_INTERVAL_MS = 2000;
 const MPESA_POLL_ATTEMPTS = 30;
@@ -32,14 +28,18 @@ const newClientReference = () => {
 };
 
 const isTypingTarget = (target) =>
-  target instanceof HTMLElement &&
+  typeof HTMLElement !== 'undefined' && target instanceof HTMLElement &&
   (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
 
 const Shortcuts = ({ open, onClose }) => {
   if (!open) return null;
   const rows = [
     ['F1', 'Show this list'],
-    ['F2', 'Focus barcode box'],
+    ['F2', 'Hold current sale'],
+    ['F5', 'Recall a held sale'],
+    ['F6', 'Focus remove on last item, then Enter to remove'],
+    ['F7', 'Edit last quantity'],
+    ['Ctrl + /', 'Focus barcode box'],
     ['Enter', 'Add barcode or review sale if empty'],
     ['F3', 'Take cash payment'],
     ['F4', 'Open M-Pesa payment'],
@@ -159,7 +159,8 @@ export default function POS({ registerBar } = {}) {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [scanError, setScanError] = useState('');
-  const [scanning, setScanning] = useState(false);
+  const [pendingScans, setPendingScans] = useState(0);
+  const scanning = pendingScans > 0;
   const [branches, setBranches] = useState([]);
   const [businessUnits, setBusinessUnits] = useState([]);
   const [businessUnitId, setBusinessUnitId] = useState('');
@@ -180,10 +181,9 @@ export default function POS({ registerBar } = {}) {
   const [statusMessage, setStatusMessage] = useState('');
   const [outcome, setOutcome] = useState(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const [showPhoneScanner, setShowPhoneScanner] = useState(false);
-  const [phoneSession, setPhoneSession] = useState(null);
   const [lastChangeDue, setLastChangeDue] = useState(null);
   const confirmationDuration = 3000;
+  const [lastReceipt, setLastReceipt] = useState(null);
   const [confirmationVisible, setConfirmationVisible] = useState(false);
 
   const searchRef = useRef(null);
@@ -205,6 +205,7 @@ export default function POS({ registerBar } = {}) {
   const cartList = useRef(null);
   const scanLock = useRef(false);
   const scanQueue = useRef([]);
+  const alertAudio = useRef(null);
   const clientRef = useRef(null);
   const saleRef = useRef(null);
   const preparingManual = useRef(false);
@@ -212,21 +213,16 @@ export default function POS({ registerBar } = {}) {
   const pollTimer = useRef(null);
   const confirmationTimer = useRef(null);
   const mounted = useRef(true);
-  // Mirrors for the phone-scanner callbacks, which run outside render and
-  // must see the step/busy/branch values at processing time, not at the
-  // moment the phone's scan arrived.
-  const stepRef = useRef(step);
-  stepRef.current = tillDialog ? 'till' : step;
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
-  const branchRef = useRef(branchId);
-  branchRef.current = branchId;
-  const handledRemoteScans = useRef(new Set());
-  const remoteScanChain = useRef(Promise.resolve());
+  const paymentLock = useRef(false);
+  const holdButton = useRef(null);
+  const recallButton = useRef(null);
+  const latestQuantity = useRef(null);
+  const latestRemove = useRef(null);
 
-  const total = savedSaleTotal ?? getTotal();
-  const subtotal = getSubtotal();
-  const taxTotal = getTaxTotal();
+  const [basketTotal, subtotal, taxTotal] = useMemo(
+    () => [getTotal(), getSubtotal(), getTaxTotal()], [cart, getTotal, getSubtotal, getTaxTotal],
+  );
+  const total = savedSaleTotal ?? basketTotal;
   const lineCount = getCount();
   const cash = Number(cashReceived || 0);
   const validCash = /^\d+(?:\.\d{0,2})?$/.test(cashReceived) && Number.isSafeInteger(Math.round(cash * 100));
@@ -268,35 +264,28 @@ export default function POS({ registerBar } = {}) {
     searchRef.current?.focus();
   }, [clearCart, stopPolling]);
 
-  const dismissConfirmation = resetSale;
-  const completeSale = useCallback((result) => {
-    stopPolling();
-    writeDraft(null);
-    clientRef.current = null;
-    saleRef.current = null;
-    setLastChangeDue(result.method === 'CASH' ? result.change : null);
-    setOutcome(result);
-    setConfirmationVisible(true);
-    setStep('done');
-    clearCart();
-    setStatusMessage('');
-    if (confirmationTimer.current) clearTimeout(confirmationTimer.current);
-    confirmationTimer.current = setTimeout(() => {
-      if (mounted.current) resetSale();
-    }, confirmationDuration);
-  }, [clearCart, resetSale, stopPolling, confirmationDuration]);
+  const dismissConfirmation = useCallback(() => setConfirmationVisible(false), []);
 
-  // Use the authenticated profile and current till, including recovered sales.
+  const completeSale = useCallback((result) => {
+    resetSale();
+    setLastChangeDue(result.method === 'CASH' ? result.change : null);
+    setLastReceipt(result);
+    setConfirmationVisible(true);
+    confirmationTimer.current = setTimeout(dismissConfirmation, confirmationDuration);
+  }, [resetSale, dismissConfirmation]);
+
+  const printingReceipt = useRef(null);
   useEffect(() => {
-    if (outcome?.status !== 'paid' || !outcome.saleId || !me) return;
+    if (lastReceipt?.status !== 'paid' || !lastReceipt.saleId || !me) return;
     const scope = printerScope(me, branchId, till);
-    if (!scope) return;
-    void printSaleReceipt(scope, outcome.saleId).then(job => {
+    if (!scope || printingReceipt.current === lastReceipt) return;
+    printingReceipt.current = lastReceipt;
+    void printSaleReceipt(scope, lastReceipt.saleId).then(job => {
       if (job.status === 'failed' || job.status === 'unknown') {
         toast.error('Receipt not confirmed. Check the printer or sales history. Do not charge again.');
       }
     }).catch(() => toast.error('Receipt printing unavailable. Sale remains saved.'));
-  }, [outcome, me, branchId, till]);
+  }, [lastReceipt, me, branchId, till]);
 
   // --- initial data ------------------------------------------------------
   useEffect(() => {
@@ -318,6 +307,8 @@ export default function POS({ registerBar } = {}) {
 
     return () => {
       mounted.current = false;
+      alertAudio.current?.close().catch(() => {});
+      alertAudio.current = null;
       stopPolling();
       clearTimeout(confirmationTimer.current);
     };
@@ -507,177 +498,95 @@ export default function POS({ registerBar } = {}) {
     }
     if (product.is_active === false) return false;
     setLastScan(product.id);
+    setConfirmationVisible(false);
     setLastChangeDue(null);
     addToCart(product, requestedQuantity);
     return true;
   }, [addToCart, getQuantityFor]);
 
-  const changeQuantity = (item, delta) => {
+  const changeQuantity = useCallback((item, delta) => {
     const change = delta * (item.unit_allows_fraction ? 0.1 : 1);
     if (delta > 0 && item.track_inventory && Math.round((item.quantity + change) * 1000) > Math.round(Number(item.stock_level) * 1000)) {
       toast.error(`Only ${item.stock_level} of ${item.name} in stock.`);
       return;
     }
     updateQuantity(item.id, change);
+  }, [updateQuantity]);
+
+  // Unlock audio on an actual scan gesture. The persistent warning also
+  // works on silent tills and browsers that restrict Web Audio.
+  const warnMissedScan = message => {
+    setScanError(previous => previous ? previous + ' ' + message : message);
+    const audio = alertAudio.current;
+    if (audio?.state !== 'running') return;
+    try {
+      const tone = audio.createOscillator();
+      const gain = audio.createGain();
+      tone.frequency.value = 330;
+      gain.gain.value = 0.08;
+      tone.connect(gain).connect(audio.destination);
+      tone.start();
+      tone.stop(audio.currentTime + 0.14);
+    } catch { /* Visual feedback is always available. */ }
   };
 
+  // Start up to four independent requests, but commit strictly in scan order.
+  // A shared lookup lives only inside this window. Every physical scan still
+  // runs its own stock and quantity checks against the current store.
   const submitSearch = async () => {
-    const term = searchTerm.trim();
-    if (!term || !branchId || !me) return;
-    scanQueue.current.push({ barcode: term, branch: branchId || undefined });
+    const barcode = searchTerm.trim();
+    if (!barcode || !branchId || !me) return;
+    try {
+      if (window.AudioContext && !alertAudio.current) alertAudio.current = new window.AudioContext();
+      if (alertAudio.current?.state === 'suspended') alertAudio.current.resume().catch(() => {});
+    } catch { /* Audio is optional. */ }
+    const queue = scanQueue.current;
+    const fillWindow = () => {
+      const pending = new Map();
+      for (const entry of queue.slice(0, 4)) {
+        const { params } = entry;
+        if (!entry.lookup) {
+          entry.lookup = pending.get(params.barcode) || Promise.resolve()
+            .then(() => api.get('/products/search/', { params }))
+            .then(({ data }) => ({ data }), error => ({ error }));
+        }
+        pending.set(params.barcode, entry.lookup);
+      }
+    };
+    queue.push({ params: { barcode, branch: branchId } });
     setSearchTerm('');
+    setPendingScans(queue.length);
+    fillWindow();
     if (scanLock.current) return;
     scanLock.current = true;
-    setScanning(true);
-    setScanError('');
     try {
-      while (scanQueue.current.length) {
-        const params = scanQueue.current.shift();
-        try {
-          const { data } = await api.get('/products/search/', { params });
-          if (mounted.current) addProduct({ ...data, registerBarcode: params.barcode }, data.scan_quantity ?? 1);
-        } catch (error) {
-          const message = error.response?.status === 404
+      while (queue.length && mounted.current) {
+        const { params, lookup } = queue[0];
+        const { data, error } = await lookup;
+        if (!mounted.current) return;
+        if (!data || error) {
+          const message = error?.response?.status === 404
             ? `Unknown barcode: ${params.barcode}. Check the label or ask a supervisor.`
-            : apiError(error, 'Barcode lookup failed. Please scan again.');
-          if (mounted.current) setScanError(message);
+            : `Barcode ${params.barcode}: ${apiError(error, 'Lookup failed. Please scan again.')}`;
+          warnMissedScan(message);
           toast.error(message);
+        } else if (!addProduct({ ...data, registerBarcode: params.barcode }, data.scan_quantity ?? 1)) {
+          warnMissedScan(params.barcode + ' was not added. Check stock and quantity.');
         }
+        queue.shift();
+        setPendingScans(queue.length);
+        fillWindow();
       }
     } finally {
       scanLock.current = false;
-      if (mounted.current) setScanning(false);
       searchRef.current?.focus();
     }
   };
 
-  // --- phone scanner -------------------------------------------------------
-  // Incoming phone scans go through the exact lookup and cart path above
-  // (submitSearch's `/products/search/` + addProduct), and are acknowledged
-  // back to the phone once. While payment is open, a sale is saved, or the
-  // till is busy, scans are rejected as locked — never held over into a
-  // later sale. The server also expires unanswered events after 30s.
-
-  const ackRemoteScan = useCallback(async (event, payload) => {
-    try {
-      await ackScanEvent(event.id, payload);
-    } catch {
-      // The ack can be lost with the connection; the server keeps the first
-      // recorded outcome and expires anything still pending, so a lost ack
-      // never becomes a second cart addition.
-    }
-  }, []);
-
-  const processRemoteScan = useCallback(async (event) => {
-    if (handledRemoteScans.current.has(event.id)) return;
-    handledRemoteScans.current.add(event.id);
-    if (stepRef.current !== 'sale' || busyRef.current || saleRef.current) {
-      await ackRemoteScan(event, { outcome: 'REJECTED', reason: 'checkout_locked' });
-      return;
-    }
-    // A USB/manual lookup may be finishing; give it a moment rather than
-    // rejecting a good phone scan for racing it.
-    for (let attempt = 0; attempt < 20 && scanLock.current; attempt += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise((resolve) => { setTimeout(resolve, 100); });
-    }
-    if (stepRef.current !== 'sale' || busyRef.current || saleRef.current || scanLock.current) {
-      await ackRemoteScan(event, { outcome: 'REJECTED', reason: 'checkout_locked' });
-      return;
-    }
-    let product;
-    try {
-      const { data } = await api.get('/products/search/', {
-        params: { barcode: event.barcode, branch: branchRef.current || undefined },
-      });
-      product = data;
-    } catch (error) {
-      if (error?.response?.status === 404) {
-        const message = `Unknown barcode: ${event.barcode}. Check the label or ask a supervisor.`;
-        setScanError(message);
-        toast.error(message);
-        await ackRemoteScan(event, { outcome: 'NOT_FOUND', reason: 'unknown_barcode' });
-      } else {
-        await ackRemoteScan(event, { outcome: 'REJECTED', reason: 'lookup_failed' });
-      }
-      return;
-    }
-    const added = addProduct(
-      { ...product, registerBarcode: event.barcode },
-      product.scan_quantity ?? 1,
-    );
-    if (added) {
-      await ackRemoteScan(event, { outcome: 'ADDED', product: product.id });
-    } else {
-      const outOfStock = product.track_inventory
-        && Number(product.stock_level || 0) <= getQuantityFor(product.id);
-      await ackRemoteScan(event, {
-        outcome: 'REJECTED',
-        reason: outOfStock ? 'out_of_stock' : 'invalid_quantity',
-      });
-    }
-  }, [ackRemoteScan, addProduct, getQuantityFor]);
-
-  const enqueueRemoteScan = useCallback((event) => {
-    remoteScanChain.current = remoteScanChain
-      .current.then(() => processRemoteScan(event))
-      .catch(() => {});
-  }, [processRemoteScan]);
-
-  // Adopt an already-paired phone for this till/shift when the register
-  // loads or the shift changes under it.
-  useEffect(() => {
-    if (!till || !session || !branchId) {
-      setPhoneSession(null);
-      return undefined;
-    }
-    let live = true;
-    listScannerSessions({ till, cash_session: session })
-      .then(({ data }) => {
-        if (!live) return;
-        setPhoneSession(rowsOf(data).find((row) => row.status === 'ACTIVE') || null);
-      })
-      .catch(() => {});
-    return () => { live = false; };
-  }, [till, session, branchId]);
-
-  // Poll for scans addressed to this terminal binding, and notice when the
-  // phone disconnects/revokes itself elsewhere.
-  useEffect(() => {
-    if (!phoneSession || !till || !session) return undefined;
-    let live = true;
-    let polling = false;
-    const poll = async () => {
-      if (polling || !live) return;
-      polling = true;
-      try {
-        const { data } = await fetchPendingScans({ till, cash_session: session });
-        if (live) rowsOf(data).forEach((event) => enqueueRemoteScan(event));
-      } catch {
-        // Transient: the next poll retries; expired events are dropped by
-        // the server rather than replayed.
-      } finally {
-        polling = false;
-      }
-    };
-    poll();
-    const timer = setInterval(poll, 2000);
-    const sessionTimer = setInterval(async () => {
-      try {
-        const { data } = await listScannerSessions({ till, cash_session: session });
-        if (live) setPhoneSession(rowsOf(data).find((row) => row.status === 'ACTIVE') || null);
-      } catch { /* keep the last known session until a poll succeeds */ }
-    }, 10000);
-    return () => {
-      live = false;
-      clearInterval(timer);
-      clearInterval(sessionTimer);
-    };
-  }, [phoneSession, till, session, enqueueRemoteScan]);
-
   // --- checkout ----------------------------------------------------------
   const checkoutReady = () => {
     if (!me || !cart.length || scanLock.current || busy || saleRef.current) return;
+    if (scanError) { toast.error("Check the missed scans before checkout."); return; }
     if (searchTerm.trim()) {
       toast.error('Add or clear the barcode before checkout.');
       focusScan();
@@ -772,6 +681,8 @@ export default function POS({ registerBar } = {}) {
       toast.error('This basket already has an M-Pesa payment. Void it first, or wait for it to resolve.');
       return;
     }
+    if (paymentLock.current) return;
+    paymentLock.current = true;
     setBusy(true);
     setStatusMessage('Recording the sale…');
     try {
@@ -799,6 +710,7 @@ export default function POS({ registerBar } = {}) {
       setStatusMessage('');
       toast.error(apiError(error, 'The cash sale could not be recorded.'));
     } finally {
+      paymentLock.current = false;
       setBusy(false);
     }
   };
@@ -871,6 +783,8 @@ export default function POS({ registerBar } = {}) {
     if (busy || outcome?.status === 'awaiting') return;
 
     setPhone(normalized);
+    if (paymentLock.current) return;
+    paymentLock.current = true;
     setBusy(true);
     setStatusMessage('Creating the sale and requesting the STK push…');
     const saleId = outcome?.saleId || saleRef.current || null;
@@ -905,6 +819,7 @@ export default function POS({ registerBar } = {}) {
       });
       toast.error(message);
     } finally {
+      paymentLock.current = false;
       setBusy(false);
     }
   };
@@ -1058,26 +973,15 @@ export default function POS({ registerBar } = {}) {
   // --- keyboard ----------------------------------------------------------
   useEffect(() => {
     const onKeyDown = (event) => {
+      if (event.defaultPrevented || tillDialog) return;
       if (!showShortcuts && event.target?.closest?.('dialog')?.tagName === 'DIALOG') return;
       if (showShortcuts && !['F1', 'Escape'].includes(event.key)) return;
-      if (event.repeat && ['F2', 'F3', 'F4', 'F8', 'Enter'].includes(event.key)) {
+      if (event.repeat && ['F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'Enter'].includes(event.key)) {
         event.preventDefault();
         return;
       }
-      if (busy && ['F2', 'F3', 'F4', 'F8', 'Escape'].includes(event.key)) {
+      if (busy && ['F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'Escape'].includes(event.key)) {
         event.preventDefault();
-        return;
-      }
-      if (confirmationVisible) {
-        if (event.key === 'Enter' && !event.target?.closest?.('button, a, summary')) {
-          event.preventDefault();
-          dismissConfirmation();
-        } else if (event.key === 'F2') {
-          event.preventDefault();
-          dismissConfirmation();
-        } else if (['F3', 'F4', 'F8', 'Escape'].includes(event.key)) {
-          event.preventDefault();
-        }
         return;
       }
       if (event.key === 'F1') {
@@ -1085,12 +989,22 @@ export default function POS({ registerBar } = {}) {
         setShowShortcuts((open) => !open);
         return;
       }
-      if (event.key === 'F2') {
+      if (event.ctrlKey && event.key === '/' && step === 'sale') {
         event.preventDefault();
-        if (saleRef.current) { toast.error('Resolve or void the saved M-Pesa sale before scanning again.'); return; }
-        setStep('sale');
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        focusScan();
+        return;
+      }
+      if (['F2', 'F5', 'F6', 'F7'].includes(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        if (step !== 'sale' || scanLock.current || busy || tillDialog || saleRef.current) return;
+        if (searchTerm.trim()) { focusScan(); return; }
+        if (event.key === 'F2') holdButton.current?.click();
+        if (event.key === 'F5') recallButton.current?.click();
+        if (event.key === 'F6') latestRemove.current?.focus();
+        if (event.key === 'F7') {
+          latestQuantity.current?.focus();
+          latestQuantity.current?.select();
+        }
         return;
       }
       if (event.key === 'Escape') {
@@ -1127,8 +1041,8 @@ export default function POS({ registerBar } = {}) {
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, cart, choice, searchTerm, method, outcome, showShortcuts, cashReceived, cash, total, busy, phone,
-    me, branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError, needsShift,
-    confirmationVisible, dismissConfirmation]);
+    me, branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError, needsShift, scanError,
+    tillDialog]);
 
   useEffect(() => {
     if (step === 'sale' && branchId && me) searchRef.current?.focus();
@@ -1147,74 +1061,53 @@ export default function POS({ registerBar } = {}) {
   const busyLabel = outcome?.status === 'awaiting' ? 'Waiting for M-Pesa…' : 'Working…';
   const selectedBusinessUnit = businessUnits.find((unit) => unit.id === businessUnitId);
 
-  // --- screens -----------------------------------------------------------
-  if (confirmationVisible && outcome) {
-    const isCash = outcome.method === 'CASH';
-    const isQueued = outcome.status === 'queued';
-    const isMpesa = outcome.method === 'MPESA' || outcome.method === 'MANUAL_MPESA';
+  const items = useMemo(() => cart.some(item => item.unit_allows_fraction) ? null
+    : cart.reduce((count, item) => count + item.quantity, 0), [cart]);
+  // Keep the cart out of the render path for individual barcode keystrokes.
+  const basketRows = useMemo(() => {
+    const sortedCart = lastScan == null ? cart : [
+      ...cart.filter(item => item.id === lastScan), ...cart.filter(item => item.id !== lastScan),
+    ];
     return (
-      <div className="reg-page">
-        <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
-        <OfflineBanner
-          online={online}
-          queued={queued}
-          conflicts={conflicts}
-          history={history}
-          corruptWarning={corruptWarning}
-          onRetry={retryConflict}
-          busy={busy}
-        />
-        <section className="panel mt-6 overflow-hidden" aria-labelledby="sale-confirmed">
-          <div className="border-b border-emerald-100 bg-emerald-50 px-6 py-5 text-center">
-            <CheckCircle2 className="mx-auto mb-2 text-emerald-700" size={34} />
-            <h1 id="sale-confirmed" className="text-xl font-black text-slate-900">
-              {isQueued ? 'Saved on this till' : 'Sale completed'}
-            </h1>
-            <p className="mt-1 text-sm text-emerald-800">{outcome.saleNumber}</p>
-            {outcome.method === 'MANUAL_MPESA' && <p className="text-sm">Manual M-Pesa · staff-confirmed</p>}
-          </div>
-          <dl className="grid gap-4 p-6 sm:grid-cols-2">
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <dt className="text-xs uppercase tracking-wider text-slate-500">Total</dt>
-              <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.total)}</dd>
+      <ul ref={cartList} aria-label="Transaction items" className="reg-lines">
+        {sortedCart.map((item, index) => (
+          <li key={item.id} className="reg-row" data-latest={item.id === lastScan}>
+            <div className="reg-product">
+              <Package size={22} strokeWidth={1.6} aria-hidden="true" />
+              <div>
+                <strong>{item.name}</strong>{item.id === lastScan && <em>Last scan</em>}
+                <small>{item.unit_abbreviation || 'Each'} · {item.registerBarcode || item.sku}
+                  <span> · KES {money(item.price)}</span>
+                </small>
+              </div>
             </div>
-            {isCash && (
-              <div className="rounded-xl border border-slate-200 bg-white p-4">
-                <dt className="text-xs uppercase tracking-wider text-slate-500">Cash received</dt>
-                <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.cashReceived)}</dd>
-              </div>
-            )}
-            {isCash && (
-              <div className="rounded-xl border border-slate-200 bg-white p-4 sm:col-span-2">
-                <dt className="text-xs uppercase tracking-wider text-slate-500">Change due</dt>
-                <dd className="mt-1 text-2xl font-black text-amber-800">KES {money(outcome.change ?? 0)}</dd>
-              </div>
-            )}
-            {isMpesa && (
-              <div className="rounded-xl border border-slate-200 bg-white p-4 sm:col-span-2">
-                <dt className="text-xs uppercase tracking-wider text-slate-500">Amount paid</dt>
-                <dd className="mt-1 text-2xl font-black text-slate-900">KES {money(outcome.total)}</dd>
-                {outcome.reference && (
-                  <p className="mt-1 text-sm text-slate-600">Ref: {outcome.reference}</p>
-                )}
-              </div>
-            )}
-          </dl>
-          <div className="flex flex-col gap-3 border-t border-slate-200 p-6 sm:flex-row">
-            <button className="btn-primary flex-1" onClick={dismissConfirmation}>
-              New sale <kbd className="kbd kbd--dark">Enter</kbd>
-            </button>
-          </div>
-        </section>
-        {lastChangeDue !== null && (
-          <div className="mt-2 text-center text-sm text-slate-600">
-            Last change due: KES {money(lastChangeDue)}
-          </div>
-        )}
-      </div>
+            <span>{money(item.price)}</span>
+            <div className="reg-quantity">
+              <button disabled={item.quantity <= (item.unit_allows_fraction ? 0.001 : 1)}
+                onClick={() => { changeQuantity(item, -1); focusScan(); }}
+                aria-label={`Decrease quantity of ${item.name}`}><Minus size={16} /></button>
+              <input ref={index === 0 ? latestQuantity : null} type="number" min={item.unit_allows_fraction ? '0.001' : '1'}
+                step={item.unit_allows_fraction ? '0.001' : '1'}
+                max={item.track_inventory ? item.stock_level : undefined}
+                value={item.quantity} onChange={event => setQuantity(item.id, event.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter') focusScan(); }}
+                aria-label={`Quantity for ${item.name}${item.unit_abbreviation ? ` in ${item.unit_abbreviation}` : ''}`} />
+              <button onClick={() => { changeQuantity(item, 1); focusScan(); }}
+                aria-label={`Increase quantity of ${item.name}`}><Plus size={16} /></button>
+            </div>
+            <strong>{money(getLineTotal(item))}</strong>
+            <button ref={index === 0 ? latestRemove : null} className="reg-remove" onClick={() => {
+              removeFromCart(item.id);
+              if (item.id === lastScan) setLastScan(null);
+              focusScan();
+            }} aria-label={`Remove ${item.name} from cart`}><Trash2 size={17} /></button>
+          </li>
+        ))}
+      </ul>
     );
-  }
+  }, [cart, lastScan, getLineTotal, setQuantity, changeQuantity, removeFromCart]);
 
+  // --- screens -----------------------------------------------------------
   if (step === 'review') {
     return (
       <div className="page-shell !max-w-5xl">
@@ -1322,7 +1215,7 @@ export default function POS({ registerBar } = {}) {
     const failed = outcome?.status === 'failed';
     const stuck = outcome?.status === 'stuck';
     return (
-      <div className="page-shell reg-payment !max-w-2xl">
+      <div className="reg-payment reg-tender">
         <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
         <OfflineBanner
           online={online}
@@ -1333,6 +1226,19 @@ export default function POS({ registerBar } = {}) {
           onRetry={retryConflict}
           busy={busy}
         />
+        <div className="reg-tender-grid" data-empty={!cart.length}>
+          {cart.length > 0 && <section className="reg-summary" aria-label="Basket at payment">
+            <h2>Current sale · {lineCount} {lineCount === 1 ? 'line' : 'lines'}</h2>
+            <ul>{cart.map(item => (
+              <li key={item.id}>
+                <span>{item.name}<small>{item.quantity} × KES {money(item.price)}</small></span>
+                <strong>{money(getLineTotal(item))}</strong>
+              </li>
+            ))}</ul>
+            <div><span>VAT / tax</span><span>KES {money(taxTotal)}</span></div>
+            <div><strong>Total due</strong><strong>KES {money(total)}</strong></div>
+          </section>}
+          <div className="reg-tender-form">
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
             <h1 className="page-title">{method === 'MANUAL_MPESA' ? 'Manual M-Pesa' : method === 'MPESA' ? 'M-Pesa payment' : 'Cash payment'}</h1>
@@ -1484,6 +1390,8 @@ export default function POS({ registerBar } = {}) {
             </>
           )}
         </section>
+          </div>
+        </div>
       </div>
     );
   }
@@ -1492,15 +1400,9 @@ export default function POS({ registerBar } = {}) {
   const incomplete = !me || !branchId || businessUnitsLoading || Boolean(businessUnitsError)
     || ((station || businessUnits.length > 0) && !businessUnitId);
   const locked = busy || scanning || Boolean(saleRef.current);
-  const blocked = incomplete || Boolean(needsShift) || locked || Boolean(searchTerm.trim());
+  const blocked = Boolean(scanError) || incomplete || Boolean(needsShift) || locked || Boolean(searchTerm.trim());
   const key = !incomplete && !needsShift
     ? heldKey(me, branchId, businessUnitId, till, session) : null;
-  const items = cart.some(item => item.unit_allows_fraction) ? null
-    : cart.reduce((count, item) => count + item.quantity, 0);
-  const sortedCart = lastScan == null ? cart : [
-    ...cart.filter(item => item.id === lastScan), ...cart.filter(item => item.id !== lastScan),
-  ];
-
   return (
     <div className="reg-page">
       {tillDialog && <TillControl current={tillDialog.current} me={me} branch={branchId}
@@ -1509,19 +1411,12 @@ export default function POS({ registerBar } = {}) {
         cancel={() => setTillDialog(null)}
         select={row => { setBranchId(row.branch); setVerifiedTill(row); setTillDialog(null); focusScan(); }} />}
       <Shortcuts open={showShortcuts} onClose={() => setShowShortcuts(false)} />
-      <PhoneScannerModal
-        open={showPhoneScanner}
-        onClose={() => { setShowPhoneScanner(false); focusScan(); }}
-        branchId={branchId}
-        tillId={till}
-        cashSessionId={session}
-        onSessionChange={setPhoneSession}
-      />
       <OfflineBanner online={online} queued={queued} conflicts={conflicts} history={history}
         corruptWarning={corruptWarning} onRetry={retryConflict} busy={busy} />
 
       <div className="reg-title">
         <h1>Current sale</h1>
+        <span className="reg-operator">{me?.username} · {online ? 'Online' : 'Offline'}</span>
         <div className="reg-location">
           <Store size={18} aria-hidden="true" />
           {station ? (
@@ -1576,73 +1471,42 @@ export default function POS({ registerBar } = {}) {
                   else if (cart.length) openReview();
                 }}
                 aria-label="Scan product barcode" autoComplete="off" spellCheck={false} />
-              <kbd>F2</kbd>
+              <kbd>Ctrl /</kbd>
             </label>
             <button type="button" onClick={submitSearch} aria-label="Add scanned barcode"
               disabled={!branchId || !searchTerm.trim()}>
               <Plus size={18} />Add item
             </button>
-            <button type="button" className="reg-phone-scanner" onClick={() => setShowPhoneScanner(true)}
-              aria-label="Connect phone scanner"
-              title={phoneSession ? `Phone connected${phoneSession.device_label ? `: ${phoneSession.device_label}` : ''}` : 'Connect a phone as a barcode scanner'}>
-              <Smartphone size={18} /><span>Phone scanner</span>
-              {phoneSession && <span className="reg-phone-scanner-dot" aria-label="Phone connected" />}
-            </button>
           </div>
-          {scanError && <p className="reg-warning" role="alert">{scanError}</p>}
-          {scanning && <p className="sr-only" role="status">Looking up barcode…</p>}
+          {scanError && <div className="reg-warning reg-missed" role="alert">{scanError}
+            <button type="button" disabled={scanning} onClick={() => { setScanError(''); focusScan(); }}>Acknowledge</button>
+          </div>}
+          {scanning && <p className="reg-pending" role="status">Checking {pendingScans} {pendingScans === 1 ? "scan" : "scans"}…</p>}
           {!cart.length ? (
             <div className="reg-empty">
-              <div><ShoppingBag size={42} strokeWidth={1.6} /></div>
-              <h2>Ready for the first item</h2>
-              <p>Scan a barcode or type it above and press Enter.</p>
+              <h2>Ready to scan</h2>
             </div>
           ) : (
             <>
               <div className="reg-row reg-columns" aria-hidden="true">
                 <span>Product</span><span>Unit price</span><span>Quantity</span><span>Amount</span>
               </div>
-              <ul ref={cartList} aria-label="Transaction items" className="reg-lines">
-                {sortedCart.map(item => (
-                  <li key={item.id} className="reg-row" data-latest={item.id === lastScan}>
-                    <div className="reg-product">
-                      <Package size={22} strokeWidth={1.6} aria-hidden="true" />
-                      <div>
-                        <strong>{item.name}</strong>{item.id === lastScan && <em>Last scan</em>}
-                        <small>{item.unit_abbreviation || 'Each'} · {item.registerBarcode || item.sku}
-                          <span> · KES {money(item.price)}</span>
-                        </small>
-                      </div>
-                    </div>
-                    <span>{money(item.price)}</span>
-                    <div className="reg-quantity">
-                      <button disabled={item.quantity <= (item.unit_allows_fraction ? 0.001 : 1)}
-                        onClick={() => { changeQuantity(item, -1); focusScan(); }}
-                        aria-label={`Decrease quantity of ${item.name}`}><Minus size={16} /></button>
-                      <input type="number" min={item.unit_allows_fraction ? '0.001' : '1'}
-                        step={item.unit_allows_fraction ? '0.001' : '1'}
-                        max={item.track_inventory ? item.stock_level : undefined}
-                        value={item.quantity} onChange={event => setQuantity(item.id, event.target.value)}
-                        onKeyDown={event => { if (event.key === 'Enter') focusScan(); }}
-                        aria-label={`Quantity for ${item.name}${item.unit_abbreviation ? ` in ${item.unit_abbreviation}` : ''}`} />
-                      <button onClick={() => { changeQuantity(item, 1); focusScan(); }}
-                        aria-label={`Increase quantity of ${item.name}`}><Plus size={16} /></button>
-                    </div>
-                    <strong>{money(getLineTotal(item))}</strong>
-                    <button className="reg-remove" onClick={() => {
-                      removeFromCart(item.id);
-                      if (item.id === lastScan) setLastScan(null);
-                      focusScan();
-                    }} aria-label={`Remove ${item.name} from cart`}><Trash2 size={17} /></button>
-                  </li>
-                ))}
-              </ul>
+              {basketRows}
             </>
           )}
         </section>
 
         <aside className="reg-bill">
-          {lastChangeDue !== null && (
+          {confirmationVisible && lastReceipt ? (
+            <div className="reg-success" role="status">
+              <strong>{lastReceipt.status === 'queued' ? 'Saved on this till' : 'Sale completed'} · {lastReceipt.saleNumber}</strong>
+              {lastReceipt.method === 'CASH' ? <dl>
+                <div><dt>Cash received</dt><dd>KES {money(lastReceipt.cashReceived)}</dd></div>
+                <div><dt>Change due</dt><dd>KES {money(lastReceipt.change)}</dd></div>
+              </dl> : <span>{lastReceipt.method === 'MANUAL_MPESA' ? 'Manual M-Pesa · staff-confirmed' : 'M-Pesa'} · KES {money(lastReceipt.total)}</span>}
+              <button onClick={() => { dismissConfirmation(); focusScan(); }}>New sale</button>
+            </div>
+          ) : lastChangeDue !== null && (
             <div className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm font-semibold text-amber-900">
               Last change due: KES {money(lastChangeDue)}
             </div>
@@ -1680,16 +1544,19 @@ export default function POS({ registerBar } = {}) {
             <button type="button" className="reg-checkout" disabled={!cart.length || blocked} onClick={beginCheckout}>
               <ShoppingBag size={19} />Checkout <kbd>F8</kbd>
             </button>
-            <RegisterActions key={key || 'unassigned'} storageKey={key} target={registerBar} me={me}
+            <RegisterActions holdButton={holdButton} recallButton={recallButton} key={key || 'unassigned'} storageKey={key} target={registerBar} me={me}
               onTill={blocked => setTillDialog({ current: shift.open ? verifiedTill : null, blocked })}
               branch={branchId} unit={businessUnitId} shift={shift} cart={cart} money={money}
-              locked={locked || Boolean(clientRef.current)} hasBarcode={Boolean(searchTerm.trim())}
+              locked={locked || Boolean(clientRef.current)} hasBarcode={Boolean(searchTerm.trim() || scanError)}
               focusScan={focusScan} replaceCart={replaceCart} />
           </div>
         </aside>
       </div>
       <div className="reg-tips">
-        <span><kbd>Enter</kbd> Add item or review sale</span>
+        <span><kbd>Enter</kbd> Add / review</span>
+        <span><kbd>F2</kbd> Hold</span>
+        <span><kbd>F5</kbd> Recall</span>
+        <span><kbd>F7</kbd> Qty</span>
         <span><kbd>F3</kbd> Cash</span>
         <span><kbd>F4</kbd> M-Pesa</span>
         {!isLocalTill() && manualAvailable && <button onClick={() => { if (checkoutReady()) enterManual(); }} disabled={!cart.length || blocked}>
