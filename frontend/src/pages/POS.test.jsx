@@ -49,7 +49,7 @@ describe('supermarket register', () => {
     const handler = window.addEventListener.mock.calls.filter(([name]) => name === 'keydown').at(-1)[1];
     act(() => handler({ key, preventDefault() {} }));
   };
-  async function assignedRegister(openedBy = 'cashier', floating = false) {
+  async function assignedRegister(openedBy = 'cashier', floating = false, setReceiptAction) {
     act(() => view.unmount());
     vi.stubGlobal('HTMLElement', class {});
     const baskets = new Map();
@@ -74,7 +74,7 @@ describe('supermarket register', () => {
       '/products/search/': product,
     };
     api.get.mockImplementation(async url => ({ data: routes[url] ?? { results: [] } }));
-    await act(async () => { view = create(<POS />); });
+    await act(async () => { view = create(<POS setReceiptAction={setReceiptAction} />); });
     return baskets;
   }
 
@@ -180,33 +180,39 @@ describe('supermarket register', () => {
   });
 
   it('rechecks stock and prices before swapping baskets and keeps both on failure', async () => {
-    const baskets = await assignedRegister();
+    await assignedRegister();
+    const saved = { id: 'saved', at: 1234, lines: [{ id: 'p1', name: 'Milk', barcode: '001', quantity: 2 }] };
     await scan('001');
     await scan('001');
-    act(() => button('Hold sale').props.onClick());
-    const original = [...baskets.values()][0];
-    expect(JSON.parse(original)[0].lines).toEqual([{ id: 'p1', name: 'Milk', barcode: '001', quantity: 2 }]);
+    api.post.mockResolvedValueOnce({ data: { results: [saved] } });
+    await act(async () => button('Hold sale').props.onClick());
+    expect(api.post).toHaveBeenCalledWith('/sales/held/', expect.objectContaining({
+      lines: [{ id: 'p1', barcode: '001', quantity: 2 }],
+    }), expect.anything());
     expect(usePOSStore.getState().cart).toEqual([]);
     api.get.mockResolvedValueOnce({ data: { ...product, id: 'p2', name: 'Bread' } });
     await scan('002');
-    act(() => button('Held sales').props.onClick());
+    api.get.mockResolvedValueOnce({ data: { results: [saved] } });
+    await act(async () => button('Held sales').props.onClick());
     api.get.mockResolvedValueOnce({ data: { ...product, stock_level: 1 } });
     await act(async () => button('Resume').props.onClick());
     expect(nodeText(view.root)).toContain('Insufficient stock');
-    expect([...baskets.values()]).toEqual([original]);
+    expect(api.post).toHaveBeenCalledTimes(1);
     expect(usePOSStore.getState().cart[0].id).toBe('p2');
     api.get.mockResolvedValueOnce({ data: { ...product, price: '110.00' } });
+    api.post.mockResolvedValueOnce({ data: { results: [] } });
     await act(async () => button('Resume').props.onClick());
     expect(usePOSStore.getState().getTotal()).toBe(220);
-    expect(JSON.parse([...baskets.values()][0])[0].lines[0].id).toBe('p2');
-    expect(api.post).not.toHaveBeenCalled();
+    expect(api.post).toHaveBeenLastCalledWith('/sales/held/', expect.objectContaining({
+      recall: 'saved', lines: [{ id: 'p2', barcode: '002', quantity: 1 }],
+    }), expect.anything());
   });
 
   it('keeps the current sale on storage failure and requires confirmation before clearing', async () => {
     await assignedRegister();
     await scan('001');
-    sessionStorage.setItem = () => { throw new Error('Quota exceeded'); };
-    act(() => button('Hold sale').props.onClick());
+    api.post.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await act(async () => button('Hold sale').props.onClick());
     act(() => button('Clear sale').props.onClick());
     act(() => button('Cancel').props.onClick());
     expect(usePOSStore.getState().cart).toHaveLength(1);
@@ -216,13 +222,17 @@ describe('supermarket register', () => {
   });
 
   it('requires receipt access and only lists completed paid sales for the department', async () => {
+    const publish = vi.fn();
+    await act(async () => { view.update(<POS setReceiptAction={publish} />); });
+    expect(publish).not.toHaveBeenCalled();
+    await assignedRegister('cashier', false, publish);
     expect(button('Receipts')).toBeUndefined();
-    await assignedRegister();
+    expect(api.get.mock.calls.some(([url]) => url === '/sales/')).toBe(false);
     api.get.mockResolvedValueOnce({ data: { results: [
       { id: 'unpaid', sale_number: 'S1', status: 'COMPLETED', payment_status: 'PENDING' },
       { id: 'paid', sale_number: 'S2', status: 'COMPLETED', payment_status: 'PAID', total_amount: '200.00' },
     ] } });
-    await act(async () => button('Receipts').props.onClick());
+    await act(async () => publish.mock.calls.at(-1)[0].open());
     expect(api.get).toHaveBeenCalledWith('/sales/', expect.objectContaining({
       params: expect.objectContaining({ branch: 'b1', business_unit: 'retail', status: 'COMPLETED' }),
     }));

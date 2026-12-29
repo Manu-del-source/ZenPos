@@ -133,7 +133,7 @@ const OfflineBanner = ({ online, queued, conflicts, history, corruptWarning, onR
   );
 };
 
-export default function POS({ registerBar } = {}) {
+export default function POS({ registerBar, setReceiptAction } = {}) {
   const cart = usePOSStore((state) => state.cart);
   const addToCart = usePOSStore((state) => state.addToCart);
   const setQuantity = usePOSStore((state) => state.setQuantity);
@@ -1085,20 +1085,20 @@ export default function POS({ registerBar } = {}) {
             </div>
             <span>{money(item.price)}</span>
             <div className="reg-quantity">
-              <button disabled={item.quantity <= (item.unit_allows_fraction ? 0.001 : 1)}
+              <button disabled={busy || item.quantity <= (item.unit_allows_fraction ? 0.001 : 1)}
                 onClick={() => { changeQuantity(item, -1); focusScan(); }}
                 aria-label={`Decrease quantity of ${item.name}`}><Minus size={16} /></button>
               <input ref={index === 0 ? latestQuantity : null} type="number" min={item.unit_allows_fraction ? '0.001' : '1'}
                 step={item.unit_allows_fraction ? '0.001' : '1'}
                 max={item.track_inventory ? item.stock_level : undefined}
-                value={item.quantity} onChange={event => setQuantity(item.id, event.target.value)}
+                disabled={busy} value={item.quantity} onChange={event => setQuantity(item.id, event.target.value)}
                 onKeyDown={event => { if (event.key === 'Enter') focusScan(); }}
                 aria-label={`Quantity for ${item.name}${item.unit_abbreviation ? ` in ${item.unit_abbreviation}` : ''}`} />
-              <button onClick={() => { changeQuantity(item, 1); focusScan(); }}
+              <button disabled={busy} onClick={() => { changeQuantity(item, 1); focusScan(); }}
                 aria-label={`Increase quantity of ${item.name}`}><Plus size={16} /></button>
             </div>
             <strong>{money(getLineTotal(item))}</strong>
-            <button ref={index === 0 ? latestRemove : null} className="reg-remove" onClick={() => {
+            <button ref={index === 0 ? latestRemove : null} className="reg-remove" disabled={busy} onClick={() => {
               removeFromCart(item.id);
               if (item.id === lastScan) setLastScan(null);
               focusScan();
@@ -1107,7 +1107,7 @@ export default function POS({ registerBar } = {}) {
         ))}
       </ul>
     );
-  }, [cart, lastScan, getLineTotal, setQuantity, changeQuantity, removeFromCart]);
+  }, [busy, cart, lastScan, getLineTotal, setQuantity, changeQuantity, removeFromCart]);
 
   // --- screens -----------------------------------------------------------
   if (step === 'review') {
@@ -1403,7 +1403,7 @@ export default function POS({ registerBar } = {}) {
   const locked = busy || scanning || Boolean(saleRef.current);
   const blocked = Boolean(scanError) || incomplete || Boolean(needsShift) || locked || Boolean(searchTerm.trim());
   const key = !incomplete && !needsShift
-    ? heldKey(me, branchId, businessUnitId, till, session) : null;
+    ? heldKey(me, branchId, businessUnitId) : null;
   return (
     <div className="reg-page">
       {tillDialog && <TillControl current={tillDialog.current} me={me} branch={branchId}
@@ -1422,13 +1422,13 @@ export default function POS({ registerBar } = {}) {
           <div className="reg-location">
             <Store size={18} aria-hidden="true" />
             <select id="pos-branch" aria-label="Branch" value={branchId}
-              disabled={!me || !branchOptions.length || cart.length > 0 || scanning}
+              disabled={busy || !me || !branchOptions.length || cart.length > 0 || scanning}
               onChange={event => setBranchId(event.target.value)}>
               <option value="">Select branch…</option>
               {branchOptions.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
             </select>
             <select id="pos-business-unit" aria-label="Department" value={businessUnitId}
-              disabled={!branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
+              disabled={busy || !branchId || scanning || businessUnitsLoading || Boolean(saleRef.current)}
               onChange={event => { setBusinessUnitId(event.target.value); focusScan(); }}>
               <option value="">{businessUnitsLoading ? 'Loading…' : 'Select department…'}</option>
               {businessUnits.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
@@ -1455,7 +1455,7 @@ export default function POS({ registerBar } = {}) {
             <label htmlFor="pos-barcode">
               <ScanBarcode size={26} aria-hidden="true" />
               <input id="pos-barcode" ref={searchRef} placeholder="Scan or enter barcode"
-                disabled={!me || !branchId} value={searchTerm} onChange={event => setSearchTerm(event.target.value)}
+                disabled={busy || !me || !branchId} value={searchTerm} onChange={event => setSearchTerm(event.target.value)}
                 onKeyDown={event => {
                   if (event.key !== 'Enter') return;
                   event.preventDefault();
@@ -1467,7 +1467,7 @@ export default function POS({ registerBar } = {}) {
               <kbd>Ctrl /</kbd>
             </label>
             <button type="button" onClick={submitSearch} aria-label="Add scanned barcode"
-              disabled={!branchId || !searchTerm.trim()}>
+              disabled={busy || !branchId || !searchTerm.trim()}>
               <Plus size={18} />Add item
             </button>
           </div>
@@ -1537,7 +1537,7 @@ export default function POS({ registerBar } = {}) {
             <button type="button" className="reg-checkout" disabled={!cart.length || blocked} onClick={beginCheckout}>
               <ShoppingBag size={19} />Checkout <kbd>F8</kbd>
             </button>
-            <RegisterActions holdButton={holdButton} recallButton={recallButton} key={key || 'unassigned'} storageKey={key} target={registerBar} me={me}
+            <RegisterActions setReceiptAction={setReceiptAction} setSaving={setBusy} holdButton={holdButton} recallButton={recallButton} key={key || 'unassigned'} storageKey={key} target={registerBar} me={me}
               onTill={blocked => setTillDialog({ current: shift.open ? verifiedTill : null, blocked })}
               branch={branchId} unit={businessUnitId} shift={shift} cart={cart} money={money}
               locked={locked || Boolean(clientRef.current)} hasBarcode={Boolean(searchTerm.trim() || scanError)}
