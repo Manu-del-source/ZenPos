@@ -2,12 +2,12 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import api, { logout } from '../services/api';
-import { printClosingSlip, readPrinterSettings } from '../services/receiptPrinting';
+import { printClosingSlip, resolveReceiptPrinter } from '../services/receiptPrinting';
 import TillControl from './TillControl';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() }, apiError: (_, fallback) => fallback, logout: vi.fn() }));
 vi.mock('../lib/tillReceipt', () => ({ tillText: row => row.status, printTill: vi.fn() }));
-vi.mock('../services/receiptPrinting', () => ({ printerScope: () => 'store', readPrinterSettings: vi.fn(), printClosingSlip: vi.fn() }));
+vi.mock('../services/receiptPrinting', () => ({ printerScope: () => 'store', resolveReceiptPrinter: vi.fn(), printClosingSlip: vi.fn() }));
 let view;
 const me = { username: 'ian' };
 const till = { id: 't', branch: 'b', is_active: true, fixed_float: '5000.00' };
@@ -35,7 +35,7 @@ it('submits the handover once and prints the server result', async () => {
   const current = { ...till, open_session: { id: 's', opening_cash: '5000.00' } };
   api.post.mockResolvedValue({ data: { till_report: { status: 'SHORT' } } });
   api.get.mockResolvedValue({ data: { unsettled: 1 } });
-  readPrinterSettings.mockReturnValue({ autoPrint: true, printer: 'Thermal' });
+  resolveReceiptPrinter.mockResolvedValue({ autoPrint: true, printer: 'Thermal' });
   printClosingSlip.mockResolvedValue(true);
   await act(async () => { view = create(<TillControl current={current} me={me} branch="b" />); });
   act(() => view.root.findAllByProps({ type: 'number' })[0].props.onChange({ target: { value: '29800' } }));
@@ -60,7 +60,7 @@ it.each(['unconfigured', 'disconnected'])('keeps the till closed when printing i
   const current = { ...till, open_session: { id: 's' } };
   api.get.mockResolvedValue({ data: { unsettled: 0 } });
   api.post.mockResolvedValue({ data: { till_report: { status: 'BALANCED' } } });
-  readPrinterSettings.mockReturnValue({ autoPrint: true, printer: mode === 'unconfigured' ? '' : 'Thermal' });
+  resolveReceiptPrinter.mockResolvedValue({ autoPrint: true, printer: mode === 'unconfigured' ? '' : 'Thermal' });
   if (mode === 'unconfigured') printClosingSlip.mockResolvedValue(false);
   else printClosingSlip.mockRejectedValue(new Error('Printer offline'));
   await act(async () => { view = create(<TillControl current={current} me={me} branch="b" />); });

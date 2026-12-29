@@ -37,12 +37,22 @@ field for this test. A phone cannot reach the desktop loopback address.
 4. Scan the first code at checkout. Verify one matching line and its price.
    Remove it before leaving the test till.
 
-Windows includes the USB receipt helper. Install the printer driver and use
-Settings → Receipt printer settings → USB thermal printer → Find printers.
-Choose the queue and paper width. Test a receipt before enabling automatic
-printing on each till. This uses a local ESC/POS printer on a USB, DOT4,
-COM or LPT port. No network bridge, pairing key or QZ Tray is needed in
-the Windows app. Check the paper output before retrying a failed job.
+Install the manufacturer's Windows driver for your ESC/POS USB receipt
+printer. With no printer saved, the first sale or closing review looks for
+one recognizable USB or DOT4 receipt queue. ZenPOS remembers this choice
+per till. It defaults to 80 mm unless the device name indicates 58 mm.
+The Windows spooler can report a disconnected printer as ready. Submission
+does not guarantee paper output.
+
+Before opening the till, visit Settings → Receipt printer settings. Select
+the branch and till, check the detected name and width, then use Test print
+and Save. If several printers match or the queue has a generic name, choose
+USB thermal printer → Find printers and select the correct ESC/POS device.
+Never select a label or office printer. No separate bridge or QZ Tray is
+needed. A saved printer is never silently replaced. If printing fails, check
+the cable, paper, Windows queue and receipt history before retrying.
+Never repeat payment to obtain a receipt. Use the full Windows installer
+when upgrading from a version without native automatic detection.
 
 ## Windows
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import api, { apiError, logout } from '../services/api';
 import { readStation, stationTills } from '../lib/station';
-import { printerScope, printClosingSlip, readPrinterSettings } from '../services/receiptPrinting';
+import { printerScope, printClosingSlip, resolveReceiptPrinter } from '../services/receiptPrinting';
 import { tillText } from '../lib/tillReceipt';
 
 export default function TillControl({ me, branch, current, blocked, cancel, select }) {
@@ -64,7 +64,7 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
       const scope = printerScope(me, current.branch, current.id);
       if (!review) {
         const { data } = await api.get('/cash-sessions/' + active.id + '/close-check/', { timeout: 12000 });
-        const settings = readPrinterSettings(scope);
+        const settings = await resolveReceiptPrinter(scope).catch(() => ({}));
         setReview({ unsettled: data.unsettled, printer: scope && settings.autoPrint && settings.printer });
         return;
       }
@@ -75,7 +75,7 @@ export default function TillControl({ me, branch, current, blocked, cancel, sele
       setMessage('Sending closing receipt…');
       try {
         for (const key of ['pos.till', 'pos.till.branch', 'pos.cashSession']) localStorage.removeItem(key);
-        if (!await printClosingSlip(scope, tillText(data.till_report))) {
+        if (!review.printer || !await printClosingSlip(scope, tillText(data.till_report))) {
           setMessage('Report saved. Automatic printing is unavailable. A manager can reprint from Daily cash closeout.');
           return;
         }

@@ -25,8 +25,8 @@ if (windows) {
   ipcMain.handle('thermal', (event, action, printer, text, copies) => {
     if (!win || win.isDestroyed() || event.sender !== win.webContents ||
         event.senderFrame !== win.webContents.mainFrame || !allowed(event.senderFrame.url) ||
-        !['list', 'check', 'print'].includes(action) ||
-        (action !== 'list' && (typeof printer !== 'string' || !printer || printer.length > 256)) ||
+        !['list', 'detect', 'check', 'print'].includes(action) ||
+        (!['list', 'detect'].includes(action) && (typeof printer !== 'string' || !printer || printer.length > 256)) ||
         (action === 'print' && (typeof text !== 'string' || text.length > 65536 || ![1, 2, 3].includes(copies)))) {
       throw new Error('Invalid thermal printer request.');
     }

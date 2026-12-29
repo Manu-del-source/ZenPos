@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import api from '../services/api';
-import { printerScope, readPrinterSettings, savePrinterSettings, discoverPrinters,
+import { printerScope, readPrinterSettings, savePrinterSettings, discoverPrinters, detectReceiptPrinter,
   testReceiptPrinter, receiptJobs, printSaleReceipt } from '../services/receiptPrinting';
 
 export default function ReceiptPrinterSettings({ user, branches }) {
@@ -28,10 +28,22 @@ export default function ReceiptPrinterSettings({ user, branches }) {
     return () => { live = false; };
   }, [branch]);
   useEffect(() => {
+    setMessage('');
+    setPrinters([]);
     const saved = readPrinterSettings(scope);
     setSettings(native && !saved.mode && !saved.printer ? { ...saved, mode: 'usb' } : saved);
     setJobs(receiptJobs(scope));
   }, [scope, native]);
+  useEffect(() => {
+    if (!scope || !native?.detect || settings.mode !== 'usb' || settings.printer) return;
+    let live = true;
+    detectReceiptPrinter().then(found => {
+      if (!live) return;
+      setSettings(previous => ({ ...previous, ...found }));
+      setMessage('Detected ' + found.printer + '. Check the paper width and test print.');
+    }).catch(error => { if (live) setMessage(error.message); });
+    return () => { live = false; };
+  }, [scope, native, settings.mode, settings.printer]);
   const update = (key, value) => setSettings(current => ({ ...current, [key]: value }));
   async function run(action) {
     setBusy(true); setMessage('');
@@ -79,7 +91,7 @@ export default function ReceiptPrinterSettings({ user, branches }) {
     </div>
     <div className="flex gap-2 mt-4">
       <button type="button" className="btn-primary" disabled={!scope || busy} onClick={() => run(async () => {
-        if (settings.mode === 'usb' && (!settings.printer.trim() || (!native && !settings.usbKey))) throw new Error(native ? 'Select your USB printer.' : 'Enter the printer name and pairing key.');
+        if (settings.mode === 'usb' && settings.autoPrint && (!settings.printer.trim() || (!native && !settings.usbKey))) throw new Error(native ? 'Select your USB printer.' : 'Enter the printer name and pairing key.');
         savePrinterSettings(scope, settings); toast.success('Printer settings saved.');
       })}>Save printer settings</button>
       <button type="button" className="btn-secondary" disabled={!scope || busy || !settings.printer} onClick={() => run(async () => {
