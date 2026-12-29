@@ -13,12 +13,37 @@ export function readPrinterSettings(scope) {
   const defaults = { printer: '', paper: '80mm', autoPrint: true, copies: 1 };
   if (!scope) return defaults;
   try { return { ...defaults, ...JSON.parse(localStorage.getItem(configKey(scope)) || '{}') }; }
-  catch { return defaults; }
+  catch { return { ...defaults, autoPrint: false }; }
 }
 export function savePrinterSettings(scope, settings) {
   if (!scope) throw new Error('Select a branch and till first.');
   localStorage.setItem(configKey(scope), JSON.stringify(settings));
 }
+function canDetect(settings) {
+  return !settings.printer && (!settings.mode || settings.mode === 'usb') &&
+    typeof globalThis.zenposThermal?.detect === 'function';
+}
+
+export async function detectReceiptPrinter() {
+  const matches = await globalThis.zenposThermal.detect();
+  if (matches.length > 1) throw new Error('Multiple USB receipt printers found. Select one in Receipt printer settings.');
+  if (!matches.length) throw new Error('No recognized USB receipt printer. Check the cable, driver and Receipt printer settings.');
+  if (!matches[0].ready) throw new Error('Receipt printer unavailable. Check power, paper and the Windows queue.');
+  const { printer, paper } = matches[0];
+  return { printer, paper, mode: 'usb' };
+}
+
+export async function resolveReceiptPrinter(scope, settings = readPrinterSettings(scope)) {
+  if (!scope || !settings.autoPrint || !canDetect(settings)) return settings;
+  const found = await detectReceiptPrinter();
+  // Another sale or an operator could have configured the till during discovery.
+  const current = readPrinterSettings(scope);
+  if (!current.autoPrint || !canDetect(current)) return current;
+  const resolved = { ...current, ...found };
+  savePrinterSettings(scope, resolved);
+  return resolved;
+}
+
 async function usb(settings, text, copies = 1) {
   if (globalThis.zenposThermal) {
     if (!settings.printer) throw new Error('Select your USB printer.');
@@ -78,8 +103,8 @@ export function receiptJobs(scope) {
 const active = new Set();
 export async function printSaleReceipt(scope, saleId, { retry = false } = {}) {
   if (!scope || !saleId) return { status: 'skipped' };
-  const settings = readPrinterSettings(scope);
-  if (!retry && (!settings.autoPrint || !settings.printer)) return { status: 'skipped' };
+  let settings = readPrinterSettings(scope);
+  if (!retry && (!settings.autoPrint || (!settings.printer && !canDetect(settings)))) return { status: 'skipped' };
   const key = jobKey(scope, saleId);
   const execute = async () => {
     if (active.has(key)) return { status: 'duplicate' };
@@ -99,6 +124,8 @@ export async function printSaleReceipt(scope, saleId, { retry = false } = {}) {
       // may have reached the bridge before the browser crashed.
       if (previous && !(retry && previous.status === 'failed')) return { status: 'duplicate' };
       write('pending');
+      if (canDetect(settings)) settings = await resolveReceiptPrinter(scope, settings);
+      if (!settings.printer) throw new Error('Select a receipt printer for this till.');
       const { data } = await api.get('/sales/' + encodeURIComponent(saleId) + '/receipt/', {
         params: settings.mode === 'usb' ? { output: 'thermal', width: settings.paper === '58mm' ? '58' : '80' } : { paper: settings.paper }, responseType: 'text',
       });
@@ -131,7 +158,7 @@ export async function printSaleReceipt(scope, saleId, { retry = false } = {}) {
 }
 
 export async function printClosingSlip(scope, text) {
-  const settings = readPrinterSettings(scope);
+  const settings = await resolveReceiptPrinter(scope);
   if (!scope || !settings.printer || !settings.autoPrint) return false;
   if (settings.mode === 'usb') {
     await usb(settings, text);

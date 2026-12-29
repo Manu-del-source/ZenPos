@@ -281,7 +281,9 @@ export default function POS({ registerBar } = {}) {
     if (!scope || printingReceipt.current === lastReceipt) return;
     printingReceipt.current = lastReceipt;
     void printSaleReceipt(scope, lastReceipt.saleId).then(job => {
-      if (job.status === 'failed' || job.status === 'unknown') {
+      if (job.status === 'failed' && globalThis.zenposThermal && job.error) {
+        toast.error('Sale saved. ' + job.error + ' Do not charge again.');
+      } else if (job.status === 'failed' || job.status === 'unknown') {
         toast.error('Receipt not confirmed. Check the printer or sales history. Do not charge again.');
       }
     }).catch(() => toast.error('Receipt printing unavailable. Sale remains saved.'));
