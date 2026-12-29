@@ -180,33 +180,39 @@ describe('supermarket register', () => {
   });
 
   it('rechecks stock and prices before swapping baskets and keeps both on failure', async () => {
-    const baskets = await assignedRegister();
+    await assignedRegister();
+    const saved = { id: 'saved', at: 1234, lines: [{ id: 'p1', name: 'Milk', barcode: '001', quantity: 2 }] };
     await scan('001');
     await scan('001');
-    act(() => button('Hold sale').props.onClick());
-    const original = [...baskets.values()][0];
-    expect(JSON.parse(original)[0].lines).toEqual([{ id: 'p1', name: 'Milk', barcode: '001', quantity: 2 }]);
+    api.post.mockResolvedValueOnce({ data: { results: [saved] } });
+    await act(async () => button('Hold sale').props.onClick());
+    expect(api.post).toHaveBeenCalledWith('/sales/held/', expect.objectContaining({
+      lines: [{ id: 'p1', barcode: '001', quantity: 2 }],
+    }), expect.anything());
     expect(usePOSStore.getState().cart).toEqual([]);
     api.get.mockResolvedValueOnce({ data: { ...product, id: 'p2', name: 'Bread' } });
     await scan('002');
-    act(() => button('Held sales').props.onClick());
+    api.get.mockResolvedValueOnce({ data: { results: [saved] } });
+    await act(async () => button('Held sales').props.onClick());
     api.get.mockResolvedValueOnce({ data: { ...product, stock_level: 1 } });
     await act(async () => button('Resume').props.onClick());
     expect(nodeText(view.root)).toContain('Insufficient stock');
-    expect([...baskets.values()]).toEqual([original]);
+    expect(api.post).toHaveBeenCalledTimes(1);
     expect(usePOSStore.getState().cart[0].id).toBe('p2');
     api.get.mockResolvedValueOnce({ data: { ...product, price: '110.00' } });
+    api.post.mockResolvedValueOnce({ data: { results: [] } });
     await act(async () => button('Resume').props.onClick());
     expect(usePOSStore.getState().getTotal()).toBe(220);
-    expect(JSON.parse([...baskets.values()][0])[0].lines[0].id).toBe('p2');
-    expect(api.post).not.toHaveBeenCalled();
+    expect(api.post).toHaveBeenLastCalledWith('/sales/held/', expect.objectContaining({
+      recall: 'saved', lines: [{ id: 'p2', barcode: '002', quantity: 1 }],
+    }), expect.anything());
   });
 
   it('keeps the current sale on storage failure and requires confirmation before clearing', async () => {
     await assignedRegister();
     await scan('001');
-    sessionStorage.setItem = () => { throw new Error('Quota exceeded'); };
-    act(() => button('Hold sale').props.onClick());
+    api.post.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await act(async () => button('Hold sale').props.onClick());
     act(() => button('Clear sale').props.onClick());
     act(() => button('Cancel').props.onClick());
     expect(usePOSStore.getState().cart).toHaveLength(1);

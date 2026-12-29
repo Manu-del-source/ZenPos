@@ -1,9 +1,28 @@
-// Baskets are local to the signed-in operator in this tab. No prices, customer
-// details, tender, payment state or stock reservations are saved here.
-export function heldKey(me, branch, unit, till, session) {
+// The database scope spans tills and shifts. The server derives the cashier
+// and organization from the authenticated user on every request.
+export function heldKey(me, branch, unit) {
   if (!me?.id || !me.organization || !branch) return null;
-  const org = me.organization.id ?? me.organization;
-  return 'zenpos.held.v1.' + JSON.stringify([org, me.id, branch, unit, till, session]);
+  return JSON.stringify([me.organization.id ?? me.organization, me.id, branch, unit || '']);
+}
+
+function reference() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function holdPayload(cart) {
+  const basket = basketSnapshot(cart);
+  if (!validBasket(basket)) throw new Error('Check the basket before holding it.');
+  return { save: reference(), lines: basket.lines.map(({ id, barcode, quantity }) => ({ id, barcode, quantity })) };
+}
+
+export function checkedRows(data) {
+  if (!Array.isArray(data?.results) || !data.results.every(row => row.id && validBasket(row))) {
+    throw new Error('Held sales could not be verified.');
+  }
+  return data.results;
 }
 
 export function basketSnapshot(cart) {
@@ -23,27 +42,6 @@ function validBasket(row) {
       Number.isFinite(line.quantity) && line.quantity > 0 &&
       Number.isSafeInteger(Math.round(line.quantity * 1000)) &&
       Math.abs(line.quantity * 1000 - Math.round(line.quantity * 1000)) < 1e-8);
-}
-
-export function readHeld(key) {
-  if (!key) return [];
-  try {
-    const rows = JSON.parse(sessionStorage.getItem(key) || '[]');
-    return Array.isArray(rows) && rows.every(validBasket) ? rows : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeHeld(key, rows) {
-  if (!key || !rows.every(validBasket)) return false;
-  try {
-    if (rows.length) sessionStorage.setItem(key, JSON.stringify(rows));
-    else sessionStorage.removeItem(key);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // A weighted barcode may describe a single pack. Keep the combined basket
