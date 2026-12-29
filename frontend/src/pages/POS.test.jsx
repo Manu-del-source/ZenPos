@@ -49,7 +49,7 @@ describe('supermarket register', () => {
     const handler = window.addEventListener.mock.calls.filter(([name]) => name === 'keydown').at(-1)[1];
     act(() => handler({ key, preventDefault() {} }));
   };
-  async function assignedRegister(openedBy = 'cashier', floating = false) {
+  async function assignedRegister(openedBy = 'cashier', floating = false, setReceiptAction) {
     act(() => view.unmount());
     vi.stubGlobal('HTMLElement', class {});
     const baskets = new Map();
@@ -74,7 +74,7 @@ describe('supermarket register', () => {
       '/products/search/': product,
     };
     api.get.mockImplementation(async url => ({ data: routes[url] ?? { results: [] } }));
-    await act(async () => { view = create(<POS />); });
+    await act(async () => { view = create(<POS setReceiptAction={setReceiptAction} />); });
     return baskets;
   }
 
@@ -222,13 +222,17 @@ describe('supermarket register', () => {
   });
 
   it('requires receipt access and only lists completed paid sales for the department', async () => {
+    const publish = vi.fn();
+    await act(async () => { view.update(<POS setReceiptAction={publish} />); });
+    expect(publish).not.toHaveBeenCalled();
+    await assignedRegister('cashier', false, publish);
     expect(button('Receipts')).toBeUndefined();
-    await assignedRegister();
+    expect(api.get.mock.calls.some(([url]) => url === '/sales/')).toBe(false);
     api.get.mockResolvedValueOnce({ data: { results: [
       { id: 'unpaid', sale_number: 'S1', status: 'COMPLETED', payment_status: 'PENDING' },
       { id: 'paid', sale_number: 'S2', status: 'COMPLETED', payment_status: 'PAID', total_amount: '200.00' },
     ] } });
-    await act(async () => button('Receipts').props.onClick());
+    await act(async () => publish.mock.calls.at(-1)[0].open());
     expect(api.get).toHaveBeenCalledWith('/sales/', expect.objectContaining({
       params: expect.objectContaining({ branch: 'b1', business_unit: 'retail', status: 'COMPLETED' }),
     }));

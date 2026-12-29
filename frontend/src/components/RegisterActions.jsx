@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Monitor, PauseCircle, Receipt, Trash2, X } from 'lucide-react';
+import { Monitor, PauseCircle, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
 import { checkedRows, holdPayload, resolveHeld } from '../lib/heldSales';
@@ -57,7 +57,7 @@ function RecentReceipts({ branch, unit, money }) {
 }
 
 export default function RegisterActions({
-  setSaving, holdButton, recallButton, target, me, branch, unit, storageKey, onTill, shift, cart, locked, hasBarcode, money, focusScan, replaceCart,
+  setReceiptAction, setSaving, holdButton, recallButton, target, me, branch, unit, storageKey, onTill, shift, cart, locked, hasBarcode, money, focusScan, replaceCart,
 }) {
   const [held, setHeld] = useState([]);
   const [history, setHistory] = useState(null);
@@ -71,6 +71,13 @@ export default function RegisterActions({
   useEffect(() => () => pending.current?.abort(), []);
   const close = () => { setDialog(''); setError(''); setTimeout(focusScan, 0); };
   const can = code => me?.is_superuser || me?.permissions?.includes(code);
+  const allowReceipts = Boolean(branch && can('sales.view') && !loading && !dialog);
+  useEffect(() => {
+    if (!setReceiptAction || !allowReceipts) return;
+    setReceiptAction({ open: () => setDialog('receipts') });
+    return () => setReceiptAction(null);
+  }, [allowReceipts, setReceiptAction]);
+
   const unavailable = !storageKey || locked || hasBarcode || loading;
   const params = { branch, ...(unit ? { unit } : {}) };
 
@@ -146,9 +153,6 @@ export default function RegisterActions({
       <button ref={recallButton} type="button" onClick={() => { setDialog('held'); refresh(); }} disabled={loading}>
         <PauseCircle size={19} />Held sales{held?.length > 0 && <span>{held.length}</span>}
       </button>
-      {can('sales.view') && <button type="button" disabled={!branch} onClick={() => setDialog('receipts')}>
-        <Receipt size={19} />Receipts
-      </button>}
       {onTill && can(shift.open ? 'cash.close' : 'cash.open') && (
         <button type="button" className="reg-shift" data-open={shift.open} disabled={locked || loading}
           onClick={() => onTill('')}>

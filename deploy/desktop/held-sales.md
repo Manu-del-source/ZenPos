@@ -8,6 +8,8 @@ the same transaction that recalls the selected basket.
 
 Recall history retains the original lines. A recall does not prove payment.
 Check receipts and sales history before recreating a previously recalled sale.
+From the register, open the account menu at the top right and choose Recent
+receipts. Only staff with sales viewing permission can open this list.
 Holds do not reserve stock or count as revenue.
 
 Desktop uses the installed local PostgreSQL database without internet.

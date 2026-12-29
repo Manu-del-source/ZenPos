@@ -133,7 +133,7 @@ const OfflineBanner = ({ online, queued, conflicts, history, corruptWarning, onR
   );
 };
 
-export default function POS({ registerBar } = {}) {
+export default function POS({ registerBar, setReceiptAction } = {}) {
   const cart = usePOSStore((state) => state.cart);
   const addToCart = usePOSStore((state) => state.addToCart);
   const setQuantity = usePOSStore((state) => state.setQuantity);
@@ -1537,7 +1537,7 @@ export default function POS({ registerBar } = {}) {
             <button type="button" className="reg-checkout" disabled={!cart.length || blocked} onClick={beginCheckout}>
               <ShoppingBag size={19} />Checkout <kbd>F8</kbd>
             </button>
-            <RegisterActions setSaving={setBusy} holdButton={holdButton} recallButton={recallButton} key={key || 'unassigned'} storageKey={key} target={registerBar} me={me}
+            <RegisterActions setReceiptAction={setReceiptAction} setSaving={setBusy} holdButton={holdButton} recallButton={recallButton} key={key || 'unassigned'} storageKey={key} target={registerBar} me={me}
               onTill={blocked => setTillDialog({ current: shift.open ? verifiedTill : null, blocked })}
               branch={branchId} unit={businessUnitId} shift={shift} cart={cart} money={money}
               locked={locked || Boolean(clientRef.current)} hasBarcode={Boolean(searchTerm.trim() || scanError)}

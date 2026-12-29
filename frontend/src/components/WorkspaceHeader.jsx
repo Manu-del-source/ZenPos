@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { ChevronDown, LogOut, Menu, ShoppingCart, ShieldCheck, X } from 'lucide-react';
+import { ChevronDown, LogOut, Menu, Receipt, ShoppingCart, ShieldCheck, X } from 'lucide-react';
 import './WorkspaceHeader.css';
 
 // Only routes already approved by AppLayout can be displayed here.
@@ -23,7 +23,7 @@ function pageLabel(item, roles) {
   return item.label;
 }
 
-export default function WorkspaceHeader({ user, home, items, onLogout, registerRef }) {
+export default function WorkspaceHeader({ user, home, items, onLogout, registerRef, receiptAction }) {
   const { pathname } = useLocation();
   const [open, setOpen] = useState(null);
   const [mobile, setMobile] = useState(false);
@@ -149,6 +149,11 @@ export default function WorkspaceHeader({ user, home, items, onLogout, registerR
               <span>{organization}</span>
               {roles.length > 0 && <span>{roles.join(', ').replaceAll('_', ' ')}</span>}
             </div>
+            {receiptAction && (
+              <button type="button" onClick={() => { close(); receiptAction.open(); }}>
+                <Receipt size={17} aria-hidden="true" /> Recent receipts
+              </button>
+            )}
             <NavLink to="/privacy" onClick={close}><ShieldCheck size={17} /> Privacy notice</NavLink>
             <button type="button" onClick={onLogout}><LogOut size={17} /> Sign out</button>
           </div>
