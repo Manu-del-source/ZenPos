@@ -49,7 +49,7 @@ describe('supermarket register', () => {
     const handler = window.addEventListener.mock.calls.filter(([name]) => name === 'keydown').at(-1)[1];
     act(() => handler({ key, preventDefault() {} }));
   };
-  async function assignedRegister(openedBy = 'cashier', floating = false, setReceiptAction) {
+  async function assignedRegister(openedBy = 'cashier', floating = false, setReceiptAction, extraPermissions = []) {
     act(() => view.unmount());
     vi.stubGlobal('HTMLElement', class {});
     const baskets = new Map();
@@ -62,7 +62,7 @@ describe('supermarket register', () => {
     localStorage.getItem = key => local[key] ?? null;
     const routes = {
       '/auth/me/': {
-        username: 'cashier', id: 'u1', organization: 'o1', permissions: ['cash.open', 'sales.view'],
+        username: 'cashier', id: 'u1', organization: 'o1', permissions: ['cash.open', 'sales.view', ...extraPermissions],
         cashier_station: { branch: 'b1', unit: 'retail', unitName: 'Supermarket', till: floating ? null : 't1', tillName: floating ? null : 'Till 01' },
       },
       '/branches/': [{ id: 'b1', name: 'Main branch' }],
@@ -96,10 +96,20 @@ describe('supermarket register', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
-  it('keeps immediate refunds out of a cashier session', async () => {
+  it('shows a locked Refund button to a cashier', async () => {
     await assignedRegister();
-    expect(button('Returns')).toBeUndefined();
-    expect(button('Keyboard help')).toBeDefined();
+    expect(button('Refund').props.disabled).toBe(true);
+    expect(button('Refund').props.title).toBe('Refund permission required');
+    act(() => button('Refund').props.onClick());
+    expect(nodeText(view.root)).not.toContain('Cash receipt from this open till');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('opens Refund for an operator with refund permission', async () => {
+    await assignedRegister('cashier', false, undefined, ['sales.refund', 'returns.request']);
+    expect(button('Refund').props.disabled).toBe(false);
+    act(() => button('Refund').props.onClick());
+    expect(nodeText(view.root)).toContain('Cash receipt from this open till');
   });
 
   it('locks the till without losing the basket', async () => {
