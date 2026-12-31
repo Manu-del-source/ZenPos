@@ -57,7 +57,7 @@ function RecentReceipts({ branch, unit, money }) {
 }
 
 export default function RegisterActions({
-  setReceiptAction, setSaving, holdButton, recallButton, target, me, branch, unit, storageKey, onTill, shift, cart, locked, hasBarcode, money, focusScan, replaceCart,
+  adjusted, setReceiptAction, setSaving, holdButton, recallButton, target, me, branch, unit, storageKey, onTill, shift, cart, locked, hasBarcode, money, focusScan, replaceCart,
 }) {
   const [held, setHeld] = useState([]);
   const [history, setHistory] = useState(null);
@@ -109,6 +109,10 @@ export default function RegisterActions({
   }, [storageKey]);
 
   const changeBasket = async (basket = null) => {
+    if (adjusted) {
+      toast.error('Remove the customer, salesperson and discounts before holding or recalling. Held sales store items only.');
+      return;
+    }
     if (unavailable || pending.current || (!basket && !cart.length)) return;
     const controller = new AbortController();
     pending.current = controller;

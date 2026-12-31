@@ -27,6 +27,7 @@ def build_till_report(session, totals):
     mobile = completed.filter(method=Payment.Method.MPESA)
     card = totals["card_total"]
     cash = total(completed.filter(method=Payment.Method.CASH)) - card
+    card += total(completed.filter(method="CARD"))
     mpesa = total(mobile)
     sales_total = total(paid, "total_amount")
     discounts = total(paid, "discount_amount")
@@ -77,7 +78,7 @@ def build_till_report(session, totals):
         "void_total": str(total(voids, "total_amount")),
         "refunds": refunds.count(),
         "opening": str(session.opening_cash),
-        "drawer_in": str(totals["cash_in_sales"] + card),
+        "drawer_in": str(totals["cash_in_sales"] + totals["card_total"]),
         "drawer_refunds": str(totals["cash_out_refunds"]),
         "manual_in": str(totals["cash_in_manual"]),
         "manual_out": str(totals["cash_out_manual"]),

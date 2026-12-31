@@ -197,6 +197,27 @@ def reserve_sale_stock(*, sale, actor=None, request=None, reason: str = "") -> i
     return held
 
 
+def _require_refund_authority(actor, sale, request):
+    """Check the signed-in operator at the original sale branch before moving money."""
+    from rest_framework.exceptions import PermissionDenied
+
+    from modules.accounts.models import Employee
+    from modules.accounts.permissions import (
+        user_has_permission_at_branch,
+        user_may_operate_at_branch,
+    )
+
+    if (
+        not getattr(actor, "is_active", False)
+        or (request is not None and request.user.pk != actor.pk)
+        or (not actor.is_superuser and actor.organization_id != sale.organization_id)
+        or Employee.objects.filter(user=actor).exclude(status=Employee.Status.ACTIVE).exists()
+        or not user_may_operate_at_branch(actor, sale.branch_id)
+        or not user_has_permission_at_branch(actor, "sales.refund", sale.branch_id)
+    ):
+        raise PermissionDenied("Refund permission required at the original sale branch.")
+
+
 @transaction.atomic
 def void_sale(*, sale, actor, reason: str = "", request=None) -> Sale:
     """Cancel a completed sale and make the money and the shelf agree again.
@@ -252,6 +273,8 @@ def void_sale(*, sale, actor, reason: str = "", request=None) -> Sale:
         from rest_framework.exceptions import ValidationError
 
         raise ValidationError({"detail": "A sale with completed returns cannot be voided."})
+
+    _require_refund_authority(actor, sale, request)
 
     # Cash refunds leave the drawer, so remember how much before the rows are
     # marked REFUNDED — the session's ledger records it below, if that shift
@@ -412,6 +435,7 @@ def complete_return(*, sale_return, actor, request=None):
     sale_return = (
         SaleReturn.objects.select_for_update().select_related("sale").get(pk=sale_return.pk)
     )
+    _require_refund_authority(actor, sale_return.sale, request)
     if sale_return.branch_id is not None:
         from modules.branches.models import Branch
         from modules.branches.zreports import ensure_sale_date_not_finalized

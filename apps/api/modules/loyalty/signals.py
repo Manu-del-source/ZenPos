@@ -10,8 +10,32 @@ from django.dispatch import receiver
 from modules.sales.models import Sale, SaleReturn
 
 
+def restore_register_points(sale, actor):
+    """Restore the original redemption once for full refunds and voids."""
+    from .services import apply_ledger
+
+    used = int(sale.receipt_details.get("register", {}).get("points") or 0)
+    if used:
+        apply_ledger(
+            customer=sale.customer,
+            points=used,
+            action="REVERSAL",
+            branch=sale.branch,
+            reference_type="register",
+            reference_id=sale.pk,
+            actor=actor,
+            allow_negative=True,
+        )
+
+
 @receiver(post_save, sender=Sale)
 def award_points_on_sale(sender, instance, created, **kwargs):
+    if instance.status == Sale.Status.VOIDED and instance.receipt_details.get("register"):
+        from .services import reverse_sale_points
+
+        reverse_sale_points(instance, actor=instance.voided_by)
+        restore_register_points(instance, instance.voided_by)
+        return
     if not created:
         return
     if instance.status != Sale.Status.COMPLETED:
@@ -31,6 +55,6 @@ def reverse_points_on_return(sender, instance, **kwargs):
         return
     from .services import reverse_sale_points
 
-    reverse_sale_points(
-        instance.sale, actor=instance.completed_by, reference_id=instance.pk
-    )
+    reverse_sale_points(instance.sale, actor=instance.completed_by, reference_id=instance.pk)
+    if instance.sale.receipt_details.get("register"):
+        restore_register_points(instance.sale, instance.completed_by)

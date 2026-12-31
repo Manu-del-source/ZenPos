@@ -1,7 +1,7 @@
 import { isLocalTill } from '../services/localTill';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Banknote, CheckCircle2, ChevronLeft, CloudOff, Keyboard, Minus,
+  AlertTriangle, CreditCard, Split, Banknote, CheckCircle2, ChevronLeft, CloudOff, Keyboard, Minus,
   Package, Plus, RefreshCw, ScanBarcode, ShoppingBag, Smartphone, Store, Trash2, Wallet, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -13,6 +13,7 @@ import { cashierTerminal } from '../lib/restaurantAccess';
 import TillControl from '../components/TillControl';
 import { heldKey } from '../lib/heldSales';
 import './Register.css';
+import RegisterTools from '../components/RegisterTools';
 import ManualMpesaPayment from '../components/ManualMpesaPayment';
 import { readDraft, writeDraft } from '../lib/checkoutDraft';
 import { usePOSStore } from '../store/posStore';
@@ -41,6 +42,7 @@ const Shortcuts = ({ open, onClose }) => {
     ['F7', 'Edit last quantity'],
     ['Ctrl + /', 'Focus barcode box'],
     ['Enter', 'Add barcode or review sale if empty'],
+    ['F9', 'Search products'],
     ['F3', 'Take cash payment'],
     ['F4', 'Open M-Pesa payment'],
     ['F8', 'Open checkout or confirm payment'],
@@ -188,6 +190,10 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
 
   const searchRef = useRef(null);
   const [lastScan, setLastScan] = useState(null);
+  const [panel, setPanel] = useState('');
+  const [meta, setMeta] = useState({});
+  const registerRef = useRef(null);
+  const adjusted = Boolean(meta.customer || meta.seller || meta.discount || meta.points);
   const [choice, setChoice] = useState('CASH');
   const [verifiedTill, setVerifiedTill] = useState(null);
   const station = me?.cashier_station;
@@ -223,6 +229,11 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
     () => [getTotal(), getSubtotal(), getTaxTotal()], [cart, getTotal, getSubtotal, getTaxTotal],
   );
   const total = savedSaleTotal ?? basketTotal;
+  const due = (Math.round(total * 100) - Math.round((meta.discount || 0) * 100)) / 100 - (meta.points || 0);
+  useEffect(() => { setMeta({}); registerRef.current = null; }, [branchId, businessUnitId, me?.username]);
+  useEffect(() => {
+    if (!cart.length) { setMeta({}); registerRef.current = null; }
+  }, [cart.length === 0]);
   const lineCount = getCount();
   const cash = Number(cashReceived || 0);
   const validCash = /^\d+(?:\.\d{0,2})?$/.test(cashReceived) && Number.isSafeInteger(Math.round(cash * 100));
@@ -247,6 +258,8 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
     clientRef.current = null;
     saleRef.current = null;
     clearCart();
+    setMeta({});
+    registerRef.current = null;
     setSearchTerm('');
     setScanError('');
     setLastScan(null);
@@ -536,7 +549,11 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
   // A shared lookup lives only inside this window. Every physical scan still
   // runs its own stock and quantity checks against the current store.
   const submitSearch = async () => {
-    const barcode = searchTerm.trim();
+    const input = searchTerm.trim();
+    const bulk = input.match(/^(\d{1,5})\*(.*)$/);
+    const multiple = bulk ? Number(bulk[1]) : 1;
+    if (!multiple) return toast.error('Enter a quantity above zero.');
+    const barcode = bulk ? bulk[2].trim() : input;
     if (!barcode || !branchId || !me) return;
     try {
       if (window.AudioContext && !alertAudio.current) alertAudio.current = new window.AudioContext();
@@ -555,7 +572,7 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
         pending.set(params.barcode, entry.lookup);
       }
     };
-    queue.push({ params: { barcode, branch: branchId } });
+    queue.push({ multiple, params: { barcode, branch: branchId } });
     setSearchTerm('');
     setPendingScans(queue.length);
     fillWindow();
@@ -572,7 +589,7 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
             : `Barcode ${params.barcode}: ${apiError(error, 'Lookup failed. Please scan again.')}`;
           warnMissedScan(message);
           toast.error(message);
-        } else if (!addProduct({ ...data, registerBarcode: params.barcode }, data.scan_quantity ?? 1)) {
+        } else if (!addProduct({ ...data, registerBarcode: params.barcode }, (data.scan_quantity ?? 1) * queue[0].multiple)) {
           warnMissedScan(params.barcode + ' was not added. Check stock and quantity.');
         }
         queue.shift();
@@ -615,6 +632,7 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
 
   const openReview = () => {
     if (!checkoutReady()) return;
+    if (adjusted || choice === 'CARD' || choice === 'SPLIT') return beginCheckout();
     setStep('review');
   };
 
@@ -960,10 +978,19 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
     completeSale(manualOutcome);
   };
 
-  const beginCheckout = () => {
+  const beginCheckout = (mode = choice) => {
     if (!checkoutReady()) return;
-    if (choice === 'MPESA') enterMpesa();
-    else if (choice === 'MANUAL_MPESA') enterManual();
+    if (adjusted || mode === 'CARD' || mode === 'SPLIT') {
+      if (!shift.open) return toast.error('Open your till first.');
+      if (due <= 0) return toast.error('Check the discount and points.');
+      if (mode === 'MPESA' && !isLocalTill()) {
+        return toast.error('Use Manual M-Pesa for a member or adjusted sale, or remove adjustments for STK.');
+      }
+      setPanel(mode);
+      return;
+    }
+    if (mode === 'MPESA' && !isLocalTill()) enterMpesa();
+    else if (mode === 'MANUAL_MPESA' || mode === 'MPESA') enterManual();
     else enterCash();
   };
 
@@ -975,9 +1002,12 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
   // --- keyboard ----------------------------------------------------------
   useEffect(() => {
     const onKeyDown = (event) => {
-      if (event.defaultPrevented || tillDialog) return;
+      if (event.defaultPrevented || tillDialog || panel || localStorage.getItem('zenpos.lock.' + me?.username) === '1') return;
       if (!showShortcuts && event.target?.closest?.('dialog')?.tagName === 'DIALOG') return;
       if (showShortcuts && !['F1', 'Escape'].includes(event.key)) return;
+      if (event.key === 'F9' && step === 'sale' && !busy && branchId && !scanLock.current) {
+        event.preventDefault(); setPanel('Search'); return;
+      }
       if (event.repeat && ['F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'Enter'].includes(event.key)) {
         event.preventDefault();
         return;
@@ -1019,8 +1049,8 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
       if (isTypingTarget(event.target) && !event.key.startsWith('F')) return;
 
       if (step === 'sale' || step === 'review') {
-        if (event.key === 'F3') { event.preventDefault(); if (checkoutReady()) enterCash(); }
-        if (event.key === 'F4') { event.preventDefault(); if (checkoutReady()) enterMpesa(); }
+        if (event.key === 'F3') { event.preventDefault(); beginCheckout('CASH'); }
+        if (event.key === 'F4') { event.preventDefault(); beginCheckout('MPESA'); }
         if (event.key === 'F8' && step === 'sale' && cart.length) { event.preventDefault(); beginCheckout(); }
       } else if (step === 'payment') {
         if (event.key === 'F8') {
@@ -1044,7 +1074,7 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, cart, choice, searchTerm, method, outcome, showShortcuts, cashReceived, cash, total, busy, phone,
     me, branchId, businessUnitId, businessUnits.length, businessUnitsLoading, businessUnitsError, needsShift, scanError,
-    tillDialog]);
+    tillDialog, panel, meta, shift.open]);
 
   useEffect(() => {
     if (step === 'sale' && branchId && me) searchRef.current?.focus();
@@ -1406,6 +1436,22 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
     ? heldKey(me, branchId, businessUnitId) : null;
   return (
     <div className="reg-page">
+      <RegisterTools me={me} branch={branchId} unit={businessUnitId} till={till} open={shift.open}
+        disabled={locked || Boolean(clientRef.current)} cart={cart} total={total} due={due}
+        meta={meta} setMeta={setMeta} panel={panel} setPanel={setPanel}
+        add={addProduct} focus={focusScan} complete={completeSale} reset={resetSale} reference={registerRef}
+        actions={{
+          'Keyboard help': () => setShowShortcuts(true),
+          Quantity: () => { latestQuantity.current?.focus(); latestQuantity.current?.select(); },
+          Remove: () => latestRemove.current?.click(),
+          Hold: () => holdButton.current?.click(),
+          Recall: () => recallButton.current?.click(),
+          'Close till': () => {
+            const control = document.querySelector('.reg-shift');
+            if (control) control.click();
+            else toast.error('Till access required.');
+          },
+        }} />
       {tillDialog && <TillControl current={tillDialog.current} me={me} branch={branchId}
         blocked={queued.length || conflicts.length || corruptWarning ? 'Resolve offline sales before closing.' :
           cart.length || locked || searchTerm.trim() ? 'Finish or clear the current sale before closing.' : tillDialog.blocked}
@@ -1496,7 +1542,7 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
               {lastReceipt.method === 'CASH' ? <dl>
                 <div><dt>Cash received</dt><dd>KES {money(lastReceipt.cashReceived)}</dd></div>
                 <div><dt>Change due</dt><dd>KES {money(lastReceipt.change)}</dd></div>
-              </dl> : <span>{lastReceipt.method === 'MANUAL_MPESA' ? 'Manual M-Pesa · staff-confirmed' : 'M-Pesa'} · KES {money(lastReceipt.total)}</span>}
+              </dl> : <span>{lastReceipt.method === 'CARD' ? 'Card' : lastReceipt.method === 'SPLIT' ? 'Split · Change KES ' + money(lastReceipt.change) : lastReceipt.method === 'MANUAL_MPESA' ? 'Manual M-Pesa · staff-confirmed' : 'M-Pesa'} · KES {money(lastReceipt.total)}</span>}
               <button onClick={() => { dismissConfirmation(); focusScan(); }}>New sale</button>
             </div>
           ) : lastChangeDue !== null && (
@@ -1508,7 +1554,7 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
             <div className="relative">
               <div aria-live="polite" aria-atomic="true">
                 <h2>Total due</h2>
-                <div className="reg-amount"><span>KES </span><strong>{money(total)}</strong></div>
+                <div className="reg-amount"><span>KES </span><strong>{money(due)}</strong></div>
               </div>
               <div className="reg-count"><ShoppingBag size={16} />
                 {items === null ? lineCount + (lineCount === 1 ? ' line' : ' lines') : items + (items === 1 ? ' item' : ' items')}
@@ -1517,13 +1563,14 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
             <dl>
               <div><dt>Subtotal</dt><dd>KES {money(subtotal)}</dd></div>
               <div><dt>VAT / tax</dt><dd>KES {money(taxTotal)}</dd></div>
+              {due < total && <div><dt>Discount and points</dt><dd>− KES {money(total - due)}</dd></div>}
             </dl>
           </div>
           <div className="reg-actions">
             <div className="reg-methods" role="group" aria-label="Payment method">
               <h2>Payment method</h2>
               {isLocalTill() && manualAvailable && (
-                <button aria-pressed={choice === 'MANUAL_MPESA'} disabled={!cart.length || blocked || !online} onClick={() => { if (checkoutReady()) enterManual(); }}>
+                <button aria-pressed={choice === 'MANUAL_MPESA'} disabled={!cart.length || blocked || !online} onClick={() => { beginCheckout('MANUAL_MPESA'); }}>
                   <Smartphone size={22} />Manual M-Pesa
                 </button>
               )}
@@ -1533,11 +1580,16 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
               {!isLocalTill() && <button aria-pressed={choice === 'MPESA'} onClick={() => { setChoice('MPESA'); focusScan(); }}>
                 <Smartphone size={22} />M-Pesa{choice === 'MPESA' && <CheckCircle2 size={18} />}
               </button>}
+              {['CARD', 'SPLIT'].map(mode =>
+                <button key={mode} aria-pressed={choice === mode} onClick={() => { setChoice(mode); focusScan(); }}>
+                  {mode === 'CARD' ? <><CreditCard size={22} />Card</> : <><Split size={22} />Split</>}
+                  {choice === mode && <CheckCircle2 size={18} />}
+                </button>)}
             </div>
-            <button type="button" className="reg-checkout" disabled={!cart.length || blocked} onClick={beginCheckout}>
+            <button type="button" className="reg-checkout" disabled={!cart.length || blocked} onClick={() => beginCheckout()}>
               <ShoppingBag size={19} />Checkout <kbd>F8</kbd>
             </button>
-            <RegisterActions setReceiptAction={setReceiptAction} setSaving={setBusy} holdButton={holdButton} recallButton={recallButton} key={key || 'unassigned'} storageKey={key} target={registerBar} me={me}
+            <RegisterActions adjusted={adjusted} setReceiptAction={setReceiptAction} setSaving={setBusy} holdButton={holdButton} recallButton={recallButton} key={key || 'unassigned'} storageKey={key} target={registerBar} me={me}
               onTill={blocked => setTillDialog({ current: shift.open ? verifiedTill : null, blocked })}
               branch={branchId} unit={businessUnitId} shift={shift} cart={cart} money={money}
               locked={locked || Boolean(clientRef.current)} hasBarcode={Boolean(searchTerm.trim() || scanError)}
@@ -1552,7 +1604,7 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
         <span><kbd>F7</kbd> Qty</span>
         <span><kbd>F3</kbd> Cash</span>
         <span><kbd>F4</kbd> M-Pesa</span>
-        {!isLocalTill() && manualAvailable && <button onClick={() => { if (checkoutReady()) enterManual(); }} disabled={!cart.length || blocked}>
+        {!isLocalTill() && manualAvailable && <button onClick={() => { beginCheckout('MANUAL_MPESA'); }} disabled={!cart.length || blocked}>
           Already paid? Manual M-Pesa
         </button>}
       </div>

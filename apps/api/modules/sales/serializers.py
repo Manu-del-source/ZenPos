@@ -766,6 +766,15 @@ class SaleReturnSerializer(OrganizationScopedSerializerMixin, serializers.ModelS
             raise serializers.ValidationError({"lines": "Select at least one item to return."})
         sale = validated_data["sale"]
         check_sale(self.context["request"].user if "request" in self.context else None, sale)
+        if sale.receipt_details.get("register") and (sale.customer_id or sale.discount_amount):
+            remaining = {
+                x.pk: x.quantity_returnable for x in sale.items.all() if x.quantity_returnable
+            }
+            requested = {line["sale_item"].pk: line["quantity"] for line in lines}
+            if remaining != requested or len(lines) != len(requested):
+                raise serializers.ValidationError(
+                    {"lines": "Return the full member or discounted sale."}
+                )
         built = []
         refund = Decimal("0.00")
         for line in lines:
@@ -786,7 +795,11 @@ class SaleReturnSerializer(OrganizationScopedSerializerMixin, serializers.ModelS
                     }
                 )
             unit_price = item.unit_price
-            line_amount = (unit_price * qty).quantize(QUANTUM, rounding=ROUND_HALF_UP)
+            gross = item.subtotal + item.tax_amount
+            # Cumulative rounding keeps successive partial refunds within the paid line.
+            line_amount = _money(gross * returnable / item.quantity) - _money(
+                gross * (returnable - qty) / item.quantity
+            )
             refund += line_amount
             built.append(
                 {

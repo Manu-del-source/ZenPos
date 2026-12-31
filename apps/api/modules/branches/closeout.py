@@ -19,18 +19,25 @@ MOVEMENT_FILTERS = {
     "card_total": Q(movements__movement_type="CASH_OUT", movements__source="CARD"),
     "cash_sales": Q(movements__movement_type="CASH_IN", movements__source="SALE"),
     "cash_refunds": Q(movements__movement_type="CASH_OUT", movements__source="REFUND"),
-    "manual_in": Q(
-        movements__movement_type="CASH_IN", movements__source__in=["MANUAL", "REFUND"]
-    ),
-    "manual_out": Q(
-        movements__movement_type="CASH_OUT", movements__source__in=["MANUAL", "SALE"]
-    ),
+    "manual_in": Q(movements__movement_type="CASH_IN", movements__source__in=["MANUAL", "REFUND"]),
+    "manual_out": Q(movements__movement_type="CASH_OUT", movements__source__in=["MANUAL", "SALE"]),
     "cash_drops": Q(movements__movement_type=CashMovement.Type.CASH_DROP),
 }
 MPESA_FIELDS = ("mpesa_total",)
 COLUMNS = (
-    "session_id", "branch", "till", "opened_by", "closed_by", "opened_at", "closed_at",
-    "currency", *MONEY_FIELDS, *MOVEMENT_FILTERS, *MPESA_FIELDS, "reviewed_by", "reviewed_at",
+    "session_id",
+    "branch",
+    "till",
+    "opened_by",
+    "closed_by",
+    "opened_at",
+    "closed_at",
+    "currency",
+    *MONEY_FIELDS,
+    *MOVEMENT_FILTERS,
+    *MPESA_FIELDS,
+    "reviewed_by",
+    "reviewed_at",
 )
 
 
@@ -52,9 +59,15 @@ def day_bounds(day, zone):
 def annotate_movements(sessions):
     mpesa = (
         Payment.objects.filter(
-            sale__cash_session_id=OuterRef("pk"), sale__status=Sale.Status.COMPLETED,
-            method=Payment.Method.MPESA, status=Payment.Status.COMPLETED,
-        ).order_by().values("sale__cash_session_id").annotate(total=Sum("amount")).values("total")
+            sale__cash_session_id=OuterRef("pk"),
+            sale__status=Sale.Status.COMPLETED,
+            method=Payment.Method.MPESA,
+            status=Payment.Status.COMPLETED,
+        )
+        .order_by()
+        .values("sale__cash_session_id")
+        .annotate(total=Sum("amount"))
+        .values("total")
     )
     return sessions.annotate(
         **{
@@ -65,8 +78,25 @@ def annotate_movements(sessions):
             )
             for key, condition in MOVEMENT_FILTERS.items()
         },
+        direct_cards=Coalesce(
+            Subquery(
+                Payment.objects.filter(
+                    sale__cash_session_id=OuterRef("pk"),
+                    sale__status="COMPLETED",
+                    method="CARD",
+                    status="COMPLETED",
+                )
+                .order_by()
+                .values("sale__cash_session_id")
+                .annotate(total=Sum("amount"))
+                .values("total")
+            ),
+            Value(Decimal("0.00")),
+            output_field=DecimalField(max_digits=18, decimal_places=2),
+        ),
         mpesa_total=Coalesce(
-            Subquery(mpesa), Value(Decimal("0.00")),
+            Subquery(mpesa),
+            Value(Decimal("0.00")),
             output_field=DecimalField(max_digits=18, decimal_places=2),
         ),
     )
@@ -78,6 +108,7 @@ def session_row(session):
         key: getattr(session, key) for key in (*MONEY_FIELDS, *MOVEMENT_FILTERS, *MPESA_FIELDS)
     }
     fields["cash_sales"] -= fields["card_total"]
+    fields["card_total"] += getattr(session, "direct_cards", Decimal(0))
     for key in (*MOVEMENT_FILTERS, *MPESA_FIELDS):
         fields[key] = fields[key].quantize(Decimal("0.01"))
     return {
@@ -92,7 +123,8 @@ def session_row(session):
         **{key: str(value) if value is not None else "" for key, value in fields.items()},
         "reviewed_by": session.reviewed_by.get_username() if session.reviewed_by_id else "",
         "reviewed_at": session.reviewed_at.astimezone(zone).isoformat()
-        if session.reviewed_at else "",
+        if session.reviewed_at
+        else "",
     }
 
 
@@ -101,6 +133,8 @@ def report_summary(sessions):
     totals = sessions.aggregate(**{f"total_{key}": Sum(key) for key in keys})
     values = {key: totals[f"total_{key}"] or Decimal("0.00") for key in keys}
     values["cash_sales"] -= values["card_total"]
+    if "direct_cards" in sessions.query.annotations:
+        values["card_total"] += sessions.aggregate(cards=Sum("direct_cards"))["cards"] or Decimal(0)
     return {key: str(value.quantize(Decimal("0.01"))) for key, value in values.items()}
 
 
