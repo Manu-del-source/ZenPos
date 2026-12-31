@@ -3,7 +3,6 @@ import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import api from '../services/api';
 import POS from './POS';
-import SaleReceipt from '../components/SaleReceipt';
 import { usePOSStore } from '../store/posStore';
 import qz from 'qz-tray';
 
@@ -270,17 +269,22 @@ describe('supermarket register', () => {
     await assignedRegister('cashier', false, publish);
     expect(button('Receipts')).toBeUndefined();
     expect(api.get.mock.calls.some(([url]) => url === '/sales/')).toBe(false);
-    api.get.mockResolvedValueOnce({ data: { results: [
-      { id: 'unpaid', sale_number: 'S1', status: 'COMPLETED', payment_status: 'PENDING' },
-      { id: 'paid', sale_number: 'S2', status: 'COMPLETED', payment_status: 'PAID', total_amount: '200.00' },
-    ] } });
-    await act(async () => publish.mock.calls.at(-1)[0].open());
-    expect(api.get).toHaveBeenCalledWith('/sales/', expect.objectContaining({
-      params: expect.objectContaining({ branch: 'b1', business_unit: 'retail', status: 'COMPLETED' }),
+    api.get.mockResolvedValueOnce({ data: [{ id: 'paid', sale_number: 'S2', total_amount: '200.00' }] });
+    const print = vi.fn();
+    vi.stubGlobal('zenposThermal', {
+      detect: async () => [{ ready: true, printer: 'USB', paper: '58mm' }], check: vi.fn(), print,
+    });
+    api.post.mockResolvedValueOnce({ data: { text: 'DUPLICATE RECEIPT\nS2' } });
+    await act(async () => button('Reprint Receipt').props.onClick());
+    expect(api.get).toHaveBeenCalledWith('/sales/reprints/', expect.objectContaining({
+      params: expect.objectContaining({ branch: 'b1', business_unit: 'retail' }),
     }));
-    expect(nodeText(view.root)).not.toContain('S1');
-    act(() => button('View').props.onClick());
-    expect(view.root.findByType(SaleReceipt).props.saleId).toBe('paid');
+    const copy = button('Print copy');
+    await act(async () => { await Promise.all([copy.props.onClick(), copy.props.onClick()]); });
+    expect(api.post).toHaveBeenCalledWith('/sales/paid/reprint/', { width: '58' }, expect.anything());
+    expect(print).toHaveBeenCalledTimes(1);
+    expect(print).toHaveBeenCalledWith('USB', 'DUPLICATE RECEIPT\nS2', 1);
+    vi.unstubAllGlobals();
   });
 });
 

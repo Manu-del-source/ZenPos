@@ -164,6 +164,10 @@ export async function printClosingSlip(scope, text) {
     await usb(settings, text);
     return true;
   }
+  return printThermalText(settings, text);
+}
+
+async function printThermalText(settings, text) {
   const pre = document.createElement('pre');
   pre.style.cssText = 'font:9pt/1.3 monospace;white-space:pre-wrap;overflow-wrap:anywhere';
   pre.textContent = text;
@@ -176,4 +180,23 @@ export async function printClosingSlip(scope, text) {
   await qz.print(config, [{ type: 'pixel', format: 'html', flavor: 'plain',
     data: '<html><body style="margin:2mm">' + pre.outerHTML + '</body></html>' }]);
   return true;
+}
+
+export async function reprintReceipt(scope, saleId) {
+  if (!scope || !saleId) throw Error('Select a till before reprinting.');
+  let settings = readPrinterSettings(scope);
+  if (canDetect(settings)) settings = { ...settings, ...await detectReceiptPrinter() };
+  if (!settings.printer) throw Error('Select a receipt printer in Settings.');
+  if (settings.mode === 'usb') await usb(settings);
+  else await connect();
+  const width = settings.paper === '58mm' ? '58' : '80';
+  const { data } = await api.post('/sales/' + encodeURIComponent(saleId) + '/reprint/',
+    { width }, { timeout: 15000 });
+  if (!data?.text?.startsWith('DUPLICATE RECEIPT\n')) throw Error('Invalid duplicate receipt.');
+  try {
+    if (settings.mode === 'usb') await usb(settings, data.text, 1);
+    else await printThermalText(settings, data.text);
+  } catch {
+    throw Error('Print unconfirmed. Check the paper and printer queue before trying again.');
+  }
 }
