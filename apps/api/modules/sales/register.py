@@ -185,11 +185,18 @@ def run(view, request):
                 Q(name__icontains=term) | Q(phone__icontains=term)
             )[:15]
         ]
-    session = (
-        CashSession.objects.select_for_update()
-        .filter(organization=org, branch=b, opened_by=u, till_id=key(d.get("till")), status="OPEN")
-        .first()
-    )
+    refund_action = op in ("receipt", "return")
+    if refund_action:
+        # The operator must sign in as themselves. Never borrow a manager login.
+        permit("sales.refund")
+        permit("returns.request")
+        permit("sales.view")
+    sessions = CashSession.objects.select_for_update()
+    if not refund_action:
+        sessions = sessions.filter(opened_by=u)
+    session = sessions.filter(
+        organization=org, branch=b, till_id=key(d.get("till")), status="OPEN"
+    ).first()
     require(
         session and session.till.is_active and (not staff or allows_till(staff, session.till)),
         "Open your assigned till first.",
@@ -227,9 +234,7 @@ def run(view, request):
         )
         audit("drop", manager, row, amount=str(amount), reason=reason)
         return {"ok": True}
-    if op in ("receipt", "return"):
-        permit("returns.request")
-        permit("sales.view")
+    if refund_action:
         sale = (
             Sale.objects.select_for_update()
             .filter(
@@ -266,7 +271,7 @@ def run(view, request):
         if op == "receipt":
             return {"items": available, "full": bool(sale.customer_id or sale.discount_amount)}
         require(available == d.get("snapshot"), "Receipt changed. Look it up again.")
-        manager = verify(u, d, b, "sales.refund")
+        verify(u, d)
         from modules.branches.zreports import ensure_sale_date_not_finalized
 
         from .views import _next_return_number
@@ -301,8 +306,8 @@ def run(view, request):
             ret.refund_amount <= session_cash_totals(session)["net_movements"],
             "Not enough drawer cash.",
         )
-        complete_return(sale_return=ret, actor=manager, request=request)
-        audit("refund", manager, ret, amount=str(ret.refund_amount))
+        complete_return(sale_return=ret, actor=u, request=request)
+        audit("refund", u, ret, amount=str(ret.refund_amount), sale_cashier=str(sale.cashier_id))
         return {"refund": str(ret.refund_amount)}
     require(op == "pay", "Unknown operation.")
     permit("sales.view")

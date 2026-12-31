@@ -16,6 +16,7 @@ import {
   Lock,
   Store,
   LayoutDashboard,
+  Keyboard,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
@@ -161,6 +162,7 @@ export default function RegisterTools({
   const drop = useRef(null);
   const lockKey = 'zenpos.lock.' + me?.username;
   const locked = panel === 'Lock till' || (!!me && localStorage.getItem(lockKey) === '1');
+  const canRefund = me?.is_superuser || me?.permissions?.includes('sales.refund');
   const active = locked ? 'Lock till' : panel;
   const payment = tender.includes(active);
   const op = lookup[active];
@@ -241,7 +243,6 @@ export default function RegisterTools({
           return;
         }
         const result = await call('return', {
-          manager: d.manager,
           password: d.password,
           term: receipt.term,
           snapshot: receipt.items,
@@ -313,20 +314,24 @@ export default function RegisterTools({
   return (
     <>
       <div className="zkeys" role="group" aria-label="Register tools">
-        {commands.map(([name, Icon], i) => (
-          <button
-            key={name}
-            data-z={i}
-            type="button"
-            disabled={!me || disabled || (!cart.length && [1, 2, 4, 6, 7].includes(i))}
-            onClick={() => choose(name)}
-          >
-            <i>
-              <Icon aria-hidden="true" />
-            </i>
-            <span>{name === 'Close till' && !open ? 'Open till' : name}</span>
-          </button>
-        ))}
+        {commands.map(([label, Glyph], i) => {
+          const [name, Icon] =
+            label === 'Returns' && !canRefund ? ['Keyboard help', Keyboard] : [label, Glyph];
+          return (
+            <button
+              key={name}
+              data-z={i}
+              type="button"
+              disabled={!me || disabled || (!cart.length && [1, 2, 4, 6, 7].includes(i))}
+              onClick={() => choose(name)}
+            >
+              <i>
+                <Icon aria-hidden="true" />
+              </i>
+              <span>{name === 'Close till' && !open ? 'Open till' : name}</span>
+            </button>
+          );
+        })}
       </div>
       {!!summary.length && <div className="zinfo">{summary.join('   /   ')}</div>}
       {active && (
@@ -430,7 +435,10 @@ export default function RegisterTools({
                   <label>
                     <input type="checkbox" name="restock" /> Return to sellable stock
                   </label>
-                  <Credentials />
+                  <label>
+                    Confirm your password ({me.username})
+                    <input type="password" name="password" required autoComplete="current-password" />
+                  </label>
                 </>
               ))}
             {payment && <Tender uncertain={uncertain} mode={active} total={due} meta={meta} />}

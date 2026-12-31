@@ -96,6 +96,12 @@ describe('supermarket register', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it('keeps immediate refunds out of a cashier session', async () => {
+    await assignedRegister();
+    expect(button('Returns')).toBeUndefined();
+    expect(button('Keyboard help')).toBeDefined();
+  });
+
   it('locks the till without losing the basket', async () => {
     await assignedRegister();
     await scan('001');

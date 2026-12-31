@@ -5,7 +5,7 @@ import pytest
 
 from modules.branches.services import open_cash_session, session_cash_totals
 from modules.payments.models import Payment
-from modules.sales.models import Sale
+from modules.sales.models import Sale, SaleReturn
 
 pytestmark = pytest.mark.django_db
 URL = "/api/v2/sales/register/"
@@ -59,6 +59,8 @@ def test_receipt_scope_and_duplicate_refund(
         received=200,
     )
     code = pay.data["sale_number"]
+    assert send("receipt", term=code).status_code == 403
+    authenticated_client.force_authenticate(user=admin_user)
     snapshot = send("receipt", term=code).data["items"]
     args = {
         "term": code,
@@ -68,7 +70,16 @@ def test_receipt_scope_and_duplicate_refund(
         "manager": admin_user.username,
         "password": "test-password-1",
     }
+    authenticated_client.force_authenticate(user=cashier)
+    assert send("return", **args).status_code == 403
+    assert session_cash_totals(session)["net_movements"] == 200
+    assert Payment.objects.count() == 1
+    authenticated_client.force_authenticate(user=admin_user)
+    args.pop("manager")
+    assert send("return", **{**args, "password": "wrong"}).status_code == 403
     assert send("return", **args).data["refund"] == "100.00"
+    ret = SaleReturn.objects.get()
+    assert ret.completed_by == ret.authorized_by == admin_user
     assert send("return", **args).status_code == 400
     assert session_cash_totals(session)["net_movements"] == 100
 
@@ -104,6 +115,8 @@ def test_member_redemption_and_reversal(
     account.refresh_from_db()
     assert account.points_balance == 6
     code = response.data["sale_number"]
+    assert send("receipt", term=code).status_code == 403
+    authenticated_client.force_authenticate(user=admin_user)
     snapshot = send("receipt", term=code).data["items"]
     for quantity, status in [(1, 400), (2, 200)]:
         result = send(
@@ -112,9 +125,28 @@ def test_member_redemption_and_reversal(
             snapshot=snapshot,
             qty={snapshot[0]["id"]: quantity},
             restock=True,
-            **auth,
+            password="test-password-1",
         )
         assert result.status_code == status, result.data
     assert result.data["refund"] == "190.00"
     account.refresh_from_db()
     assert account.points_balance == 15
+
+
+def test_refund_grant_at_another_branch_is_not_enough(
+    authenticated_client, cashier, branch, other_branch, till, make_user
+):
+    from modules.accounts.models import UserRole
+
+    open_cash_session(till=till, actor=cashier, opening_cash=Decimal(0))
+    operator = make_user("other_supervisor", role="SUPERVISOR")
+    UserRole.objects.filter(user=operator).update(branch=other_branch)
+    authenticated_client.force_authenticate(user=operator)
+    for op in ("receipt", "return"):
+        response = authenticated_client.post(
+            URL,
+            {"op": op, "branch": str(branch.pk), "till": str(till.pk), "term": "SALE-123"},
+            format="json",
+        )
+        assert response.status_code == 403
+    assert not SaleReturn.objects.exists()
