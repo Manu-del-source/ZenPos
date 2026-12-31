@@ -90,6 +90,16 @@ class EtimsInvoice(BaseModel):
         default=Status.ISSUED,
         db_index=True,
     )
+    # Populated only by a verified adapter, independent of local invoice issuance.
+    submission_status = models.CharField(
+        max_length=16,
+        choices=[
+            (s, s) for s in ("LOCAL", "PENDING", "SUBMITTED", "ACCEPTED", "REJECTED", "FAILED")
+        ],
+        default="LOCAL",
+    )
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    verification_qr = models.TextField(blank=True, default="")
     uin = models.CharField(
         max_length=64,
         blank=True,

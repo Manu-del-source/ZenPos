@@ -129,6 +129,18 @@ class AnalyticsViewSet(ReportScopeMixin, viewsets.ViewSet):
         )
 
     @action(detail=False, methods=["get"])
+    def vat(self, request):
+        from .vat import vat_report
+
+        return vat_report(self, request)
+
+    @action(detail=False, methods=["post"])
+    def tax_profile(self, request):
+        from .vat import update_profile
+
+        return update_profile(self, request)
+
+    @action(detail=False, methods=["get"])
     def dashboard(self, request):
         from .dashboard import overview
 
