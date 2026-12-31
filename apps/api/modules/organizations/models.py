@@ -19,6 +19,8 @@ class Organization(BaseModel):
         help_text="ISO 4217 code. Kenyan Shilling by default.",
     )
     timezone = models.CharField(max_length=64, default="Africa/Nairobi")
+    tax_pin = models.CharField(max_length=32, blank=True, default="")
+    vat_registered = models.BooleanField(null=True, blank=True)
     receipt_pin = models.CharField(max_length=32, blank=True, default="")
     receipt_footer = models.CharField(max_length=240, blank=True, default="")
     business_type = models.CharField(

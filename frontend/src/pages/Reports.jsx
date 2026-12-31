@@ -1,3 +1,4 @@
+import VatReport from '../components/VatReport';
 import React, { useEffect, useRef, useState } from 'react';
 import { BarChart3, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -78,6 +79,7 @@ export default function Reports({ user = {} }) {
         </div>
       </div>
 
+      {(user.is_superuser || user.roles?.some(role => ["ADMIN", "ACCOUNTANT", "SUPER_ADMIN"].includes(role))) && <VatReport />}
       {(user.is_superuser || user.permissions?.includes("cash.review")) && <><DailyCloseout /><ManualMpesaReview /></>}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Purchasing" loading={loading} error={errors[0]}>
