@@ -16,7 +16,6 @@ import {
   Lock,
   Store,
   LayoutDashboard,
-  Keyboard,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
@@ -36,7 +35,7 @@ const commands = [
   ['Customer', User],
   ['Salesman', BadgeCheck],
   ['Loyalty', Star],
-  ['Returns', Undo2],
+  ['Refund', Undo2],
   ['Cash drop', Banknote],
   ['Lock till', Lock],
   ['Close till', Store],
@@ -236,7 +235,7 @@ export default function RegisterTools({
         drop.current ||= newReference();
         await call('drop', { ...d, ref: drop.current });
         toast.success('Cash drop recorded');
-      } else if (active === 'Returns') {
+      } else if (active === 'Refund') {
         if (!receipt) {
           const found = await call('receipt', { term: d.term });
           setReceipt({ ...found, term: d.term });
@@ -314,16 +313,17 @@ export default function RegisterTools({
   return (
     <>
       <div className="zkeys" role="group" aria-label="Register tools">
-        {commands.map(([label, Glyph], i) => {
-          const [name, Icon] =
-            label === 'Returns' && !canRefund ? ['Keyboard help', Keyboard] : [label, Glyph];
+        {commands.map(([name, Glyph], i) => {
+          const restricted = name === 'Refund' && !canRefund;
+          const Icon = restricted ? Lock : Glyph;
           return (
             <button
               key={name}
               data-z={i}
               type="button"
-              disabled={!me || disabled || (!cart.length && [1, 2, 4, 6, 7].includes(i))}
-              onClick={() => choose(name)}
+              title={restricted ? 'Refund permission required' : undefined}
+              disabled={restricted || !me || disabled || (!cart.length && [1, 2, 4, 6, 7].includes(i))}
+              onClick={() => !restricted && choose(name)}
             >
               <i>
                 <Icon aria-hidden="true" />
@@ -409,7 +409,7 @@ export default function RegisterTools({
                 <Credentials />
               </>
             )}
-            {active === 'Returns' &&
+            {active === 'Refund' &&
               (!receipt ? (
                 <label>
                   Cash receipt from this open till
@@ -454,7 +454,7 @@ export default function RegisterTools({
                       ? 'Retry same sale'
                       : payment
                         ? 'Complete sale'
-                        : active === 'Returns'
+                        : active === 'Refund'
                           ? receipt
                             ? 'Approve cash refund'
                             : 'Find receipt'

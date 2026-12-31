@@ -1441,7 +1441,6 @@ export default function POS({ registerBar, setReceiptAction } = {}) {
         meta={meta} setMeta={setMeta} panel={panel} setPanel={setPanel}
         add={addProduct} focus={focusScan} complete={completeSale} reset={resetSale} reference={registerRef}
         actions={{
-          'Keyboard help': () => setShowShortcuts(true),
           Quantity: () => { latestQuantity.current?.focus(); latestQuantity.current?.select(); },
           Remove: () => latestRemove.current?.click(),
           Hold: () => holdButton.current?.click(),
