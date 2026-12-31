@@ -293,3 +293,39 @@ class TestThermalRenderer:
         assert "suffix x1.25 kg" in " ".join(text.split())
         assert "12345678.90" in text
         assert "staff-confirmed" in text and "QKL98XYZ12" in text
+
+
+@pytest.mark.django_db
+def test_register_reprint(authenticated_client, product, cashier, make_user):
+    from modules.core.models import AuditLog
+
+    client = authenticated_client
+    assert create_sale_via_api(client, product).status_code == 201
+    sale = Sale.objects.get()
+    sale.payments.all().update(status=Payment.Status.FAILED)
+    url = f"{SALES_URL}{sale.pk}/reprint/"
+    listing = f"{SALES_URL}reprints/?number={sale.sale_number}"
+    assert client.post(url).status_code == 400
+    assert client.get(listing).data == []
+    Payment.objects.create(
+        sale=sale,
+        method=Payment.Method.CASH,
+        amount=sale.total_amount,
+        status=Payment.Status.COMPLETED,
+    )
+    assert client.get(listing).data[0]["sale_number"] == sale.sale_number
+    client.force_authenticate(user=make_user("other", role="CASHIER"))
+    assert client.get(listing).data == []
+    assert client.post(url).status_code == 404
+    assert client.get(RECEIPT_URL.format(id=sale.pk)).status_code == 404
+    client.force_authenticate(user=cashier)
+    count = Payment.objects.count()
+    response = client.post(url, {"width": "58"}, format="json")
+    assert response.status_code == 200, response.data
+    assert response.data["text"].startswith("DUPLICATE RECEIPT\n")
+    assert sale.sale_number in response.data["text"]
+    assert Payment.objects.count() == count
+    assert Sale.objects.count() == 1
+    assert AuditLog.objects.get(action="sale.reprint_requested").actor == cashier
+    client.force_authenticate(user=make_user("boss", role="MANAGER"))
+    assert client.post(url).status_code == 200

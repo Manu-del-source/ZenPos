@@ -114,7 +114,20 @@ class SaleViewSet(
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        if self.action == "receipt":
+        if self.action in {"receipt", "reprints", "reprint"}:
+            user = self.request.user
+            if not user.is_superuser:
+                grants = user.user_roles.filter(role__permissions__code="sales.view")
+                if not grants.filter(branch_id=None).exists():
+                    queryset = queryset.filter(branch_id__in=grants.values("branch_id"))
+                supervisors = grants.filter(
+                    role__is_system=True, role__name__in=["ADMIN", "MANAGER"]
+                )
+                if not supervisors.filter(branch_id=None).exists():
+                    queryset = queryset.filter(
+                        Q(cashier=user) | Q(branch_id__in=supervisors.values("branch_id"))
+                    )
+        if self.action in {"receipt", "reprint"}:
             queryset = queryset.prefetch_related("items__product")
         employee = station(self.request.user)
         if employee:
@@ -261,6 +274,47 @@ class SaleViewSet(
             after={"sale_number": sale.sale_number, "reason": reason},
         )
         return Response(SaleSerializer(sale, context={"request": request}).data)
+
+    @action(detail=False, methods=["get"])
+    def reprints(self, request):
+        sales = self.get_queryset().filter(status=Sale.Status.COMPLETED)
+        number = request.query_params.get("number", "").strip()
+        if number:
+            sales = sales.filter(sale_number__icontains=number)
+        sales = sales.annotate(
+            settled=Sum("payments__amount", filter=Q(payments__status="COMPLETED"))
+        ).filter(settled__gte=F("total_amount"))
+        rows = sales.order_by("-created_at", "-pk").values(
+            "id", "sale_number", "created_at", "total_amount", "payment_method"
+        )
+        return Response(list(rows[:25]))
+
+    @action(detail=True, methods=["post"])
+    @transaction.atomic
+    def reprint(self, request, pk=None):
+        sale = self.get_object()
+        if (
+            sale.status != Sale.Status.COMPLETED
+            or SaleSerializer().get_payment_status(sale) != "PAID"
+        ):
+            raise ValidationError("Only completed, paid sales can be reprinted.")
+        width = request.data.get("width", "80")
+        if width not in ("58", "80"):
+            raise ValidationError("Select 58 or 80 mm paper.")
+        columns = COLUMNS_58MM if width == "58" else COLUMNS_80MM
+        text = render_thermal_receipt(build_receipt_context(sale), columns=columns)
+        record_audit(
+            action="sale.reprint_requested",
+            entity_type="sale",
+            entity_id=sale.pk,
+            actor=request.user,
+            branch=sale.branch,
+            request=request,
+            after={"sale_number": sale.sale_number, "width": width},
+        )
+        return Response(
+            {"text": "DUPLICATE RECEIPT\n" + text}, headers={"Cache-Control": "no-store"}
+        )
 
     @action(detail=True, methods=["get"], url_path="receipt", url_name="receipt")
     def receipt(self, request, pk=None):

@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Monitor, PauseCircle, Trash2, X } from 'lucide-react';
+import { Monitor, PauseCircle, Printer, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
 import { checkedRows, holdPayload, resolveHeld } from '../lib/heldSales';
-import SaleReceipt from './SaleReceipt';
+import { printerScope, reprintReceipt } from '../services/receiptPrinting';
 
 export function RegisterDialog({ title, children, close, locked }) {
   const ref = useRef(null);
@@ -25,35 +25,67 @@ export function RegisterDialog({ title, children, close, locked }) {
   );
 }
 
-function RecentReceipts({ branch, unit, money }) {
-  const [state, setState] = useState({});
-  const [selected, setSelected] = useState(null);
-  const [retry, setRetry] = useState(0);
+function RecentReceipts({ branch, unit, money, me, busy, setBusy, close }) {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState({ number: '' });
+  const sending = useRef(false);
   useEffect(() => {
     let live = true;
-    setState({});
-    api.get('/sales/', { timeout: 15000, params: {
-      branch, business_unit: unit || undefined, status: 'COMPLETED', page_size: 25,
+    setRows(null);
+    setError('');
+    api.get('/sales/reprints/', { timeout: 15000, params: {
+      branch, business_unit: unit || undefined, number: query.number,
     } }).then(({ data }) => {
-      const rows = (Array.isArray(data) ? data : data.results)
-        .filter(sale => sale.status === 'COMPLETED' && sale.payment_status === 'PAID');
-      if (live) setState({ rows });
-    }).catch(error => {
-      if (live) setState({ error: apiError(error, 'Could not load receipts.') });
+      if (!Array.isArray(data)) throw Error();
+      if (live) setRows(data);
+    }).catch(err => {
+      if (live) setError(apiError(err, 'Could not load receipts. Search again to retry.'));
     });
     return () => { live = false; };
-  }, [branch, unit, retry]);
+  }, [branch, unit, query]);
 
-  if (selected) return <SaleReceipt saleId={selected} onClose={() => setSelected(null)} />;
-  if (state.error) return <p role="alert">{state.error} <button className="underline" onClick={() => setRetry(n => n + 1)}>Retry</button></p>;
-  if (!state.rows) return <p role="status">Loading receipts…</p>;
-  if (!state.rows.length) return <p>No paid receipts in the most recent sales.</p>;
-  return state.rows.map(sale => (
-    <div className="reg-entry" key={sale.id}>
-      <div><strong>{sale.sale_number}</strong><small>{new Date(sale.created_at).toLocaleString('en-KE')} · KES {money(sale.total_amount)}</small></div>
-      <button className="reg-outline" onClick={() => setSelected(sale.id)}>View</button>
-    </div>
-  ));
+  async function print(id) {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const till = localStorage.getItem('pos.till.branch') === branch && localStorage.getItem('pos.till');
+      await reprintReceipt(printerScope(me, branch, till), id);
+      toast.success('Duplicate sent to printer.');
+      close();
+    } catch (err) {
+      setError(err.isAxiosError ? apiError(err, 'Could not retrieve this receipt.') : err.message);
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <form className="flex gap-2" onSubmit={event => {
+      event.preventDefault();
+      if (!busy) setQuery({ number: event.currentTarget.elements.number.value.trim() });
+    }}>
+      <input className="input" name="number" autoFocus aria-label="Receipt number"
+        placeholder="Search by receipt number" maxLength={50} disabled={busy} />
+      <button className="reg-outline" disabled={busy}>Find</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {busy && <p role="status">Sending duplicate…</p>}
+    {!rows && !error && <p role="status">Loading receipts…</p>}
+    {rows?.length === 0 && <p>No matching paid receipts.</p>}
+    {rows?.length === 25 && <p>Latest 25 matches. Enter more digits to narrow the list.</p>}
+    {rows?.map(sale => (
+      <div className="reg-entry" key={sale.id}>
+        <div><strong>{sale.sale_number} · KES {money(sale.total_amount)}</strong>
+          <small>{new Date(sale.created_at).toLocaleString('en-KE')} · {sale.payment_method}</small></div>
+        <button type="button" disabled={busy} className="reg-outline"
+          onClick={() => print(sale.id)}>Print copy</button>
+      </div>
+    ))}
+  </>;
 }
 
 export default function RegisterActions({
@@ -71,7 +103,7 @@ export default function RegisterActions({
   useEffect(() => () => pending.current?.abort(), []);
   const close = () => { setDialog(''); setError(''); setTimeout(focusScan, 0); };
   const can = code => me?.is_superuser || me?.permissions?.includes(code);
-  const allowReceipts = Boolean(branch && can('sales.view') && !loading && !dialog);
+  const allowReceipts = Boolean(branch && can('sales.view') && !locked && !loading && !dialog);
   useEffect(() => {
     if (!setReceiptAction || !allowReceipts) return;
     setReceiptAction({ open: () => setDialog('receipts') });
@@ -157,6 +189,8 @@ export default function RegisterActions({
       <button ref={recallButton} type="button" onClick={() => { setDialog('held'); refresh(); }} disabled={loading}>
         <PauseCircle size={19} />Held sales{held?.length > 0 && <span>{held.length}</span>}
       </button>
+        <button type="button" className="reg-outline" disabled={!allowReceipts}
+          onClick={() => setDialog('receipts')}><Printer size={18} />Reprint Receipt</button>
       {onTill && can(shift.open ? 'cash.close' : 'cash.open') && (
         <button type="button" className="reg-shift" data-open={shift.open} disabled={locked || loading}
           onClick={() => onTill('')}>
@@ -213,8 +247,8 @@ export default function RegisterActions({
         </RegisterDialog>
       )}
       {dialog === 'receipts' && can('sales.view') && (
-        <RegisterDialog title="Recent receipts" close={close}>
-          <RecentReceipts branch={branch} unit={unit} money={money} />
+        <RegisterDialog title="Reprint Receipt" close={close} locked={loading}>
+          <RecentReceipts me={me} busy={loading} setBusy={setLoading} close={close} branch={branch} unit={unit} money={money} />
         </RegisterDialog>
       )}
     </>
