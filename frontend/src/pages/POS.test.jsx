@@ -78,6 +78,32 @@ describe('supermarket register', () => {
     return baskets;
   }
 
+  it('uses the quantity prefix for only the prefixed scan', async () => {
+    await assignedRegister();
+    await scan('3*001');
+    await scan('001');
+    expect(usePOSStore.getState().cart[0].quantity).toBe(4);
+    expect(api.get).toHaveBeenCalledWith('/products/search/', {params: {branch:'b1', barcode:'001'}});
+  });
+
+  it('opens a split payment from the register without charging a customer', async () => {
+    await assignedRegister();
+    await scan('001');
+    act(() => button('Split').props.onClick());
+    act(() => button('Checkout').props.onClick());
+    expect(nodeText(view.root)).toContain('Split payment');
+    expect(nodeText(view.root)).toContain('Cash due KES 100.00');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('locks the till without losing the basket', async () => {
+    await assignedRegister();
+    await scan('001');
+    act(() => button('Lock till').props.onClick());
+    expect(usePOSStore.getState().cart).toHaveLength(1);
+    expect(localStorage.setItem).toHaveBeenCalledWith('zenpos.lock.cashier', '1');
+  });
+
   it('automatically submits a saved cash receipt to the configured printer', async () => {
     await assignedRegister();
     const previousGet = localStorage.getItem;

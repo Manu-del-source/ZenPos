@@ -24,6 +24,7 @@ class Payment(BaseModel):
     class Method(models.TextChoices):
         CASH = "CASH", "Cash"
         MPESA = "MPESA", "M-Pesa"
+        CARD = "CARD", "Card"
 
     class Status(models.TextChoices):
         PENDING = "PENDING", "Pending"

@@ -5,7 +5,7 @@ export function heldKey(me, branch, unit) {
   return JSON.stringify([me.organization.id ?? me.organization, me.id, branch, unit || '']);
 }
 
-function reference() {
+export function reference() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
   bytes[8] = (bytes[8] & 63) | 128;
@@ -49,7 +49,9 @@ function validBasket(row) {
 export async function resolveHeld(basket, branch, api, signal) {
   const items = [];
   for (const { id, name, barcode, quantity } of basket.lines) {
-    const { data } = await api.get('/products/search/', { params: { branch, barcode }, signal, timeout: 15000 });
+    const { data } = barcode === 'ZP-ID:' + id
+      ? await api.post('/sales/register/', {op:'resume',branch,term:id}, {signal, timeout:15000})
+      : await api.get('/products/search/', { params: { branch, barcode }, signal, timeout: 15000 });
     if (data?.id !== id || data.is_active === false ||
         (!data.unit_allows_fraction && !Number.isInteger(quantity))) {
       throw new Error('Check the label for ' + name + ' before resuming.');
