@@ -85,3 +85,52 @@
   .intel-workspace .stock-heading .stock-actions { width:100%; }
   .intel-workspace .stock-heading .stock-button { flex:1; }
 }
+
+/* Inventory scanning with a keyboard or a USB scanner. */
+.intel-workspace .intel-layout { display:block; }
+.inventory-top,.inventory-controls,.scan-title,.scan-help,.scan-entry,.scan-field,.scan-history h3,.inventory-top a { display:flex; align-items:center; gap:12px; }
+.inventory-top,.scan-title,.scan-help { justify-content:space-between; flex-wrap:wrap; }
+.inventory-top { margin:4px 0 24px; }
+.inventory-top a { color:#975036; text-decoration:none; font-weight:650; gap:6px; }
+.inventory-top h1 { font-size:28px; font-weight:800; letter-spacing:-.04em; margin:5px 0 0; }
+.inventory-controls { align-items:end; gap:8px; }
+.inventory-controls label { min-width:0; flex:1; }
+.inventory-controls .stock-input { width:clamp(220px,25vw,340px); max-width:100%; }
+.inventory-controls .stock-button,.inventory-controls .stock-input { height:40px; }
+.intel-workspace .intel-tabs { margin-bottom:20px; gap:6px; }
+.intel-workspace .intel-tabs button { display:flex; align-items:center; gap:8px; padding:13px 16px; font-size:14px; cursor:pointer; border-radius:8px 8px 0 0; }
+.intel-workspace .intel-tabs button.is-active { background:#ffebe3; }
+.scan-lookup { padding:clamp(16px,2.4vw,32px); background:white; border-radius:16px; box-shadow:0 3px 14px #30241206; }
+.scan-title { margin-bottom:18px; }
+.scan-title h2 { margin:0; font-weight:750; font-size:21px; letter-spacing:-.03em; }
+.scan-title span { font-size:12px; color:#685e54; }
+.scan-title .scan-ready { display:flex; align-items:center; gap:7px; color:#186343; background:#e8f6ed; border-radius:24px; padding:6px 12px; font-weight:650; }
+.scan-ready:before { content:''; background:#26875d; height:7px; width:7px; border-radius:50%; }
+.scan-field { border:1px solid #cec7bc; border-radius:10px; padding:0 16px; color:#756c62; min-width:0; flex:1; height:58px; }
+.scan-field:focus-within { border-color:#ee502b; box-shadow:0 0 0 3px #ff593817; color:#d73f1a; }
+.scan-field input { flex:1; width:100%; min-width:0; padding:0; font-size:19px; font-weight:600; color:#221e19; border:none; outline:none; background:transparent; }
+.scan-field input::placeholder { color:#827c73; font-weight:400; }
+.scan-field button { padding:5px; border:none; background:none; cursor:pointer; }
+.scan-entry .stock-primary { height:58px; padding:0 30px; border-radius:10px; font-size:15px; }
+.scan-entry .stock-primary:disabled { opacity:.78; }
+.scan-help { margin:14px 0 22px; color:#645d54; line-height:1.6; }
+.scan-help kbd { border:1px solid #dedacf; border-radius:4px; padding:2px 5px; background:#faf9f6; font-size:12px; }
+.scan-help summary { cursor:pointer; font-weight:650; }
+.scan-history { border-top:1px solid #e7e1d9; margin-top:22px; padding-top:20px; }
+.scan-history h3 { margin:0; font-weight:700; font-size:15px; gap:8px; }
+.scan-history p { color:#70685f; margin:10px 0 0; }
+.scan-history button { display:grid; align-items:center; grid-template-columns:2fr 1fr 115px 18px; gap:8px; width:100%; padding:14px 0; text-align:left; background:none; border:none; border-bottom:1px solid #eeeae4; overflow-wrap:anywhere; cursor:pointer; }
+.scan-history button:hover { background:#fff7f1; }
+.scan-history button span { font-size:12px; color:#715442; }
+.scan-lookup .intel-facts dt { font-size:12px; }
+.scan-lookup .intel-facts dd { font-size:16px; }
+@media(max-width:700px){
+ .inventory-controls,.inventory-controls .stock-input {width:100%}
+ .intel-workspace .intel-tabs button {font-size:13px;padding:10px 9px}
+ .scan-entry {display:grid; grid-template-columns:minmax(0,1fr)}
+ .scan-field {padding:0 10px;gap:6px}
+ .scan-field input {font-size:16px}
+ .scan-entry .stock-primary {height:44px;justify-content:center}
+ .scan-history button {grid-template-columns:minmax(0,1fr) auto}
+ .scan-lookup .intel-result-head {flex-wrap:wrap;overflow-wrap:anywhere}
+}

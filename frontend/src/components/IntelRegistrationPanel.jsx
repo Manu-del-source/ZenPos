@@ -217,7 +217,7 @@ export default function IntelRegistrationPanel({
           <div className="stock-grid intel-barcode-grid">
             <label><span className="stock-label">Barcode *</span><input className="stock-input" aria-label="Registration barcode"
               value={barcode} maxLength={64} disabled={busy || Boolean(result)} onChange={(e) => setBarcode(e.target.value)} required /></label>
-            <label><span className="stock-label">Symbology</span><select className="stock-input" aria-label="Registration barcode format"
+            <label><span className="stock-label">Barcode format</span><select className="stock-input" aria-label="Registration barcode format"
               value={format} disabled={busy || Boolean(result)} onChange={(e) => setFormat(e.target.value)}>
               <option value="">Detect automatically</option><option value="EAN_13">EAN-13</option>
               <option value="EAN_8">EAN-8</option><option value="UPC_A">UPC-A</option>
@@ -306,7 +306,7 @@ export default function IntelRegistrationPanel({
             {!!result.warnings?.length && <ul>{result.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
           </div></div>}
         </div>
-        <footer className="stock-bottom"><div className="stock-total">{result ? 'Save complete; review phone/shared actions.' : 'No product or stock is written until you submit.'}</div>
+        <footer className="stock-bottom"><div className="stock-total">{result ? 'Product saved.' : 'No product or stock is written until you submit.'}</div>
           <div className="stock-actions">
             {result ? <>
               {event && <button type="button" className="stock-primary" disabled={busy} onClick={acknowledge}>
