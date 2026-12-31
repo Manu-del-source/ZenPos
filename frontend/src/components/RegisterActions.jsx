@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Monitor, PauseCircle, Trash2, X } from 'lucide-react';
+import { Monitor, PauseCircle, Printer, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
 import { checkedRows, holdPayload, resolveHeld } from '../lib/heldSales';
@@ -51,7 +51,7 @@ function RecentReceipts({ branch, unit, money }) {
   return state.rows.map(sale => (
     <div className="reg-entry" key={sale.id}>
       <div><strong>{sale.sale_number}</strong><small>{new Date(sale.created_at).toLocaleString('en-KE')} · KES {money(sale.total_amount)}</small></div>
-      <button className="reg-outline" onClick={() => setSelected(sale.id)}>View</button>
+      <button className="reg-outline" onClick={() => setSelected(sale.id)}>View / print</button>
     </div>
   ));
 }
@@ -71,7 +71,7 @@ export default function RegisterActions({
   useEffect(() => () => pending.current?.abort(), []);
   const close = () => { setDialog(''); setError(''); setTimeout(focusScan, 0); };
   const can = code => me?.is_superuser || me?.permissions?.includes(code);
-  const allowReceipts = Boolean(branch && can('sales.view') && !loading && !dialog);
+  const allowReceipts = Boolean(branch && can('sales.view') && !locked && !loading && !dialog);
   useEffect(() => {
     if (!setReceiptAction || !allowReceipts) return;
     setReceiptAction({ open: () => setDialog('receipts') });
@@ -170,6 +170,8 @@ export default function RegisterActions({
     <>
       {target ? createPortal(toolbar, target) : toolbar}
       <div className="reg-secondary">
+        <button type="button" className="reg-outline" disabled={!allowReceipts}
+          onClick={() => setDialog('receipts')}><Printer size={18} />Reprint Receipt</button>
         <button ref={holdButton} className="reg-outline" onClick={() => changeBasket()} disabled={!cart.length || unavailable}>
           <PauseCircle size={18} />Hold sale
         </button>
@@ -213,7 +215,7 @@ export default function RegisterActions({
         </RegisterDialog>
       )}
       {dialog === 'receipts' && can('sales.view') && (
-        <RegisterDialog title="Recent receipts" close={close}>
+        <RegisterDialog title="Reprint Receipt" close={close}>
           <RecentReceipts branch={branch} unit={unit} money={money} />
         </RegisterDialog>
       )}
