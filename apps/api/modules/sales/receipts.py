@@ -60,6 +60,10 @@ def build_receipt_context(sale) -> dict:
     return {
         **details,
         "cash_received": sale.cash_received,
+        "register": details.get("register", {}),
+        "salesperson": details.get("salesperson", ""),
+        "earned": details.get("earned", 0),
+        "balance": details.get("balance"),
         "status": sale.status,
         "sale_number": sale.sale_number,
         "created_at": sale.created_at,
@@ -135,6 +139,9 @@ def _payment_rows(context):
     elif has_cash:
         # Older sales and split tenders may have only the amount applied to the bill.
         received = context["cash_received"]
+        if received is None and context.get("register"):
+            received = Decimal(str(context["register"]["received"]))
+            total = Decimal(str(context["register"]["cash"]))
         if received is not None:
             if received > total:
                 yield "payment", "CASH RECEIVED", _money(received)
@@ -162,6 +169,12 @@ def receipt_rows(context):
     created = _local_time(context)
     yield "meta", f"Date: {created:%d/%m/%Y}", f"{created:%H:%M}"
     yield "meta", f"Cashier: {context['cashier_name']}", ""
+    if context.get("salesperson"):
+        yield "meta", f"Salesman: {context['salesperson']}", ""
+    if context.get("balance") is not None:
+        yield "meta", "POINTS USED", str(context["register"].get("points") or 0)
+        yield "meta", "POINTS EARNED", str(context["earned"])
+        yield "meta", "POINTS BALANCE", str(context["balance"])
     if context["customer_name"]:
         yield "meta", f"Customer: {context['customer_name']}", ""
     yield "rule", "", ""
@@ -175,7 +188,7 @@ def receipt_rows(context):
     # Sale lines already include tax on the receipt. Keep the net subtotal and
     # per-band net figures in the shared context for the eTIMS invoice adapter.
     gross = sum((item["line_total"] for item in context["items"]), Decimal("0.00"))
-    yield "subtotal", "SUBTOTAL", _money(gross)
+    yield "subtotal", "SUBTOTAL", _money(gross + context["discount_amount"])
     if context["discount_amount"]:
         yield "discount", "DISCOUNT", _money(-context["discount_amount"])
     for group in context["tax_groups"]:

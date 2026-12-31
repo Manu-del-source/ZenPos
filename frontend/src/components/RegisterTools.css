@@ -1,0 +1,238 @@
+.reg-page {
+  width: min(1390px, 97%) !important;
+}
+.reg-page .reg-title {
+  min-height: 44px;
+  padding: 6px 0;
+  gap: 12px;
+}
+.reg-page .reg-title h1 {
+  font-size: 1.22rem;
+}
+.zkeys {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 0 4px;
+}
+.reg-page .zkeys button,
+.reg-page [data-pay],
+.zform button {
+  border: 1px solid #d5d9d5;
+  border-bottom-color: #c0c6c0;
+  border-radius: 10px;
+  background: linear-gradient(#fff, #fafbf9);
+  color: #202822;
+  box-shadow:
+    0 2px #232b2514,
+    0 3px 6px #26271f08,
+    inset 0 1px #ffffff70;
+  cursor: pointer;
+  transition:
+    transform 0.1s,
+    box-shadow 0.1s,
+    border-color 0.1s;
+  font-weight: 750;
+}
+.reg-page .zkeys button {
+  display: flex;
+  min-height: clamp(43px, 6.8vh, 62px);
+  padding: 5px 8px;
+  gap: 8px;
+  justify-content: flex-start;
+  letter-spacing: -0.25px;
+  font-size: clamp(12px, 1.06vw, 16px);
+  line-height: 1.12;
+  text-align: left;
+}
+.zkeys i {
+  display: grid;
+  place-items: center;
+  background: #e6f1ff;
+  color: #285b9e;
+  padding: 7px;
+  border-radius: 9px;
+}
+.zkeys svg {
+  width: 19px;
+  height: 19px;
+}
+.zkeys :is([data-z='2'], [data-z='10']) i {
+  background: #efe6ff;
+  color: #733eb3;
+}
+.zkeys :is([data-z='3'], [data-z='9'], [data-z='12']) i {
+  background: #dcf6eb;
+  color: #117556;
+}
+.zkeys :is([data-z='4'], [data-z='11'], [data-z='13']) i {
+  background: #ffefcf;
+  color: #9e5405;
+}
+.zkeys :is([data-z='6'], [data-z='7'], [data-z='14']) i {
+  background: #ffe5e2;
+  color: #bf3925;
+}
+.reg-page .zkeys button:first-child {
+  background: linear-gradient(160deg, #363d38, #1e211f);
+  border-color: #222;
+  color: white;
+}
+.zkeys button:first-child i {
+  background: #ffffff18;
+  color: #ff8863;
+}
+.reg-page .zkeys button:enabled:hover,
+.zform button:enabled:hover,
+.reg-page [data-pay]:hover {
+  border-color: #ef734b;
+  transform: translateY(-1px);
+}
+.reg-page .zkeys button:enabled:active,
+.zform button:enabled:active {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+.zinfo {
+  background: #e2f4ed;
+  color: #0e684c;
+  padding: 6px 12px;
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  border-radius: 7px;
+}
+.reg-page .reg-actions {
+  gap: 10px;
+  padding: 14px;
+}
+.reg-page .reg-methods {
+  gap: 8px;
+}
+.reg-page .reg-methods button {
+  min-height: 44px;
+  justify-content: center;
+}
+.reg-page .reg-methods button[aria-pressed='true'] {
+  color: #a6320d;
+  border-color: #ff7044;
+  background: #fff1e7;
+}
+.reg-page .reg-total {
+  padding: 18px;
+  gap: 12px;
+}
+.reg-page .reg-total dl {
+  padding-top: 10px;
+  gap: 4px;
+}
+.reg-page .reg-checkout {
+  min-height: 50px;
+}
+.reg-page .reg-scan {
+  padding: 12px;
+}
+
+@media (min-width: 901px) {
+  .reg-page .reg-cart {
+    height: clamp(370px, calc(100vh - 278px), 810px);
+  }
+}
+@media (max-width: 1100px) {
+  .reg-page .zkeys button {
+    gap: 4px;
+    padding: 4px;
+    font-size: 12px;
+  }
+  .zkeys i {
+    padding: 4px;
+  }
+  .zkeys {
+    gap: 5px;
+  }
+}
+@media (max-width: 900px) {
+  .zkeys {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+@media (max-width: 510px) {
+  .reg-page .zkeys button {
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    min-height: 62px;
+    font-size: 11px;
+  }
+}
+
+.reg-dialog:has(.zform)::backdrop {
+  background: #11191199;
+}
+.reg-dialog[aria-label='Till locked']::backdrop {
+  background: #181d1a;
+}
+.zform,
+.zform fieldset,
+.zform section {
+  display: grid;
+  gap: 12px;
+}
+.zform button {
+  padding: 10px 13px;
+}
+.zform label,
+.zform legend {
+  font-size: 14px;
+  font-weight: 650;
+}
+.zform input:not([type='checkbox']) {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 10px 12px;
+  border: 1px solid #c9cfca;
+  border-radius: 8px;
+  font-size: 17px;
+  background: white;
+}
+.zform input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+  accent-color: #df5329;
+}
+.zform fieldset {
+  border-top: 1px solid #ddd;
+  padding: 10px 0 0;
+  gap: 8px;
+}
+.zform legend {
+  color: #a93612;
+}
+.zform :focus-visible {
+  outline: 3px solid #3179b9;
+  outline-offset: 1px;
+}
+.zform .zgo {
+  background: #ff653e;
+  color: #201814;
+  border-color: #ed4c23;
+  font-size: 16px;
+  min-height: 47px;
+}
+.zform [role='alert'] {
+  color: #a62720;
+  overflow-wrap: anywhere;
+}
+.zform small {
+  display: block;
+  color: #505d55;
+}
+.zform output {
+  background: #edf5ec;
+  padding: 9px;
+  color: #155b37;
+  border-radius: 8px;
+  font-weight: bold;
+}

@@ -166,6 +166,7 @@ def build_z_snapshot(branch, business_date):
             "total": str(sale_total),
             "cash": str(cash_sales),
             "mpesa": str(mpesa_sales),
+            "card": str(_sum(completed_payments.filter(method="CARD"), "amount")),
             "mixed": str(mixed_sales),
             "discounts": str(discounts),
         },

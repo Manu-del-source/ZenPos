@@ -49,7 +49,7 @@ describe('supermarket register', () => {
     const handler = window.addEventListener.mock.calls.filter(([name]) => name === 'keydown').at(-1)[1];
     act(() => handler({ key, preventDefault() {} }));
   };
-  async function assignedRegister(openedBy = 'cashier', floating = false) {
+  async function assignedRegister(openedBy = 'cashier', floating = false, setReceiptAction, extraPermissions = []) {
     act(() => view.unmount());
     vi.stubGlobal('HTMLElement', class {});
     const baskets = new Map();
@@ -62,7 +62,7 @@ describe('supermarket register', () => {
     localStorage.getItem = key => local[key] ?? null;
     const routes = {
       '/auth/me/': {
-        username: 'cashier', id: 'u1', organization: 'o1', permissions: ['cash.open', 'sales.view'],
+        username: 'cashier', id: 'u1', organization: 'o1', permissions: ['cash.open', 'sales.view', ...extraPermissions],
         cashier_station: { branch: 'b1', unit: 'retail', unitName: 'Supermarket', till: floating ? null : 't1', tillName: floating ? null : 'Till 01' },
       },
       '/branches/': [{ id: 'b1', name: 'Main branch' }],
@@ -74,9 +74,51 @@ describe('supermarket register', () => {
       '/products/search/': product,
     };
     api.get.mockImplementation(async url => ({ data: routes[url] ?? { results: [] } }));
-    await act(async () => { view = create(<POS />); });
+    await act(async () => { view = create(<POS setReceiptAction={setReceiptAction} />); });
     return baskets;
   }
+
+  it('uses the quantity prefix for only the prefixed scan', async () => {
+    await assignedRegister();
+    await scan('3*001');
+    await scan('001');
+    expect(usePOSStore.getState().cart[0].quantity).toBe(4);
+    expect(api.get).toHaveBeenCalledWith('/products/search/', {params: {branch:'b1', barcode:'001'}});
+  });
+
+  it('opens a split payment from the register without charging a customer', async () => {
+    await assignedRegister();
+    await scan('001');
+    act(() => button('Split').props.onClick());
+    act(() => button('Checkout').props.onClick());
+    expect(nodeText(view.root)).toContain('Split payment');
+    expect(nodeText(view.root)).toContain('Cash due KES 100.00');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('shows a locked Refund button to a cashier', async () => {
+    await assignedRegister();
+    expect(button('Refund').props.disabled).toBe(true);
+    expect(button('Refund').props.title).toBe('Refund permission required');
+    act(() => button('Refund').props.onClick());
+    expect(nodeText(view.root)).not.toContain('Cash receipt from this open till');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('opens Refund for an operator with refund permission', async () => {
+    await assignedRegister('cashier', false, undefined, ['sales.refund', 'returns.request']);
+    expect(button('Refund').props.disabled).toBe(false);
+    act(() => button('Refund').props.onClick());
+    expect(nodeText(view.root)).toContain('Cash receipt from this open till');
+  });
+
+  it('locks the till without losing the basket', async () => {
+    await assignedRegister();
+    await scan('001');
+    act(() => button('Lock till').props.onClick());
+    expect(usePOSStore.getState().cart).toHaveLength(1);
+    expect(localStorage.setItem).toHaveBeenCalledWith('zenpos.lock.cashier', '1');
+  });
 
   it('automatically submits a saved cash receipt to the configured printer', async () => {
     await assignedRegister();
@@ -101,7 +143,9 @@ describe('supermarket register', () => {
   it('locks the hybrid branch assignment and uses it for cash checkout', async () => {
     await assignedRegister();
     expect(view.root.findAllByType('select')).toHaveLength(0);
-    expect(nodeText(view.root)).toContain('Main branchSupermarketTill 01');
+    const header = view.root.findByProps({ className: 'reg-title' });
+    expect(header.findAllByProps({ className: 'reg-location' })).toHaveLength(0);
+    expect(nodeText(header)).not.toMatch(/Main branch|Supermarket|Till 01/);
     await scan('001');
     await scan('001');
     expect(view.root.findAllByType('li')).toHaveLength(1);
@@ -178,33 +222,39 @@ describe('supermarket register', () => {
   });
 
   it('rechecks stock and prices before swapping baskets and keeps both on failure', async () => {
-    const baskets = await assignedRegister();
+    await assignedRegister();
+    const saved = { id: 'saved', at: 1234, lines: [{ id: 'p1', name: 'Milk', barcode: '001', quantity: 2 }] };
     await scan('001');
     await scan('001');
-    act(() => button('Hold sale').props.onClick());
-    const original = [...baskets.values()][0];
-    expect(JSON.parse(original)[0].lines).toEqual([{ id: 'p1', name: 'Milk', barcode: '001', quantity: 2 }]);
+    api.post.mockResolvedValueOnce({ data: { results: [saved] } });
+    await act(async () => button('Hold sale').props.onClick());
+    expect(api.post).toHaveBeenCalledWith('/sales/held/', expect.objectContaining({
+      lines: [{ id: 'p1', barcode: '001', quantity: 2 }],
+    }), expect.anything());
     expect(usePOSStore.getState().cart).toEqual([]);
     api.get.mockResolvedValueOnce({ data: { ...product, id: 'p2', name: 'Bread' } });
     await scan('002');
-    act(() => button('Held sales').props.onClick());
+    api.get.mockResolvedValueOnce({ data: { results: [saved] } });
+    await act(async () => button('Held sales').props.onClick());
     api.get.mockResolvedValueOnce({ data: { ...product, stock_level: 1 } });
     await act(async () => button('Resume').props.onClick());
     expect(nodeText(view.root)).toContain('Insufficient stock');
-    expect([...baskets.values()]).toEqual([original]);
+    expect(api.post).toHaveBeenCalledTimes(1);
     expect(usePOSStore.getState().cart[0].id).toBe('p2');
     api.get.mockResolvedValueOnce({ data: { ...product, price: '110.00' } });
+    api.post.mockResolvedValueOnce({ data: { results: [] } });
     await act(async () => button('Resume').props.onClick());
     expect(usePOSStore.getState().getTotal()).toBe(220);
-    expect(JSON.parse([...baskets.values()][0])[0].lines[0].id).toBe('p2');
-    expect(api.post).not.toHaveBeenCalled();
+    expect(api.post).toHaveBeenLastCalledWith('/sales/held/', expect.objectContaining({
+      recall: 'saved', lines: [{ id: 'p2', barcode: '002', quantity: 1 }],
+    }), expect.anything());
   });
 
   it('keeps the current sale on storage failure and requires confirmation before clearing', async () => {
     await assignedRegister();
     await scan('001');
-    sessionStorage.setItem = () => { throw new Error('Quota exceeded'); };
-    act(() => button('Hold sale').props.onClick());
+    api.post.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await act(async () => button('Hold sale').props.onClick());
     act(() => button('Clear sale').props.onClick());
     act(() => button('Cancel').props.onClick());
     expect(usePOSStore.getState().cart).toHaveLength(1);
@@ -214,13 +264,17 @@ describe('supermarket register', () => {
   });
 
   it('requires receipt access and only lists completed paid sales for the department', async () => {
+    const publish = vi.fn();
+    await act(async () => { view.update(<POS setReceiptAction={publish} />); });
+    expect(publish).not.toHaveBeenCalled();
+    await assignedRegister('cashier', false, publish);
     expect(button('Receipts')).toBeUndefined();
-    await assignedRegister();
+    expect(api.get.mock.calls.some(([url]) => url === '/sales/')).toBe(false);
     api.get.mockResolvedValueOnce({ data: { results: [
       { id: 'unpaid', sale_number: 'S1', status: 'COMPLETED', payment_status: 'PENDING' },
       { id: 'paid', sale_number: 'S2', status: 'COMPLETED', payment_status: 'PAID', total_amount: '200.00' },
     ] } });
-    await act(async () => button('Receipts').props.onClick());
+    await act(async () => publish.mock.calls.at(-1)[0].open());
     expect(api.get).toHaveBeenCalledWith('/sales/', expect.objectContaining({
       params: expect.objectContaining({ branch: 'b1', business_unit: 'retail', status: 'COMPLETED' }),
     }));
@@ -242,7 +296,7 @@ describe('cashier workflow', () => {
     const branch = view.root.findByProps({ id: 'pos-branch' });
     expect(scanInput().props.disabled).toBe(true);
     await act(async () => branch.props.onChange({ target: { value: 'main' } }));
-    expect(scanInput().props.disabled).toBeFalsy();
+    expect(scanInput().props.disabled).toBe(false);
     expect(api.get).toHaveBeenCalledWith('/business-units/', { params: { branch: 'main', page_size: 100 } });
     await scan('123456');
     expect(api.get).toHaveBeenCalledWith('/products/search/', { params: { branch: 'main', barcode: '123456' } });
@@ -263,12 +317,6 @@ describe('cashier workflow', () => {
     expect(button('Checkout').props.disabled).toBe(true);
   });
 
-  it('keeps local barcode entry without pairing or polling a phone on an open shift', async () => {
-    expect(view.root.findAllByProps({ 'aria-label': 'Connect phone scanner' })).toHaveLength(0);
-    expect(api.get.mock.calls.some(([url]) => /scanner|scan-events/.test(url))).toBe(false);
-    expect(scanInput().props.disabled).toBe(false);
-    expect(view.root.findByProps({ 'aria-label': 'Add scanned barcode' })).toBeTruthy();
-  });
   it('uses exact barcode API, increments scans, and does not fetch a catalogue', async () => {
     await scan('123456');
     await scan('123456');
@@ -459,4 +507,61 @@ describe('cashier workflow', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+});
+
+describe('busy counter', () => {
+  it('handles out-of-order responses and repeated scans without losing quantities', async () => {
+    const resolve = {};
+    api.get.mockImplementation((_url, { params }) => new Promise(done => { resolve[params.barcode] = done; }));
+    for (const code of ['A', 'B', 'A', 'C', 'D']) await scan(code);
+    expect(Object.keys(resolve)).toEqual(['A', 'B', 'C']);
+    expect(button('Checkout').props.disabled).toBe(true);
+    await act(async () => resolve.B({ data: { ...product, id: 'B' } }));
+    expect(usePOSStore.getState().cart).toHaveLength(0);
+    await act(async () => resolve.A({ data: { ...product, id: 'A' } }));
+    await act(async () => {
+      resolve.D({ data: { ...product, id: 'D' } });
+      resolve.C({ data: { ...product, id: 'C' } });
+    });
+    const cart = usePOSStore.getState().cart;
+    expect(cart.find(item => item.id === 'A').quantity).toBe(2);
+    expect(cart).toHaveLength(4);
+    expect(button('Checkout').props.disabled).toBe(false);
+    expect(view.root.findAllByProps({ 'aria-label': 'Connect phone scanner' })).toHaveLength(0);
+  });
+
+  it('keeps missed scans visible while continuing to accept valid products', async () => {
+    api.get.mockRejectedValueOnce({ response: { status: 404 } });
+    await scan('missing');
+    await scan('123456');
+    expect(usePOSStore.getState().cart).toHaveLength(1);
+    expect(nodeText(view.root)).toContain('Unknown barcode: missing');
+    expect(button('Checkout').props.disabled).toBe(true);
+    act(() => button('Acknowledge').props.onClick());
+    expect(button('Checkout').props.disabled).toBe(false);
+  });
+
+  it('accepts the next basket immediately and ignores a second simultaneous cash submit', async () => {
+    await scan('123456');
+    act(() => button('Checkout').props.onClick());
+    expect(view.root.findByProps({ 'aria-label': 'Basket at payment' })).toBeTruthy();
+    act(() => button('Exact').props.onClick());
+    api.post.mockResolvedValueOnce({ data: { id: 'paid', total_amount: '100.00' } });
+    const submit = button('Complete cash sale').props.onClick;
+    await act(async () => { await Promise.all([submit(), submit()]); });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await scan('654321');
+    await act(async () => { vi.advanceTimersByTime(3100); });
+    expect(usePOSStore.getState().cart[0].registerBarcode).toBe('654321');
+  });
+
+  it('applies every stock check even when six identical scans share a lookup', async () => {
+    let release;
+    api.get.mockImplementation(() => new Promise(done => { release = done; }));
+    for (let index = 0; index < 6; index++) await scan('001');
+    await act(async () => release({ data: product }));
+    expect(usePOSStore.getState().cart[0].quantity).toBe(5);
+    expect(nodeText(view.root)).toContain('001 was not added');
+    expect(button('Checkout').props.disabled).toBe(true);
+  });
 });

@@ -6,6 +6,19 @@ the built React application and PostgreSQL 16. There is no Docker, WSL,
 Git, Python or Node installation required on the till. Builds download
 dependencies on GitHub Actions; the installed application starts locally.
 
+## Check the updated cashier screen
+
+Sign in with a staff account assigned to a branch, department and till.
+Confirm that Current sale shows the cashier and connection status without
+the location labels. Staff without a fixed assignment can still select a
+branch and department. Use a test till to check that the completed sale is
+recorded against the correct location and cashier in sales history.
+
+Scan the same barcode twice and confirm a quantity of two. Press F2 to hold
+the basket and F5 to recall it. After a test payment, scan the next item
+while the change notice is visible. Check that the item remains in the new
+basket after the notice disappears. Verify the physical receipt separately.
+
 ## First inventory test
 
 Use a test business and branch. Desktop has a separate local database.
@@ -29,12 +42,22 @@ unchanged. Recent lookups clear when switching branch or leaving the page.
 4. Scan the first code at checkout. Verify one matching line and its price.
    Remove it before leaving the test till.
 
-Windows includes the USB receipt helper. Install the printer driver and use
-Settings → Receipt printer settings → USB thermal printer → Find printers.
-Choose the queue and paper width. Test a receipt before enabling automatic
-printing on each till. This uses a local ESC/POS printer on a USB, DOT4,
-COM or LPT port. No network bridge, pairing key or QZ Tray is needed in
-the Windows app. Check the paper output before retrying a failed job.
+Install the manufacturer's Windows driver for your ESC/POS USB receipt
+printer. With no printer saved, the first sale or closing review looks for
+one recognizable USB or DOT4 receipt queue. ZenPOS remembers this choice
+per till. It defaults to 80 mm unless the device name indicates 58 mm.
+The Windows spooler can report a disconnected printer as ready. Submission
+does not guarantee paper output.
+
+Before opening the till, visit Settings → Receipt printer settings. Select
+the branch and till, check the detected name and width, then use Test print
+and Save. If several printers match or the queue has a generic name, choose
+USB thermal printer → Find printers and select the correct ESC/POS device.
+Never select a label or office printer. No separate bridge or QZ Tray is
+needed. A saved printer is never silently replaced. If printing fails, check
+the cable, paper, Windows queue and receipt history before retrying.
+Never repeat payment to obtain a receipt. Use the full Windows installer
+when upgrading from a version without native automatic detection.
 
 ## Windows
 

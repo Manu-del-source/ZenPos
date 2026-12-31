@@ -97,25 +97,25 @@ const acks = () => api.post.mock.calls
   .filter(([url]) => String(url).startsWith('/scanner/events/'))
   .map(([url, payload]) => ({ url, payload }));
 
-describe('local-only cashier scanning', () => {
-  it('ignores pending scans from an earlier paired phone on an open till', async () => {
-    pendingEvents = [{ id: 'ev-1', barcode: '111111' }];
-    await act(async () => { vi.advanceTimersByTime(10000); });
-    await flush();
+describe('physical scanner only at checkout', () => {
+  it('does not advertise pairing or poll a previously connected phone', async () => {
     expect(button('Phone scanner')).toBeUndefined();
+    expect(view.root.findAllByProps({ 'aria-label': 'Phone connected' })).toHaveLength(0);
+    pendingEvents = [{ id: 'ev-1', barcode: '111111' }];
+    await act(async () => { vi.advanceTimersByTime(30000); });
     expect(api.get.mock.calls.filter(([url]) => url.startsWith('/scanner/'))).toEqual([]);
     expect(acks()).toEqual([]);
     expect(usePOSStore.getState().cart).toHaveLength(0);
   });
 
-  it('counts only barcode entries made at the register', async () => {
+  it('counts each intentional USB scan and ignores phone events during payment', async () => {
+    await scan('001');
+    await scan('001');
+    act(() => button('Checkout').props.onClick());
     pendingEvents = [{ id: 'ev-2', barcode: '111111' }];
-    await scan('111111');
-    await act(async () => { vi.advanceTimersByTime(4000); });
-    await flush();
-    expect(usePOSStore.getState().cart[0].quantity).toBe(1);
-    await scan('111111');
+    await act(async () => { vi.advanceTimersByTime(10000); });
     expect(usePOSStore.getState().cart[0].quantity).toBe(2);
     expect(acks()).toEqual([]);
+    expect(api.get.mock.calls.filter(([url]) => url === '/products/search/')).toHaveLength(2);
   });
 });

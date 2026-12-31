@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Monitor, PauseCircle, Receipt, Trash2, X } from 'lucide-react';
+import { Monitor, PauseCircle, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { apiError } from '../services/api';
-import { basketSnapshot, readHeld, resolveHeld, writeHeld } from '../lib/heldSales';
+import { checkedRows, holdPayload, resolveHeld } from '../lib/heldSales';
 import SaleReceipt from './SaleReceipt';
 
 export function RegisterDialog({ title, children, close, locked }) {
@@ -57,9 +57,13 @@ function RecentReceipts({ branch, unit, money }) {
 }
 
 export default function RegisterActions({
-  target, me, branch, unit, storageKey, onTill, shift, cart, locked, hasBarcode, money, focusScan, replaceCart,
+  adjusted, setReceiptAction, setSaving, holdButton, recallButton, target, me, branch, unit, storageKey, onTill, shift, cart, locked, hasBarcode, money, focusScan, replaceCart,
 }) {
-  const [held, setHeld] = useState(() => readHeld(storageKey));
+  const [held, setHeld] = useState([]);
+  const [history, setHistory] = useState(null);
+  const [more, setMore] = useState(false);
+  const requestId = useRef(0);
+  const attempt = useRef(null);
   const [dialog, setDialog] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -67,56 +71,95 @@ export default function RegisterActions({
   useEffect(() => () => pending.current?.abort(), []);
   const close = () => { setDialog(''); setError(''); setTimeout(focusScan, 0); };
   const can = code => me?.is_superuser || me?.permissions?.includes(code);
-  const unavailable = !storageKey || !held || locked || hasBarcode || loading;
-  const saveError = 'Could not save held sales in this tab. Your cart is unchanged.';
+  const allowReceipts = Boolean(branch && can('sales.view') && !loading && !dialog);
+  useEffect(() => {
+    if (!setReceiptAction || !allowReceipts) return;
+    setReceiptAction({ open: () => setDialog('receipts') });
+    return () => setReceiptAction(null);
+  }, [allowReceipts, setReceiptAction]);
 
-  const hold = () => {
-    if (unavailable || !cart.length) return;
-    const next = [basketSnapshot(cart), ...held];
-    if (!writeHeld(storageKey, next)) return toast.error(saveError);
-    setHeld(next);
-    replaceCart([]);
-    toast.success('Sale held in this tab. Resume it before signing out.');
-  };
+  const unavailable = !storageKey || locked || hasBarcode || loading;
+  const params = { branch, ...(unit ? { unit } : {}) };
 
-  const resume = async basket => {
-    if (unavailable || pending.current) return;
-    const controller = new AbortController();
-    pending.current = controller;
-    setLoading(true);
+  const refresh = async (archive = false, offset = 0) => {
+    if (!storageKey || pending.current) return;
+    const id = ++requestId.current;
     setError('');
     try {
-      const items = await resolveHeld(basket, branch, api, controller.signal);
+      const { data } = await api.get('/sales/held/', {
+        params: { ...params, ...(archive ? { history: true, offset } : {}) }, timeout: 15000,
+      });
+      if (requestId.current !== id) return;
+      const rows = checkedRows(data);
+      if (archive) {
+        setHistory(previous => offset ? [...previous, ...rows] : rows);
+        setMore(Boolean(data.more));
+      } else {
+        setHeld(rows);
+        setHistory(null);
+      }
+    } catch {
+      if (requestId.current === id) setError('Could not load saved baskets. Try again.');
+    }
+  };
+
+  useEffect(() => {
+    refresh();
+    return () => { requestId.current += 1; };
+  }, [storageKey]);
+
+  const changeBasket = async (basket = null) => {
+    if (adjusted) {
+      toast.error('Remove the customer, salesperson and discounts before holding or recalling. Held sales store items only.');
+      return;
+    }
+    if (unavailable || pending.current || (!basket && !cart.length)) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    requestId.current += 1;
+    setLoading(true);
+    setSaving(true);
+    setError('');
+    try {
+      const items = basket ? await resolveHeld(basket, branch, api, controller.signal) : [];
       if (controller.signal.aborted) return;
-      const next = held.filter(item => item !== basket);
-      if (cart.length) next.unshift(basketSnapshot(cart));
-      if (!writeHeld(storageKey, next)) throw new Error(saveError);
-      setHeld(next);
+      if (attempt.current?.cart !== cart || attempt.current?.basket !== basket?.id) {
+        attempt.current = {
+          cart, basket: basket?.id,
+          payload: { ...params, ...(cart.length ? holdPayload(cart) : {}),
+            ...(basket ? { recall: basket.id } : {}) },
+        };
+      }
+      const { data } = await api.post('/sales/held/', attempt.current.payload,
+        { signal: controller.signal, timeout: 15000 });
+      if (controller.signal.aborted) return;
+      const rows = checkedRows(data);
+      setHeld(rows);
+      attempt.current = null;
       replaceCart(items);
       close();
-      toast.success('Sale resumed with current prices.');
+      toast.success(basket ? 'Sale resumed with current prices.' : 'Sale held. Press F5 to resume.');
     } catch (err) {
       if (!controller.signal.aborted) {
-        setError(err.isAxiosError ? apiError(err, 'Could not check stock. The sale is still held.') : err.message);
+        const message = err.isAxiosError ? apiError(err, 'Check Held sales before retrying.') : err.message;
+        setError(message);
+        toast.error(message);
       }
     } finally {
       pending.current = null;
-      if (!controller.signal.aborted) setLoading(false);
+      if (!controller.signal.aborted) { setLoading(false); setSaving(false); }
     }
   };
 
   const toolbar = (
     <div className="reg-tools">
       <button type="button" aria-current="page" onClick={focusScan}><Monitor size={19} />Register</button>
-      <button type="button" onClick={() => setDialog('held')} disabled={loading}>
+      <button ref={recallButton} type="button" onClick={() => { setDialog('held'); refresh(); }} disabled={loading}>
         <PauseCircle size={19} />Held sales{held?.length > 0 && <span>{held.length}</span>}
       </button>
-      {can('sales.view') && <button type="button" disabled={!branch} onClick={() => setDialog('receipts')}>
-        <Receipt size={19} />Receipts
-      </button>}
       {onTill && can(shift.open ? 'cash.close' : 'cash.open') && (
         <button type="button" className="reg-shift" data-open={shift.open} disabled={locked || loading}
-          onClick={() => onTill(!held || held.length ? 'Resolve held sales in this tab before closing.' : '')}>
+          onClick={() => onTill('')}>
           {shift.open ? 'Close till' : 'Open till'}
         </button>
       )}
@@ -127,14 +170,13 @@ export default function RegisterActions({
     <>
       {target ? createPortal(toolbar, target) : toolbar}
       <div className="reg-secondary">
-        <button className="reg-outline" onClick={hold} disabled={!cart.length || unavailable}>
+        <button ref={holdButton} className="reg-outline" onClick={() => changeBasket()} disabled={!cart.length || unavailable}>
           <PauseCircle size={18} />Hold sale
         </button>
         <button className="reg-outline" onClick={() => setDialog('clear')} disabled={!cart.length || locked || loading}>
           <Trash2 size={17} />Clear sale
         </button>
       </div>
-      {held === null && <p role="alert">Held baskets are unavailable. Check browser storage.</p>}
       {dialog === 'clear' && (
         <RegisterDialog title="Clear this sale?" close={close}>
           <p>This will remove the current items. Held sales will stay available.</p>
@@ -146,22 +188,28 @@ export default function RegisterActions({
       )}
       {dialog === 'held' && (
         <RegisterDialog title="Held sales" close={close} locked={loading}>
-          {!storageKey ? <p>Check your branch, department and shift first.</p>
-            : !held ? <p role="alert">Held baskets are unavailable in this tab.</p>
-              : !held.length ? <p>No sales on hold for this register in this tab.</p>
-                : <p className="text-sm text-stone-600">Held in this tab until sign-out. Stock is checked when you resume.
-                  {cart.length > 0 && ' Resuming will put your current basket on hold.'}</p>}
-          {loading && <p role="status">Checking prices and stock…</p>}
+          {!storageKey ? <p>Check your branch, department and till first.</p> : <>
+            <div className="reg-secondary">
+              <button disabled={loading} className="reg-outline" onClick={() => refresh()}>On hold</button>
+              <button disabled={loading} className="reg-outline" onClick={() => refresh(true)}>Recall history</button>
+            </div>
+            {history ? <p>Previously recalled baskets. Check sales history before recreating a sale.</p>
+              : <p>Saved under your account across shifts. Prices and stock are checked on resume.
+                {cart.length > 0 && ' Your current basket will be held.'}</p>}
+            {!error && !(history ?? held).length && <p>{history ? 'No previous recalls.' : 'No sales on hold.'}</p>}
+          </>}
+          {loading && <p role="status">Checking stock and saving…</p>}
           {error && <p role="alert" className="text-red-700">{error}</p>}
-          {held?.map((basket, index) => (
-            <div className="reg-entry" key={basket.at + '-' + index}>
+          {(history ?? held).map(basket => (
+            <div className="reg-entry" key={basket.id}>
               <div>
-                <strong>{new Date(basket.at).toLocaleTimeString('en-KE')} · {basket.lines.length} {basket.lines.length === 1 ? 'line' : 'lines'}</strong>
+                <strong>{new Date(basket.at).toLocaleString('en-KE')} · {basket.lines.length} {basket.lines.length === 1 ? 'line' : 'lines'}</strong>
                 <small>{basket.lines.map(line => line.quantity + ' × ' + line.name).join(', ')}</small>
               </div>
-              <button className="reg-outline" disabled={unavailable} onClick={() => resume(basket)}>Resume</button>
+              {!history && <button className="reg-outline" disabled={unavailable} onClick={() => changeBasket(basket)}>Resume</button>}
             </div>
           ))}
+          {history && more && <button className="reg-outline" onClick={() => refresh(true, history.length)}>Load more</button>}
         </RegisterDialog>
       )}
       {dialog === 'receipts' && can('sales.view') && (

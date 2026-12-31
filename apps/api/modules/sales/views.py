@@ -21,6 +21,7 @@ from modules.core.audit import record_audit
 from modules.core.mixins import BranchScopedMixin
 from modules.organizations.models import BusinessUnit, Organization
 
+from .held import handle_baskets
 from .models import (
     RestaurantBill,
     RestaurantOrder,
@@ -94,10 +95,22 @@ class SaleViewSet(
     required_permissions = ("sales.view",)
     required_permissions_by_action = {
         "create": ("sales.create",),
+        "held": ("sales.create",),
+        "register": ("sales.create",),
         "void": ("sales.refund",),
         "reports": ("reports.view",),
         "return_items": ("returns.request",),
     }
+
+    @action(detail=False, methods=["get", "post"])
+    def held(self, request):
+        return handle_baskets(self, request)
+
+    @action(detail=False, methods=["post"], url_path="register")
+    def register(self, request):
+        from .register import run
+
+        return Response(run(self, request))
 
     def get_queryset(self):
         queryset = super().get_queryset()

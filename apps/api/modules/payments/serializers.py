@@ -85,7 +85,7 @@ class InitiatePaymentSerializer(OrganizationScopedSerializerMixin, serializers.S
     organization_bound_fields = ()
 
     sale = serializers.PrimaryKeyRelatedField(queryset=Sale.objects.all())
-    method = serializers.ChoiceField(choices=Payment.Method.choices)
+    method = serializers.ChoiceField(choices=(Payment.Method.CASH, Payment.Method.MPESA))
     phone = serializers.RegexField(
         regex=r"^0(1|7)\d{8}$",
         required=False,

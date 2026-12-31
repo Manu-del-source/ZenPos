@@ -68,8 +68,6 @@
 .reg-title { min-height: clamp(4.25rem, 12dvh, 6.25rem); gap: 1.25rem; padding-block: 12px; }
 .reg-title h1 { font-weight: 800; font-size: 1.8rem; letter-spacing: -.05em; flex-shrink: 0; }
 .reg-location { color: #555956; border-left: 1px solid #d1d2ce; padding-left: 1.2rem; flex-wrap: wrap; min-width: 0; }
-.reg-location span { min-width: 0; overflow-wrap: anywhere; }
-.reg-location span:not(:nth-child(2))::before { content: '/'; margin-right: .6rem; color: #b0b3ae; }
 .reg-location select {
   background: white; padding: .5rem .75rem; border: 1px solid var(--reg-line);
   max-width: min(13rem, 23vw); text-overflow: ellipsis; font-size: .875rem; font-weight: 600;
@@ -259,4 +257,36 @@
 @media (max-width: 370px) {
   .reg-tools, .reg-tools .reg-shift { font-size: .75rem; }
   .reg-methods button { gap: 4px; padding-inline: 5px; }
+}
+
+/* Keep more rows visible on the counter display. */
+.reg-operator { color: #515751; font-size: .875rem; overflow-wrap: anywhere; }
+.reg-pending { color: #515751; padding: 0 1rem .5rem; font-size: .875rem; }
+.reg-missed { max-height: 8rem; overflow: auto; flex-shrink: 0; }
+.reg-missed button, .reg-success button { font-weight: 700; text-decoration: underline; padding: .35rem 0; }
+.reg-success { padding: 12px 16px; background: #e6f8ec; color: #125b39; border-radius: 12px; }
+.reg-success span { display: block; }
+.reg-success dl > div { display: flex; justify-content: space-between; }
+.reg-success dl > div:last-child { font-size: 1.25rem; font-weight: 800; }
+.reg-tender { width: min(1200px,94%); margin: auto; padding: 20px 0; }
+.reg-tender-grid { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(415px,1fr); gap: 24px; align-items: start; }
+.reg-tender-grid[data-empty=true] { grid-template-columns: minmax(0,620px); justify-content: center; }
+.reg-tender-form { min-width: 0; }
+.reg-tender-form .page-subtitle { color: #202420; font-size: 1.35rem; font-weight: 800; }
+.reg-summary { background: white; border: 1px solid var(--reg-line); border-radius: 16px; overflow: hidden; }
+.reg-summary h2, .reg-summary > div:last-child { font-size: 1.125rem; font-weight: 800; background: #f7f7f4; }
+.reg-summary ul { max-height: 54dvh; overflow: auto; }
+.reg-summary :is(h2,li,div) { padding: 12px 18px; display: flex; justify-content: space-between; gap: 12px; }
+.reg-summary :is(li,div) { border-top: 1px solid var(--reg-line); font-variant-numeric: tabular-nums; }
+.reg-summary li span { overflow-wrap: anywhere; }
+.reg-summary small { display: block; color: #60645f; }
+@media (min-width: 960px) {
+  .reg-title { min-height: 64px; }
+  .reg-lines .reg-row { min-height: 58px; }
+  .reg-cart { height: max(440px, calc(100dvh - 196px)); }
+}
+@media (max-width: 900px) {
+  .reg-tender-grid { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .reg-summary { order: 2; }
+  .reg-operator { display: none; }
 }

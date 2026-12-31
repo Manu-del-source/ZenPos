@@ -105,3 +105,56 @@ it('uses the Windows desktop printer without a network pairing key', async () =>
     vi.unstubAllGlobals();
   }
 });
+
+describe('Windows automatic USB discovery', () => {
+  const till = 'org:branch:unconfigured';
+  const candidate = { printer: 'Officepoint POS-80', paper: '80mm', ready: true };
+  function desktop(matches) {
+    const native = {
+      detect: vi.fn().mockResolvedValue(matches),
+      check: vi.fn().mockResolvedValue(true),
+      print: vi.fn().mockResolvedValue(true),
+    };
+    vi.stubGlobal('zenposThermal', native);
+    api.get.mockResolvedValue({ data: 'TOTAL KES 600' });
+    return native;
+  }
+
+  it('remembers a single match per till and never duplicates the sale', async () => {
+    const native = desktop([candidate]);
+    expect((await printSaleReceipt(till, '1')).status).toBe('submitted');
+    expect((await printSaleReceipt(till, '1')).status).toBe('duplicate');
+    expect(await printClosingSlip(till, 'CLOSE')).toBe(true);
+    expect(native.detect).toHaveBeenCalledTimes(1);
+    expect(native.print.mock.calls).toEqual([[candidate.printer, 'TOTAL KES 600', 1], [candidate.printer, 'CLOSE', 1]]);
+    expect(readPrinterSettings(scope).printer).toBe('Thermal');
+    expect(qz.print).not.toHaveBeenCalled();
+  });
+
+  it('can discover on closing before any sale prints', async () => {
+    const native = desktop([candidate]);
+    expect(await printClosingSlip(till, 'CLOSE')).toBe(true);
+    expect(native.print).toHaveBeenCalledWith(candidate.printer, 'CLOSE', 1);
+  });
+
+  it.each([[], [candidate, { ...candidate, printer: 'POS-58' }], [{ ...candidate, ready: false }]].map(matches => ({ matches })))(
+    'avoids guessing when there is no unique ready target ($matches)', async ({ matches }) => {
+      const native = desktop(matches);
+      expect((await printSaleReceipt(till, '2')).status).toBe('failed');
+      expect(native.print).not.toHaveBeenCalled();
+      native.detect.mockResolvedValue([{ printer: 'POS-58', paper: '58mm', ready: true }]);
+      expect((await printSaleReceipt(till, '2', { retry: true })).status).toBe('submitted');
+      expect(api.get).toHaveBeenCalledWith('/sales/2/receipt/', { params: { output: 'thermal', width: '58' }, responseType: 'text' });
+    });
+
+  it('honours disabled printing and never reroutes a disconnected saved printer', async () => {
+    const native = desktop([candidate]);
+    savePrinterSettings(till, { mode: 'usb', autoPrint: false });
+    expect((await printSaleReceipt(till, '3')).status).toBe('skipped');
+    savePrinterSettings(till, { mode: 'usb', printer: 'Original' });
+    native.check.mockRejectedValue(new Error('offline'));
+    expect((await printSaleReceipt(till, '4')).status).toBe('failed');
+    expect(native.detect).not.toHaveBeenCalled();
+    expect(native.print).not.toHaveBeenCalled();
+  });
+});

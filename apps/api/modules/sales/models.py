@@ -646,3 +646,24 @@ class RestaurantBillItem(models.Model):
 
     def __str__(self):
         return f"{self.bill_id}: {self.order_item_id} x {self.quantity}"
+
+
+class HeldBasket(BaseModel):
+    """An unpaid basket. Recalling archives the snapshot without deleting it."""
+
+    cashier = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    branch = models.ForeignKey("branches.Branch", on_delete=models.PROTECT)
+    business_unit = models.ForeignKey(
+        "organizations.BusinessUnit", null=True, on_delete=models.PROTECT
+    )
+    lines = models.JSONField()
+    recalled_at = models.DateTimeField(null=True)
+
+    class Meta:
+        ordering = ("-created_at", "-id")
+        indexes = [
+            models.Index(fields=["cashier", "branch", "business_unit"], name="held_staff_branch")
+        ]
+
+    def __str__(self):
+        return f"Held basket {self.pk}"

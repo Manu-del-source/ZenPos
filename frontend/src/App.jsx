@@ -131,6 +131,7 @@ const PermissionRoute = ({ children, user, permission, excludeRoles = [], restau
 const AppLayout = ({ token, user, handleLogout }) => {
   const { pathname } = useLocation();
   const [registerBar, setRegisterBar] = useState(null);
+  const [receiptAction, setReceiptAction] = useState(null);
   const isPublicAuthRoute = isPublicRoute(pathname);
   const showAppNav = Boolean(token) && !isPublicAuthRoute;
   if (showAppNav && !homePath(user)) {
@@ -179,6 +180,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
     <div className="zen-app-shell min-h-screen text-[#171715]">
       <Shell {...shellProps}>
       {!management && <WorkspaceHeader
+        receiptAction={pathname === '/pos' ? receiptAction : null}
         key={pathname}
         registerRef={['/pos', '/restaurant-orders'].includes(pathname) ? setRegisterBar : undefined}
         user={user}
@@ -189,7 +191,7 @@ const AppLayout = ({ token, user, handleLogout }) => {
       <div className="zen-main">
         <main className="zen-page min-h-[calc(100vh-4rem)]">
           <Routes>
-            <Route path="/pos" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.create">{station ? <Navigate to={station} replace /> : <POS registerBar={registerBar} />}</PermissionRoute></ProtectedRoute>} />
+            <Route path="/pos" element={<ProtectedRoute><PermissionRoute user={user} permission="sales.create">{station ? <Navigate to={station} replace /> : <POS registerBar={registerBar} setReceiptAction={setReceiptAction} />}</PermissionRoute></ProtectedRoute>} />
             <Route path="/shift" element={<ProtectedRoute><PermissionRoute user={user} permission="cash.open">{retailCashier ? <Navigate to="/pos" replace /> : <Shift user={user} />}</PermissionRoute></ProtectedRoute>} />
             <Route path="/inventory" element={<ProtectedRoute><PermissionRoute user={user} permission={['inventory.view', 'products.view']}><Inventory user={user} /></PermissionRoute></ProtectedRoute>} />
             <Route path="/scan-workspace" element={<ProtectedRoute><PermissionRoute user={user} permission={['inventory.view', 'products.view', 'products.create', 'purchases.create', 'purchases.receive', 'inventory.adjust']}><Suspense fallback={<p role="status">Opening the intelligent scan workspace…</p>}><IntelligentScanWorkspace user={user} /></Suspense></PermissionRoute></ProtectedRoute>} />
